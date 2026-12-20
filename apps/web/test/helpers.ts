@@ -1,6 +1,8 @@
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { loadSandboxCatalog } from "../src/lib/sandbox-data";
+import { resetCatalogImportRuntime } from "../src/lib/catalog-import";
+import { resetCatalogOverlay } from "../src/lib/catalog-overlay";
 import { resetPinRateLimit } from "../src/lib/pin-rate-limit";
+import { invalidateMergedCatalog, loadSandboxCatalog } from "../src/lib/sandbox-data";
 import { resetStore } from "../src/lib/store";
 import { publicActor } from "../src/lib/tenant";
 import { SANDBOX_REP_ID, TENANT_B_ID, type AppUser } from "../src/lib/types";
@@ -37,4 +39,7 @@ export function tenantB(): TenantContext {
 export function resetAll() {
   resetStore();
   resetPinRateLimit();
+  resetCatalogOverlay();
+  resetCatalogImportRuntime();
+  invalidateMergedCatalog();
 }

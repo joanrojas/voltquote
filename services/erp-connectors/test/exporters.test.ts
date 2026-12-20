@@ -51,6 +51,7 @@ function approvedQuote(overrides: Partial<ExportQuoteInput> = {}): ExportQuoteIn
 describe("outbound ERP quote import templates", () => {
   it("blocks DRAFT quotes and unresolved RED lines", () => {
     expect(assertExportable(approvedQuote({ status: "DRAFT" })).ok).toBe(false);
+    expect(assertExportable(approvedQuote({ status: "WON" })).ok).toBe(true);
     expect(
       assertExportable(
         approvedQuote({

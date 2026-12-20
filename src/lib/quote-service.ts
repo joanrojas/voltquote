@@ -655,7 +655,7 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
   const gates = evaluateApprovalGates(stored.quote, stored.quote_lines, catalog.distributor, tenant.user);
   const totals = totalsView(stored);
   const summary =
-    stored.quote.status === "APPROVED" || stored.quote.status === "SENT"
+    stored.quote.status === "APPROVED" || stored.quote.status === "SENT" || stored.quote.status === "WON"
       ? buildWhatsAppSummary({
           folio: stored.quote.folio,
           distributorName: catalog.distributor.legal_name,
@@ -1226,7 +1226,7 @@ function audit(
 
 export async function requireApprovedQuote(tenant: TenantContext, rfqId: string): Promise<StoredRfq> {
   const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
-  if (stored.quote.status !== "APPROVED" && stored.quote.status !== "SENT") {
+  if (stored.quote.status !== "APPROVED" && stored.quote.status !== "SENT" && stored.quote.status !== "WON") {
     throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "Exportar requiere cotización APPROVED");
   }
   if (!stored.quote.approved_by_user_id) {
