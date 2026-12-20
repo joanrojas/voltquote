@@ -1,0 +1,760 @@
+import type {
+  CanonicalPriceRecord,
+  CanonicalSkuRecord,
+  CanonicalStockRecord,
+  SkuCategory,
+  StructuredSpecs,
+} from "@voltquote/schema";
+import { Rng } from "./rng.js";
+
+export const BRANCHES = [
+  { branch_code: "CEDIS_MTY", branch_name: "CEDIS Monterrey" },
+  { branch_code: "SUC_CDMX_VALLEJO", branch_name: "Sucursal CDMX Vallejo" },
+  { branch_code: "SUC_GDL", branch_name: "Sucursal Guadalajara" },
+] as const;
+
+export interface CatalogSku extends CanonicalSkuRecord {
+  category: SkuCategory;
+  canonical_brand: string;
+  structured_specs: StructuredSpecs;
+}
+
+export interface GeneratedCatalog {
+  skus: CatalogSku[];
+  prices: CanonicalPriceRecord[];
+  stock: CanonicalStockRecord[];
+}
+
+const SNAPSHOT_AT = "2026-12-20T08:00:00-06:00";
+const FRESH_PRICE_AT = "2026-12-20T07:30:00-06:00";
+const STALE_PRICE_AT = "2026-12-14T09:00:00-06:00"; // >48h before 2026-12-20
+
+const CABLE_GAUGES = ["14", "12", "10", "8", "6", "4", "2", "1/0", "2/0", "3/0", "4/0"] as const;
+const CABLE_COLORS = [
+  { code: "NG", name: "negro" },
+  { code: "RJ", name: "rojo" },
+  { code: "BL", name: "blanco" },
+  { code: "VD", name: "verde" },
+  { code: "AZ", name: "azul" },
+] as const;
+const BREAKER_AMPS = [15, 20, 30, 40, 50, 60, 70, 100] as const;
+const BREAKER_POLES = [1, 2, 3] as const;
+
+interface BrandCable {
+  brand_raw: string;
+  canonical_brand: string;
+  prefix: string;
+  insulation: string;
+  sat: string;
+}
+
+const CABLE_BRANDS: BrandCable[] = [
+  {
+    brand_raw: "CONDUMEX",
+    canonical_brand: "Condumex",
+    prefix: "CDMX",
+    insulation: "THW-LS",
+    sat: "26121636",
+  },
+  {
+    brand_raw: "VIAKON",
+    canonical_brand: "Viakon",
+    prefix: "VKN",
+    insulation: "THW-2-LS",
+    sat: "26121636",
+  },
+  {
+    brand_raw: "IUSA",
+    canonical_brand: "IUSA",
+    prefix: "IUSA",
+    insulation: "THW-LS",
+    sat: "26121636",
+  },
+];
+
+interface BreakerFamily {
+  brand_raw: string;
+  canonical_brand: string;
+  series: string;
+  mount: string;
+  busbar_family: string;
+  mpnPrefix: string;
+  kaic: number;
+  voltage_v: number;
+  usd: boolean;
+}
+
+const BREAKER_FAMILIES: BreakerFamily[] = [
+  {
+    brand_raw: "SQD",
+    canonical_brand: "Schneider Electric / Square D",
+    series: "QO",
+    mount: "enchufable",
+    busbar_family: "QO",
+    mpnPrefix: "QO",
+    kaic: 10,
+    voltage_v: 120,
+    usd: true,
+  },
+  {
+    brand_raw: "SQD",
+    canonical_brand: "Schneider Electric / Square D",
+    series: "QOB",
+    mount: "atornillable",
+    busbar_family: "QOB",
+    mpnPrefix: "QOB",
+    kaic: 10,
+    voltage_v: 120,
+    usd: true,
+  },
+  {
+    brand_raw: "SIEMENS",
+    canonical_brand: "Siemens",
+    series: "QP",
+    mount: "enchufable",
+    busbar_family: "QP",
+    mpnPrefix: "Q",
+    kaic: 10,
+    voltage_v: 120,
+    usd: true,
+  },
+  {
+    brand_raw: "ABB",
+    canonical_brand: "ABB",
+    series: "SH200",
+    mount: "riel_din",
+    busbar_family: "DIN",
+    mpnPrefix: "SH",
+    kaic: 6,
+    voltage_v: 240,
+    usd: true,
+  },
+  {
+    brand_raw: "EATON",
+    canonical_brand: "Eaton",
+    series: "BR",
+    mount: "enchufable",
+    busbar_family: "BR",
+    mpnPrefix: "BR",
+    kaic: 10,
+    voltage_v: 120,
+    usd: true,
+  },
+];
+
+export function generateCatalog(rng: Rng, targetCount = 2500): GeneratedCatalog {
+  const unique: CatalogSku[] = [];
+  unique.push(...generateCables());
+  unique.push(...generateBreakers());
+  unique.push(...generateLoadCenters());
+  unique.push(...generateContactors());
+  unique.push(...generateFuses());
+  unique.push(...generateWiringDevices());
+  unique.push(...generateConduit());
+  unique.push(...generateEnclosuresAndLighting());
+
+  // Fill remaining slots with extra XHHW / uso rudo / additional fittings.
+  let filler = 0;
+  while (unique.length < Math.floor(targetCount * 0.95)) {
+    unique.push(makeFillerSku(filler++));
+  }
+
+  const duplicateTarget = targetCount - unique.length;
+  const duplicates: CatalogSku[] = [];
+  const pool = rng.shuffle(unique).slice(0, Math.max(duplicateTarget, 0));
+  for (let i = 0; i < duplicateTarget; i++) {
+    const src = pool[i % pool.length]!;
+    duplicates.push({
+      ...src,
+      erp_sku_id: `${src.erp_sku_id}-DUP${i + 1}`,
+      erp_code: `${src.erp_code}-D`,
+      raw_description: messierDuplicate(src.raw_description, rng),
+    });
+  }
+
+  const skus = [...unique, ...duplicates].slice(0, targetCount);
+  if (skus.length !== targetCount) {
+    throw new Error(`Expected ${targetCount} SKUs, generated ${skus.length}`);
+  }
+
+  const copperIds = skus.filter((s) => s.is_copper_indexed).map((s) => s.erp_sku_id);
+  const staleCount = Math.round(copperIds.length * 0.08);
+  const staleSet = new Set(rng.shuffle(copperIds).slice(0, staleCount));
+
+  const prices: CanonicalPriceRecord[] = skus.map((sku) => priceFor(sku, staleSet.has(sku.erp_sku_id), rng));
+  const stock: CanonicalStockRecord[] = skus.flatMap((sku) => stockFor(sku, rng));
+  return { skus, prices, stock };
+}
+
+function generateCables(): CatalogSku[] {
+  const out: CatalogSku[] = [];
+  const packs: Array<{ uom: string; factor: number; token: string }> = [
+    { uom: "M", factor: 1, token: "XM" },
+    { uom: "RLL100", factor: 100, token: "R/100M" },
+    { uom: "CAR1000", factor: 1000, token: "C/1000M" },
+  ];
+  for (const brand of CABLE_BRANDS) {
+    for (const gauge of CABLE_GAUGES) {
+      for (const color of CABLE_COLORS) {
+        for (const pack of packs) {
+          // Carretes only for heavier commercial gauges to keep mix realistic.
+          if (pack.uom === "CAR1000" && !["6", "4", "2", "1/0", "2/0"].includes(gauge)) continue;
+          const gaugeToken = gauge.replace("/", "");
+          const id = `${brand.prefix}-THW${gaugeToken}-${color.code}-${pack.uom}`;
+          out.push({
+            erp_sku_id: id,
+            erp_code: id,
+            manufacturer_part_number: id,
+            raw_description: `CAB CU ${brand.insulation} CAL ${gauge} ${color.code} ${pack.token} ${brand.brand_raw} 600V`,
+            brand_raw: brand.brand_raw,
+            category_raw: "CABLES Y CONDUCTORES",
+            selling_uom: pack.uom,
+            base_uom: "M",
+            pack_conversion_factor: pack.factor,
+            is_copper_indexed: true,
+            is_active: true,
+            sat_clave_prod_serv: brand.sat,
+            updated_at: SNAPSHOT_AT,
+            category: "cable",
+            canonical_brand: brand.canonical_brand,
+            structured_specs: {
+              gauge_awg: gauge,
+              insulation: brand.insulation,
+              conductor: "Cu",
+              color: color.name,
+              pack_meters: pack.factor,
+              voltage_v: 600,
+              nom_standard: "NOM-063-SCFI",
+            },
+          });
+        }
+      }
+    }
+  }
+
+  // XHHW-2 subset
+  for (const brand of CABLE_BRANDS.slice(0, 2)) {
+    for (const gauge of ["12", "10", "8", "6", "4", "2"] as const) {
+      for (const color of CABLE_COLORS.slice(0, 3)) {
+        const id = `${brand.prefix}-XHHW${gauge}-${color.code}-RLL100`;
+        out.push({
+          erp_sku_id: id,
+          erp_code: id,
+          manufacturer_part_number: id,
+          raw_description: `CAB CU XHHW-2 CAL ${gauge} ${color.code} R/100M ${brand.brand_raw} 600V`,
+          brand_raw: brand.brand_raw,
+          category_raw: "CABLES Y CONDUCTORES",
+          selling_uom: "RLL100",
+          base_uom: "M",
+          pack_conversion_factor: 100,
+          is_copper_indexed: true,
+          is_active: true,
+          sat_clave_prod_serv: "26121636",
+          updated_at: SNAPSHOT_AT,
+          category: "cable",
+          canonical_brand: brand.canonical_brand,
+          structured_specs: {
+            gauge_awg: gauge,
+            insulation: "XHHW-2",
+            conductor: "Cu",
+            color: color.name,
+            pack_meters: 100,
+            voltage_v: 600,
+            nom_standard: "NOM-063-SCFI",
+          },
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function generateBreakers(): CatalogSku[] {
+  const out: CatalogSku[] = [];
+  for (const fam of BREAKER_FAMILIES) {
+    for (const poles of BREAKER_POLES) {
+      for (const amps of BREAKER_AMPS) {
+        const mpn = breakerMpn(fam, poles, amps);
+        const volt = poles === 1 ? fam.voltage_v : poles === 2 ? 240 : 240;
+        out.push({
+          erp_sku_id: mpn,
+          erp_code: `${fam.brand_raw}-${mpn}`,
+          manufacturer_part_number: mpn,
+          raw_description: `INT TERM ${fam.series} ${poles}P ${amps}A ${fam.brand_raw}`,
+          brand_raw: fam.brand_raw,
+          category_raw: "INTERRUPTORES TERMOMAGNETICOS",
+          selling_uom: "PZA",
+          base_uom: "PZA",
+          pack_conversion_factor: 1,
+          is_copper_indexed: false,
+          is_active: true,
+          sat_clave_prod_serv: "39121004",
+          updated_at: SNAPSHOT_AT,
+          category: "breaker",
+          canonical_brand: fam.canonical_brand,
+          structured_specs: {
+            poles,
+            amps,
+            voltage_v: poles === 1 ? 120 : volt,
+            kaic: fam.kaic,
+            mount: fam.mount,
+            series: fam.series,
+            busbar_family: fam.busbar_family,
+          },
+        });
+      }
+    }
+  }
+
+  // Molded-case PowerPact / 3VA-like industrial
+  for (const amps of [100, 125, 150, 200, 225, 250]) {
+    const mpn = `HDL36100`.replace("100", String(amps));
+    const id = `SQD-HDL3${amps}`;
+    out.push({
+      erp_sku_id: id,
+      erp_code: id,
+      manufacturer_part_number: mpn,
+      raw_description: `INT TERM CAJA MOLDEADA POWERPACT 3P ${amps}A SQD 18KA`,
+      brand_raw: "SQD",
+      category_raw: "INTERRUPTORES TERMOMAGNETICOS",
+      selling_uom: "PZA",
+      base_uom: "PZA",
+      pack_conversion_factor: 1,
+      is_copper_indexed: false,
+      is_active: true,
+      sat_clave_prod_serv: "39121004",
+      updated_at: SNAPSHOT_AT,
+      category: "breaker",
+      canonical_brand: "Schneider Electric / Square D",
+      structured_specs: {
+        poles: 3,
+        amps,
+        voltage_v: 600,
+        kaic: 18,
+        mount: "atornillable",
+        series: "POWERPACT",
+        busbar_family: "POWERPACT",
+      },
+    });
+  }
+  return out;
+}
+
+function breakerMpn(fam: BreakerFamily, poles: number, amps: number): string {
+  if (fam.series === "QO") return `QO${poles}${amps}`;
+  if (fam.series === "QOB") return `QOB${poles}${amps}`;
+  if (fam.series === "QP") return `Q${poles}${amps}`;
+  if (fam.series === "SH200") {
+    const polesCode = poles === 1 ? "201" : poles === 2 ? "202" : "203";
+    return `S${polesCode}-${amps}`;
+  }
+  if (fam.series === "BR") return `BR${poles}${amps}`;
+  return `${fam.mpnPrefix}${poles}${amps}`;
+}
+
+function generateLoadCenters(): CatalogSku[] {
+  const out: CatalogSku[] = [];
+  const families = [
+    { brand_raw: "SQD", canonical: "Schneider Electric / Square D", series: "QOD", prefix: "QOD" },
+    { brand_raw: "SIEMENS", canonical: "Siemens", series: "LOW", prefix: "SIE-LC" },
+    { brand_raw: "IUSA", canonical: "IUSA", series: "IUSA", prefix: "IUSA-LC" },
+  ];
+  for (const fam of families) {
+    for (const spaces of [2, 4, 6, 8, 12, 16, 20, 24, 30, 40]) {
+      for (const flush of [true, false]) {
+        const mount = flush ? "EMP" : "SOB";
+        const id = `${fam.prefix}${spaces}${mount}`;
+        out.push({
+          erp_sku_id: id,
+          erp_code: id,
+          manufacturer_part_number: id,
+          raw_description: `CENTRO CARGA ${fam.series} ${spaces}P ${flush ? "EMPOTRAR" : "SOBREPONER"} ${fam.brand_raw}`,
+          brand_raw: fam.brand_raw,
+          category_raw: "CENTROS DE CARGA",
+          selling_uom: "PZA",
+          base_uom: "PZA",
+          pack_conversion_factor: 1,
+          is_copper_indexed: false,
+          is_active: true,
+          sat_clave_prod_serv: "39121300",
+          updated_at: SNAPSHOT_AT,
+          category: "load_center",
+          canonical_brand: fam.canonical,
+          structured_specs: {
+            spaces,
+            series: fam.series,
+            flush_mount: flush,
+            mount: flush ? "empotrar" : "sobreponer",
+            busbar_family: fam.series === "QOD" ? "QO" : fam.series,
+          },
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function generateContactors(): CatalogSku[] {
+  const out: CatalogSku[] = [];
+  const families = [
+    { brand_raw: "SQD", canonical: "Schneider Electric / Square D", series: "TESYS-D", prefix: "LC1D" },
+    { brand_raw: "SIEMENS", canonical: "Siemens", series: "SIRIUS-3RT", prefix: "3RT" },
+    { brand_raw: "ABB", canonical: "ABB", series: "AF", prefix: "AF" },
+    { brand_raw: "EATON", canonical: "Eaton", series: "DILM", prefix: "DILM" },
+  ];
+  for (const fam of families) {
+    for (const amps of [9, 12, 18, 25, 32, 40, 50, 65, 80, 95]) {
+      for (const coil of [24, 127, 220]) {
+        const id = `${fam.prefix}${amps}-${coil}`;
+        out.push({
+          erp_sku_id: id,
+          erp_code: id,
+          manufacturer_part_number: id,
+          raw_description: `CONTACTOR ${fam.series} ${amps}A BOB ${coil}V ${fam.brand_raw}`,
+          brand_raw: fam.brand_raw,
+          category_raw: "CONTACTORES",
+          selling_uom: "PZA",
+          base_uom: "PZA",
+          pack_conversion_factor: 1,
+          is_copper_indexed: false,
+          is_active: true,
+          sat_clave_prod_serv: "39121521",
+          updated_at: SNAPSHOT_AT,
+          category: "contactor",
+          canonical_brand: fam.canonical,
+          structured_specs: {
+            amps,
+            series: fam.series,
+            coil_voltage_v: coil,
+            poles: 3,
+            voltage_v: 600,
+          },
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function generateFuses(): CatalogSku[] {
+  const out: CatalogSku[] = [];
+  for (const amps of [5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 125, 150, 200]) {
+    for (const cls of ["FRS-R", "LPJ", "KTN-R"]) {
+      const id = `BUS-${cls}-${amps}`;
+      out.push({
+        erp_sku_id: id,
+        erp_code: id,
+        manufacturer_part_number: `${cls}${amps}`,
+        raw_description: `FUSIBLE ${cls} ${amps}A BUSSMANN 600V`,
+        brand_raw: "BUSSMANN",
+        category_raw: "FUSIBLES",
+        selling_uom: "PZA",
+        base_uom: "PZA",
+        pack_conversion_factor: 1,
+        is_copper_indexed: false,
+        is_active: true,
+        sat_clave_prod_serv: "39121610",
+        updated_at: SNAPSHOT_AT,
+        category: "fuse",
+        canonical_brand: "Eaton / Bussmann",
+        structured_specs: { amps, fuse_class: cls, voltage_v: 600 },
+      });
+    }
+  }
+  return out;
+}
+
+function generateWiringDevices(): CatalogSku[] {
+  const out: CatalogSku[] = [];
+  const brands = [
+    { brand_raw: "LEVITON", canonical: "Leviton", prefix: "LEV" },
+    { brand_raw: "LEGRAND", canonical: "Legrand", prefix: "LEG" },
+    { brand_raw: "SQD", canonical: "Schneider Electric / Square D", prefix: "SQD-WD" },
+  ];
+  const devices = [
+    { code: "DUP-COM", desc: "CONTACTO DUPLEX POLARIZADO GRADO COMERCIAL", pack: "PZA", factor: 1 },
+    { code: "DUP-IND", desc: "CONTACTO DUPLEX POLARIZADO GRADO INDUSTRIAL", pack: "PZA", factor: 1 },
+    { code: "APAG-SEN", desc: "APAGADOR SENCILLO 15A", pack: "PZA", factor: 1 },
+    { code: "APAG-3V", desc: "APAGADOR 3 VIAS 15A", pack: "PZA", factor: 1 },
+    { code: "GFCI-20", desc: "CONTACTO GFCI 20A FALLA TIERRA", pack: "PZA", factor: 1 },
+    { code: "PLACA-DUP", desc: "PLACA NYLON CONTACTO DUPLEX", pack: "CJA10", factor: 10 },
+    { code: "CAN-25X16", desc: "CANALETA CON ADHESIVO 25X16", pack: "TRM3M", factor: 3 },
+    { code: "CAN-40X25", desc: "CANALETA CON ADHESIVO 40X25", pack: "TRM3M", factor: 3 },
+  ];
+  const colors = ["MARFIL", "BLANCO", "GRIS"];
+  for (const brand of brands) {
+    for (const device of devices) {
+      for (const color of colors) {
+        const id = `${brand.prefix}-${device.code}-${color.slice(0, 3)}`;
+        const selling = device.pack;
+        out.push({
+          erp_sku_id: id,
+          erp_code: id,
+          manufacturer_part_number: id,
+          raw_description: `${device.desc} ${color} ${brand.brand_raw}`,
+          brand_raw: brand.brand_raw,
+          category_raw: "MATERIAL DE INSTALACION",
+          selling_uom: selling,
+          base_uom: selling === "TRM3M" ? "M" : "PZA",
+          pack_conversion_factor: device.factor,
+          is_copper_indexed: false,
+          is_active: true,
+          sat_clave_prod_serv: "39121402",
+          updated_at: SNAPSHOT_AT,
+          category: device.code.startsWith("CAN") ? "conduit" : "wiring_device",
+          canonical_brand: brand.canonical,
+          structured_specs: {
+            color: color.toLowerCase(),
+            series: device.code,
+          },
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function generateConduit(): CatalogSku[] {
+  const out: CatalogSku[] = [];
+  const sizes = ["1/2", "3/4", "1", "1-1/4", "1-1/2", "2"];
+  const types = [
+    { code: "POL-NJA", desc: "POLIDUCTO NARANJA", uom: "M", factor: 1, base: "M" },
+    { code: "POL-NJA-R", desc: "POLIDUCTO NARANJA ROLLO", uom: "RLL100", factor: 50, base: "M" },
+    { code: "PDG", desc: "TUBO CONDUIT PARED DELGADA", uom: "TRM3M", factor: 3, base: "M" },
+    { code: "PGG", desc: "TUBO CONDUIT PARED GRUESA", uom: "TRM3M", factor: 3, base: "M" },
+    { code: "PVC-PES", desc: "TUBO PVC PESADO", uom: "TRM3M", factor: 3, base: "M" },
+    { code: "COP-PDG", desc: "COPLE PARED DELGADA", uom: "PZA", factor: 1, base: "PZA" },
+    { code: "CON-PDG", desc: "CONECTOR PARED DELGADA", uom: "PZA", factor: 1, base: "PZA" },
+    { code: "COD-PDG", desc: "CODO PARED DELGADA", uom: "PZA", factor: 1, base: "PZA" },
+  ];
+  for (const type of types) {
+    for (const size of sizes) {
+      const sizeTok = size.replace("/", "").replace("-", "");
+      const id = `${type.code}-${sizeTok}`;
+      const factor = type.code === "POL-NJA-R" ? (size === "1/2" || size === "3/4" ? 50 : 50) : type.factor;
+      out.push({
+        erp_sku_id: id,
+        erp_code: id,
+        manufacturer_part_number: id,
+        raw_description: `${type.desc} ${size} IN`,
+        brand_raw: "GENERICO",
+        category_raw: "TUBERIA Y CANALIZACION",
+        selling_uom: type.uom,
+        base_uom: type.base,
+        pack_conversion_factor: factor,
+        is_copper_indexed: false,
+        is_active: true,
+        sat_clave_prod_serv: "39131700",
+        updated_at: SNAPSHOT_AT,
+        category: "conduit",
+        canonical_brand: "Genérico",
+        structured_specs: {
+          conduit_inches: size,
+          conduit_type: type.code,
+          pack_meters: type.base === "M" ? factor : undefined,
+        },
+      });
+    }
+  }
+
+  // Cable tray
+  for (const width of [15, 20, 30, 40, 50]) {
+    const id = `CHAR-ESC-${width}`;
+    out.push({
+      erp_sku_id: id,
+      erp_code: id,
+      manufacturer_part_number: id,
+      raw_description: `CHAROLA TIPO ESCALERA ${width}CM 3M GALV`,
+      brand_raw: "GENERICO",
+      category_raw: "TUBERIA Y CANALIZACION",
+      selling_uom: "TRM3M",
+      base_uom: "M",
+      pack_conversion_factor: 3,
+      is_copper_indexed: false,
+      is_active: true,
+      sat_clave_prod_serv: "39131700",
+      updated_at: SNAPSHOT_AT,
+      category: "conduit",
+      canonical_brand: "Genérico",
+      structured_specs: { conduit_type: "CHAROLA", series: `${width}CM` },
+    });
+  }
+  return out;
+}
+
+function generateEnclosuresAndLighting(): CatalogSku[] {
+  const out: CatalogSku[] = [];
+  for (const size of ["202015", "303020", "404020", "505025", "606030", "808030"]) {
+    const id = `GAB-NEMA1-${size}`;
+    out.push({
+      erp_sku_id: id,
+      erp_code: id,
+      manufacturer_part_number: id,
+      raw_description: `GABINETE METALICO NEMA 1 ${size} CM`,
+      brand_raw: "GENERICO",
+      category_raw: "GABINETES",
+      selling_uom: "PZA",
+      base_uom: "PZA",
+      pack_conversion_factor: 1,
+      is_copper_indexed: false,
+      is_active: true,
+      sat_clave_prod_serv: "39121305",
+      updated_at: SNAPSHOT_AT,
+      category: "enclosure",
+      canonical_brand: "Genérico",
+      structured_specs: { series: size },
+    });
+  }
+  for (const watts of [13, 18, 24, 36, 40, 50]) {
+    for (const tipo of ["LED-T8", "LED-HB", "LED-REF"]) {
+      const id = `${tipo}-${watts}W`;
+      out.push({
+        erp_sku_id: id,
+        erp_code: id,
+        manufacturer_part_number: id,
+        raw_description: `LUMINARIA ${tipo} ${watts}W 127V`,
+        brand_raw: "GENERICO",
+        category_raw: "ILUMINACION",
+        selling_uom: "PZA",
+        base_uom: "PZA",
+        pack_conversion_factor: 1,
+        is_copper_indexed: false,
+        is_active: true,
+        sat_clave_prod_serv: "39101600",
+        updated_at: SNAPSHOT_AT,
+        category: "lighting",
+        canonical_brand: "Genérico",
+        structured_specs: { amps: watts, voltage_v: 127, series: tipo },
+      });
+    }
+  }
+  return out;
+}
+
+function makeFillerSku(n: number): CatalogSku {
+  const sizes = ["1/2", "3/4", "1", "1-1/4", "1-1/2", "2"];
+  const size = sizes[n % sizes.length]!;
+  const kind = n % 3 === 0 ? "CAJA REGISTRO" : n % 3 === 1 ? "MONITOR PARED DELGADA" : "CONTRATUERCA";
+  const id = `FILL-${n.toString().padStart(4, "0")}`;
+  return {
+    erp_sku_id: id,
+    erp_code: id,
+    manufacturer_part_number: id,
+    raw_description: `${kind} ${size} IN GALV LOTE ${n}`,
+    brand_raw: "GENERICO",
+    category_raw: "TUBERIA Y CANALIZACION",
+    selling_uom: "PZA",
+    base_uom: "PZA",
+    pack_conversion_factor: 1,
+    is_copper_indexed: false,
+    is_active: true,
+    sat_clave_prod_serv: "39131700",
+    updated_at: SNAPSHOT_AT,
+    category: "conduit",
+    canonical_brand: "Genérico",
+    structured_specs: { conduit_inches: size, conduit_type: kind },
+  };
+}
+
+function messierDuplicate(desc: string, rng: Rng): string {
+  const variants = [
+    desc.replace("INT TERM", "INTERRUPTOR TERMOMAG"),
+    desc.replace("CAB CU", "CABLE COBRE"),
+    `${desc} *`,
+    desc.replace("  ", " "),
+    desc.toLowerCase().toUpperCase(),
+  ];
+  return rng.pick(variants);
+}
+
+function priceFor(sku: CatalogSku, stale: boolean, rng: Rng): CanonicalPriceRecord {
+  const usd = sku.category === "breaker" || sku.category === "contactor" || sku.category === "fuse";
+  const base = basePriceMxn(sku, rng);
+  const currency = usd && rng.chance(0.55) ? "USD" : "MXN";
+  const list = currency === "USD" ? round4(base / 20.45) : round4(base);
+  const costRatio = sku.category === "cable" ? 0.8 : 0.72;
+  const minMargin = sku.category === "cable" ? 12 : sku.category === "breaker" ? 18 : 15;
+  return {
+    erp_sku_id: sku.erp_sku_id,
+    price_list_code: "LISTA_BASE",
+    currency,
+    list_price: list,
+    unit_cost: round4(list * costRatio),
+    min_margin_pct: minMargin,
+    price_updated_at: stale ? STALE_PRICE_AT : FRESH_PRICE_AT,
+  };
+}
+
+function basePriceMxn(sku: CatalogSku, rng: Rng): number {
+  const jitter = 0.92 + rng.next() * 0.16;
+  if (sku.category === "cable") {
+    const gauge = sku.structured_specs.gauge_awg ?? "12";
+    const perMeter: Record<string, number> = {
+      "14": 8.5,
+      "12": 12.4,
+      "10": 19.8,
+      "8": 32,
+      "6": 48,
+      "4": 78,
+      "2": 118,
+      "1/0": 155,
+      "2/0": 190,
+      "3/0": 235,
+      "4/0": 290,
+    };
+    const meters = sku.pack_conversion_factor;
+    return (perMeter[gauge] ?? 20) * meters * jitter;
+  }
+  if (sku.category === "breaker") {
+    const amps = sku.structured_specs.amps ?? 20;
+    const poles = sku.structured_specs.poles ?? 1;
+    return (80 + amps * 4) * poles * jitter * (sku.structured_specs.series === "POWERPACT" ? 18 : 1);
+  }
+  if (sku.category === "load_center") {
+    return (350 + (sku.structured_specs.spaces ?? 8) * 45) * jitter;
+  }
+  if (sku.category === "contactor") {
+    return (420 + (sku.structured_specs.amps ?? 9) * 18) * jitter;
+  }
+  if (sku.category === "fuse") {
+    return (35 + (sku.structured_specs.amps ?? 10) * 1.8) * jitter;
+  }
+  if (sku.category === "wiring_device") return 28 * jitter * sku.pack_conversion_factor;
+  if (sku.category === "conduit") return 18 * jitter * Math.max(sku.pack_conversion_factor, 1);
+  if (sku.category === "enclosure") return 850 * jitter;
+  if (sku.category === "lighting") return 160 * jitter;
+  return 50 * jitter;
+}
+
+function stockFor(sku: CatalogSku, rng: Rng): CanonicalStockRecord[] {
+  // ~4% of SKUs fully out of stock to exercise Red / equivalent paths.
+  const oos = rng.chance(0.04);
+  return BRANCHES.map((branch) => {
+    const onHand = oos ? 0 : rng.int(0, sku.category === "cable" ? 40 : 80);
+    const committed = oos ? 0 : Math.min(onHand, rng.int(0, 5));
+    return {
+      erp_sku_id: sku.erp_sku_id,
+      branch_code: branch.branch_code,
+      branch_name: branch.branch_name,
+      qty_on_hand: onHand,
+      qty_committed: committed,
+      qty_available: onHand - committed,
+      snapshot_at: SNAPSHOT_AT,
+    };
+  });
+}
+
+function round4(n: number): number {
+  return Math.round(n * 10000) / 10000;
+}
+
+export function isDuplicateSkuId(erpSkuId: string): boolean {
+  return /-DUP\d+$/.test(erpSkuId);
+}
+
+export function findSku(
+  skus: CatalogSku[],
+  pred: (s: CatalogSku) => boolean,
+): CatalogSku | undefined {
+  return skus.find((s) => !isDuplicateSkuId(s.erp_sku_id) && pred(s));
+}

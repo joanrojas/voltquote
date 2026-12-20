@@ -1,0 +1,182 @@
+import { describe, expect, it } from "vitest";
+import {
+  CanonicalCustomerRecordSchema,
+  CanonicalPriceRecordSchema,
+  CanonicalSkuRecordSchema,
+  CanonicalStockRecordSchema,
+  BrandEquivalentSchema,
+  QuoteLineSchema,
+  QuoteSchema,
+  RfqLineSchema,
+  RfqSchema,
+  AuditEventSchema,
+} from "../src/index.js";
+
+describe("canonical Zod validators", () => {
+  it("accepts the locked CanonicalSkuRecord example", () => {
+    const parsed = CanonicalSkuRecordSchema.parse({
+      erp_sku_id: "SLX597",
+      erp_code: "VKN-THW12-NG-100",
+      manufacturer_part_number: "SLX597",
+      raw_description: "CAB CU THW-LS CAL 6 NG R/100M VIAKON 600V",
+      brand_raw: "VIAKON",
+      category_raw: "CABLES Y CONDUCTORES",
+      selling_uom: "RLL100",
+      base_uom: "M",
+      pack_conversion_factor: 100.0,
+      is_copper_indexed: true,
+      is_active: true,
+      sat_clave_prod_serv: "26121636",
+      updated_at: "2026-12-20T08:00:00-06:00",
+    });
+    expect(parsed.selling_uom).toBe("RLL100");
+  });
+
+  it("accepts price, stock, and customer canonical records", () => {
+    expect(
+      CanonicalPriceRecordSchema.parse({
+        erp_sku_id: "SLX597",
+        price_list_code: "LISTA_BASE",
+        currency: "MXN",
+        list_price: 8025.0,
+        unit_cost: 6420.0,
+        min_margin_pct: 12.0,
+        price_updated_at: "2026-12-19T18:30:00-06:00",
+      }).currency,
+    ).toBe("MXN");
+
+    expect(
+      CanonicalStockRecordSchema.parse({
+        erp_sku_id: "SLX597",
+        branch_code: "CEDIS_MTY",
+        branch_name: "CEDIS Monterrey",
+        qty_on_hand: 18.0,
+        qty_committed: 3.0,
+        qty_available: 15.0,
+        snapshot_at: "2026-12-20T08:00:00-06:00",
+      }).qty_available,
+    ).toBe(15);
+
+    expect(
+      CanonicalCustomerRecordSchema.parse({
+        erp_customer_id: "CLI-0482",
+        rfc: "TEI180512AB9",
+        legal_name: "Tableros Eléctricos Industriales del Norte S.A. de C.V.",
+        segment: "TABLERISTA",
+        price_list_code: "TIER_TABLERISTA_A",
+        default_discount_pct: 22.0,
+        brand_discounts: { SCHNEIDER: 32.0, SIEMENS: 30.0, VIAKON: 16.0 },
+        credit_status: "ACTIVE",
+        payment_terms_days: 30,
+      }).segment,
+    ).toBe("TABLERISTA");
+  });
+
+  it("rejects a SKU missing pack_conversion_factor", () => {
+    expect(() =>
+      CanonicalSkuRecordSchema.parse({
+        erp_sku_id: "X",
+        erp_code: "X",
+        manufacturer_part_number: "X",
+        raw_description: "X",
+        brand_raw: "X",
+        category_raw: "X",
+        selling_uom: "PZA",
+        base_uom: "PZA",
+        is_copper_indexed: false,
+        is_active: true,
+        sat_clave_prod_serv: "00000000",
+        updated_at: "2026-12-20T08:00:00-06:00",
+      }),
+    ).toThrow();
+  });
+
+  it("validates RFQ, Quote, BrandEquivalent, and AuditEvent shapes", () => {
+    RfqSchema.parse({
+      id: "rfq-1",
+      distributor_id: "d1",
+      customer_id: null,
+      assigned_user_id: null,
+      channel: "WHATSAPP",
+      status: "NEW",
+      source_files: [],
+      raw_message: "3 pastillas QO de 20",
+      received_at: "2026-12-20T08:00:00-06:00",
+    });
+    RfqLineSchema.parse({
+      id: "l1",
+      rfq_id: "rfq-1",
+      line_number: 1,
+      raw_text: "3 pastillas QO de 20",
+      source_ref: { message_line: 2 },
+      parsed_qty: 3,
+      parsed_uom: "PZA",
+      parsed_specs: { series: "QO", amps: 20 },
+      extraction_confidence: 0.9,
+    });
+    QuoteSchema.parse({
+      id: "q1",
+      distributor_id: "d1",
+      rfq_id: "rfq-1",
+      folio: "COT-0001",
+      version: 1,
+      currency: "MXN",
+      fx_rate_applied: 20.45,
+      subtotal: 100,
+      iva_amount: 16,
+      grand_total: 116,
+      overall_margin_pct: 18,
+      valid_until: "2026-12-22",
+      status: "DRAFT",
+      approved_by_user_id: null,
+      approved_at: null,
+      pdf_url: null,
+      erp_export_url: null,
+      loss_reason: null,
+    });
+    QuoteLineSchema.parse({
+      id: "ql1",
+      quote_id: "q1",
+      rfq_line_id: "l1",
+      matched_sku_id: "sku-1",
+      match_type: "EXACT",
+      traffic_light: "GREEN",
+      flags: [],
+      quoted_qty: 3,
+      quoted_uom: "PZA",
+      conversion_formula: null,
+      unit_list_price: 100,
+      discount_pct: 20,
+      unit_net_price: 80,
+      unit_cost: 60,
+      line_total: 240,
+      line_margin_pct: 25,
+      match_confidence: 0.95,
+      candidate_alternatives: [],
+    });
+    BrandEquivalentSchema.parse({
+      id: "eq1",
+      distributor_id: null,
+      source_brand: "SCHNEIDER",
+      source_mpn: "QO120",
+      target_brand: "SIEMENS",
+      target_mpn: "Q120",
+      equivalence_type: "FUNCTIONAL_CHECK_MOUNT",
+      compatibility_notes: "QP no entra en tablero QO",
+      is_verified: true,
+      mount_compatible: false,
+      source_busbar_family: "QO",
+      target_busbar_family: "QP",
+    });
+    AuditEventSchema.parse({
+      id: "a1",
+      distributor_id: "d1",
+      user_id: "u1",
+      entity_type: "Quote",
+      entity_id: "q1",
+      action: "APPROVE_QUOTE",
+      payload: { folio: "COT-0001" },
+      created_at: "2026-12-20T08:00:00-06:00",
+    });
+  });
+});
