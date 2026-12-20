@@ -11,7 +11,10 @@ if [[ -f .env ]]; then
   set +a
 fi
 
-DATABASE_URL="${DATABASE_URL:-postgresql://voltquote:voltquote@localhost:5432/voltquote}"
+if [[ -z "${DATABASE_URL:-}" ]]; then
+  echo "DATABASE_URL is required" >&2
+  exit 1
+fi
 MIGRATIONS_DIR="$ROOT/packages/schema/migrations"
 
 psql_db() {

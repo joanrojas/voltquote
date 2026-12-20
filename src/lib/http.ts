@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireIdentity } from "@cursor/identity";
 import { ApiError, errorEnvelope } from "./errors";
 import { resolveTenant, type TenantContext } from "./tenant";
 
@@ -7,7 +8,9 @@ export async function withTenant(
   handler: (ctx: TenantContext) => Promise<Response>,
 ): Promise<Response> {
   try {
-    const ctx = await resolveTenant(request.headers);
+    const identity = await requireIdentity(request);
+    if (identity instanceof Response) return identity;
+    const ctx = await resolveTenant();
     return await handler(ctx);
   } catch (error) {
     return toErrorResponse(error);
@@ -18,9 +21,8 @@ export function toErrorResponse(error: unknown): NextResponse {
   if (error instanceof ApiError) {
     return NextResponse.json(errorEnvelope(error), { status: error.status });
   }
-  const message = error instanceof Error ? error.message : "Error interno";
   return NextResponse.json(
-    { error: { code: "INTERNAL_ERROR", message } },
+    { error: { code: "INTERNAL_ERROR", message: "Error interno" } },
     { status: 500 },
   );
 }

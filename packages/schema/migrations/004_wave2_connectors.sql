@@ -192,7 +192,7 @@ ALTER TABLE erp_connection FORCE ROW LEVEL SECURITY;
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'voltquote_app') THEN
-    CREATE ROLE voltquote_app NOINHERIT LOGIN PASSWORD 'voltquote_app';
+    CREATE ROLE voltquote_app NOINHERIT LOGIN;
   END IF;
 END
 $$;
