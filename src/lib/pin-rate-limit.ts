@@ -2,6 +2,7 @@ import { ApiError } from "./errors";
 
 export const PIN_MAX_FAILURES = 5;
 export const PIN_WINDOW_MS = 15 * 60 * 1000;
+export const PIN_MAX_BUCKETS = 10_000;
 
 interface PinBucket {
   failures: number[];
@@ -10,8 +11,9 @@ interface PinBucket {
 
 const buckets = new Map<string, PinBucket>();
 
-export function pinAttemptKey(actorId: string, rfqId: string): string {
-  return `${actorId}::${rfqId}`;
+/** Shared supervisor PIN is tenant-wide, so lockout is per distributor + viewer. */
+export function pinAttemptKey(distributorId: string, actorId: string): string {
+  return `${distributorId}::${actorId}`;
 }
 
 function prune(bucket: PinBucket, now: number): void {
@@ -21,7 +23,27 @@ function prune(bucket: PinBucket, now: number): void {
   }
 }
 
-function getBucket(key: string): PinBucket {
+function bucketIsIdle(bucket: PinBucket): boolean {
+  return bucket.failures.length === 0 && bucket.lockedUntil === null;
+}
+
+function evictExpired(now: number): void {
+  for (const [key, bucket] of buckets) {
+    prune(bucket, now);
+    if (bucketIsIdle(bucket)) buckets.delete(key);
+  }
+  if (buckets.size <= PIN_MAX_BUCKETS) return;
+  const overflow = buckets.size - PIN_MAX_BUCKETS;
+  let removed = 0;
+  for (const key of buckets.keys()) {
+    buckets.delete(key);
+    removed += 1;
+    if (removed >= overflow) break;
+  }
+}
+
+function getBucket(key: string, now: number): PinBucket {
+  evictExpired(now);
   const existing = buckets.get(key);
   if (existing) return existing;
   const created: PinBucket = { failures: [], lockedUntil: null };
@@ -34,7 +56,7 @@ export function retryAfterSeconds(lockedUntil: number, now: number): number {
 }
 
 export function assertPinAttemptAllowed(key: string, now = Date.now()): void {
-  const bucket = getBucket(key);
+  const bucket = getBucket(key, now);
   prune(bucket, now);
   if (bucket.lockedUntil !== null && bucket.lockedUntil > now) {
     const retryAfter = retryAfterSeconds(bucket.lockedUntil, now);
@@ -49,7 +71,7 @@ export function assertPinAttemptAllowed(key: string, now = Date.now()): void {
 }
 
 export function recordPinFailure(key: string, now = Date.now()): void {
-  const bucket = getBucket(key);
+  const bucket = getBucket(key, now);
   prune(bucket, now);
   bucket.failures.push(now);
   if (bucket.failures.length >= PIN_MAX_FAILURES) {
@@ -70,4 +92,8 @@ export function pinFailureCount(key: string, now = Date.now()): number {
   if (!bucket) return 0;
   prune(bucket, now);
   return bucket.failures.length;
+}
+
+export function pinBucketCount(): number {
+  return buckets.size;
 }

@@ -33,7 +33,15 @@ import {
   recordPinFailure,
   recordPinSuccess,
 } from "./pin-rate-limit";
-import { appendAudit, boundStoredQuotes, getStore, idempotencyKey, listAudit, nextFolio } from "./store";
+import {
+  appendAudit,
+  boundIdempotencyRecords,
+  boundStoredQuotes,
+  getStore,
+  idempotencyKey,
+  listAudit,
+  nextFolio,
+} from "./store";
 import { assertUploadBuffersWithinCap } from "./upload-limits";
 import type { TenantContext } from "./tenant";
 import type {
@@ -865,24 +873,20 @@ function writeIdempotent(distributorId: string, route: string, key: string, stat
     body,
     created_at: Date.now(),
   });
+  boundIdempotencyRecords();
 }
 
 function supervisorFromPin(
   catalog: SandboxCatalog,
   pin: string | undefined,
   tenant: TenantContext,
-  rfqId: string,
 ): AppUser {
-  const key = pinAttemptKey(tenant.actor_id, rfqId);
+  const key = pinAttemptKey(tenant.distributor_id, tenant.actor_id);
   assertPinAttemptAllowed(key);
   const expected = process.env.VOLTQUOTE_SUPERVISOR_PIN?.trim();
   if (!expected || !pinsMatch(pin, expected)) {
     recordPinFailure(key);
-    try {
-      assertPinAttemptAllowed(key);
-    } catch (error) {
-      throw error;
-    }
+    assertPinAttemptAllowed(key);
     throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
   }
   const supervisor = catalog.users.find((u) => u.role === "SUPERVISOR");
@@ -1019,7 +1023,7 @@ export async function patchQuoteLine(
     });
   }
   if (body.margin_override) {
-    const supervisor = supervisorFromPin(catalog, body.margin_override.supervisor_pin, tenant, rfqId);
+    const supervisor = supervisorFromPin(catalog, body.margin_override.supervisor_pin, tenant);
     updated.margin_override_reason = body.margin_override.reason_code;
     updated.margin_override_note = body.margin_override.note ?? null;
     updated.margin_approved_by_user_id = supervisor.id;

@@ -64,13 +64,17 @@ test.describe("VoltQuote E2E quote flow", () => {
 
     await page.goto(`/rfqs/${created.body.rfq.id}`);
     const pin = page.getByPlaceholder("PIN supervisor").first();
-    if (await pin.count()) {
-      await pin.fill("0000");
-      await page.getByRole("button", { name: "Autorizar margen" }).first().click();
-      await expect(page.getByText(/PIN de supervisor inválido|Demasiados intentos/)).toBeVisible({
-        timeout: 10_000,
-      }).catch(() => undefined);
-    }
+    await expect(pin).toBeVisible();
+    await pin.fill("0000");
+    const [uiReject] = await Promise.all([
+      page.waitForResponse(
+        (response) =>
+          response.url().includes(`/api/rfqs/${created.body.rfq.id}/lines/`) &&
+          response.request().method() === "PATCH",
+      ),
+      page.getByRole("button", { name: "Autorizar margen" }).first().click(),
+    ]);
+    expect([403, 429]).toContain(uiReject.status());
 
     let lastStatus = 0;
     let retryAfter: string | undefined;

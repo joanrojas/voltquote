@@ -1,6 +1,10 @@
 import type { AuditEvent } from "@voltquote/schema";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { MAX_STORED_AUDIT_EVENTS, MAX_STORED_SANDBOX_RFQS } from "./upload-limits";
+import {
+  MAX_STORED_AUDIT_EVENTS,
+  MAX_STORED_IDEMPOTENCY_KEYS,
+  MAX_STORED_SANDBOX_RFQS,
+} from "./upload-limits";
 import type { IdempotencyRecord, StoredRfq } from "./types";
 
 export interface MemoryStore {
@@ -71,4 +75,19 @@ export function listAudit(distributorId = SANDBOX_DISTRIBUTOR_ID): AuditEvent[] 
 
 export function idempotencyKey(distributorId: string, route: string, key: string): string {
   return `${distributorId}::${route}::${key}`;
+}
+
+export function boundIdempotencyRecords(now = Date.now()): void {
+  const store = getStore();
+  for (const [key, record] of store.idempotency) {
+    if (now - record.created_at > 24 * 3_600_000) {
+      store.idempotency.delete(key);
+    }
+  }
+  if (store.idempotency.size <= MAX_STORED_IDEMPOTENCY_KEYS) return;
+  const extras = [...store.idempotency.entries()].sort((a, b) => a[1].created_at - b[1].created_at);
+  while (store.idempotency.size > MAX_STORED_IDEMPOTENCY_KEYS && extras.length > 0) {
+    const victim = extras.shift()!;
+    store.idempotency.delete(victim[0]);
+  }
 }

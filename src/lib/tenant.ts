@@ -34,7 +34,6 @@ export async function resolveTenant(viewer?: ViewerActor): Promise<TenantContext
 
   const user = publicActor({
     ...sandboxRep,
-    id: actor.actor_id,
     email: actor.email,
     full_name: actor.full_name,
   });

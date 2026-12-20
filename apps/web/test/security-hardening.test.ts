@@ -10,7 +10,12 @@ import {
   resetPinRateLimit,
 } from "../src/lib/pin-rate-limit";
 import { resolveTenant } from "../src/lib/tenant";
-import { MAX_STORED_SANDBOX_RFQS, MAX_UPLOAD_BYTES } from "../src/lib/upload-limits";
+import {
+  MAX_STORED_SANDBOX_RFQS,
+  MAX_UPLOAD_BYTES,
+  readRequestBytesWithinCap,
+} from "../src/lib/upload-limits";
+import { SANDBOX_REP_ID } from "../src/lib/types";
 import { actorFromIdentity, LOCAL_DEV_DISPLAY_NAME, resolveViewerActor } from "../src/lib/viewer-identity";
 import { boundStoredQuotes, getStore } from "../src/lib/store";
 import { resetAll, sandboxTenant } from "./helpers";
@@ -111,7 +116,35 @@ describe("Tier 3 security hardening", () => {
       },
     });
     expect(unlocked.updated_line.margin_approved_by_user_id).toBeTruthy();
-    expect(pinAttemptKey(tenant.actor_id, created.rfq.id)).toContain(created.rfq.id);
+    expect(pinAttemptKey(tenant.distributor_id, tenant.actor_id)).toContain(tenant.actor_id);
+  });
+
+  it("keeps the supervisor PIN lockout across newly created RFQs", async () => {
+    const tenant = await sandboxTenant();
+    const first = await createRfq(tenant, { golden_rfq_id: "GOLD-WA-01" }, "idem-pin-rfq-1");
+    const firstFloor = first.quote_lines.find((line) => line.flags.includes("BELOW_MARGIN_FLOOR"));
+    expect(firstFloor).toBeTruthy();
+
+    for (let attempt = 1; attempt <= PIN_MAX_FAILURES; attempt += 1) {
+      await expect(
+        patchQuoteLine(tenant, first.rfq.id, firstFloor!.id, {
+          expected_quote_version: first.quote.version,
+          margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: "0000" },
+        }),
+      ).rejects.toMatchObject({
+        status: attempt < PIN_MAX_FAILURES ? 403 : 429,
+      });
+    }
+
+    const second = await createRfq(tenant, { golden_rfq_id: "GOLD-WA-01" }, "idem-pin-rfq-2");
+    const secondFloor = second.quote_lines.find((line) => line.flags.includes("BELOW_MARGIN_FLOOR"));
+    expect(secondFloor).toBeTruthy();
+    await expect(
+      patchQuoteLine(tenant, second.rfq.id, secondFloor!.id, {
+        expected_quote_version: second.quote.version,
+        margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: "0000" },
+      }),
+    ).rejects.toMatchObject({ status: 429, code: "PIN_RATE_LIMITED" });
   });
 
   it("rejects uploads larger than 5 MB with 413", async () => {
@@ -167,7 +200,7 @@ describe("Tier 3 security hardening", () => {
     const tenant = await resolveTenant(viewer);
     expect(tenant.actor_id).toBe("user:4242");
     expect(tenant.user.full_name).toContain("Ada Viewer");
-    expect(tenant.user.id).not.toBe("00000000-0000-4000-8000-000000000101");
+    expect(tenant.user.id).toBe(SANDBOX_REP_ID);
 
     const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-actor");
     const line = created.quote_lines[0]!;
@@ -179,7 +212,28 @@ describe("Tier 3 security hardening", () => {
     const events = getAuditTrail(tenant.distributor_id);
     expect(events.length).toBeGreaterThan(0);
     expect(events.every((event) => event.actor_id === "user:4242")).toBe(true);
+    expect(events.every((event) => event.user_id === SANDBOX_REP_ID)).toBe(true);
     expect(events.every((event) => event.payload.actor_id === "user:4242")).toBe(true);
+  });
+
+  it("rejects chunked request bodies that exceed 5 MB without Content-Length", async () => {
+    const payload = Buffer.alloc(MAX_UPLOAD_BYTES + 1, 65);
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(payload);
+        controller.close();
+      },
+    });
+    const oversized = new Request("http://voltquote.local/api/rfqs", {
+      method: "POST",
+      body: stream,
+      duplex: "half",
+    } as RequestInit);
+    expect(oversized.headers.get("content-length")).toBeNull();
+    await expect(readRequestBytesWithinCap(oversized)).rejects.toMatchObject({
+      status: 413,
+      code: "PAYLOAD_TOO_LARGE",
+    });
   });
 
   it("falls back to a labeled local/dev identity outside hosted viewer mode", async () => {
