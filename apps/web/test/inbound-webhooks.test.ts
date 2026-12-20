@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { deflateRawSync } from "node:zlib";
+import { deflateRawSync, deflateSync } from "node:zlib";
 import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
@@ -7,9 +7,13 @@ import { priceLine } from "@voltquote/pricing";
 import { POST as emailPost } from "../../app/api/webhooks/email/inbound/route";
 import { GET as whatsappGet, POST as whatsappPost } from "../../app/api/webhooks/whatsapp/route";
 import { parseInboundEmailPayload, extractInboundBom } from "../src/lib/inbound/email-parser";
-import { inspectZipArchive } from "../src/lib/inbound/limits";
+import { extractPdfTextLayer, inspectZipArchive } from "../src/lib/inbound/limits";
 import { resolveInboundDistributor } from "../src/lib/inbound/idempotency";
-import { setWhatsAppExtractors } from "../src/lib/inbound/whatsapp-parser";
+import {
+  GraphMediaFetcher,
+  assertAllowedMetaMediaUrl,
+  setWhatsAppExtractors,
+} from "../src/lib/inbound/whatsapp-parser";
 import { getWorkspace, listRfqs } from "../src/lib/quote-service";
 import { loadSandboxCatalog } from "../src/lib/sandbox-data";
 import { sandboxNow } from "../src/lib/pricing-bridge";
@@ -144,6 +148,76 @@ function simplePdf(text: string): Buffer {
     "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
   ];
   return Buffer.from(`%PDF-1.4\n${objects.join("")}trailer << /Root 1 0 R >>\n%%EOF\n`, "latin1");
+}
+
+function flatePdf(text: string): Buffer {
+  const stream = deflateSync(Buffer.from(`BT /F1 12 Tf 72 720 Td (${text}) Tj ET`, "latin1"));
+  const header = Buffer.from(
+    `%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n4 0 obj << /Filter /FlateDecode /Length ${stream.length} >> stream\n`,
+    "latin1",
+  );
+  const footer = Buffer.from(
+    `\nendstream\nendobj\n5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n`,
+    "latin1",
+  );
+  return Buffer.concat([header, stream, footer]);
+}
+
+function storedZip(name: string, data: Buffer, declaredUncompressed = data.byteLength): Buffer {
+  const nameBuf = Buffer.from(name);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(0, 8);
+  local.writeUInt32LE(data.byteLength, 18);
+  local.writeUInt32LE(data.byteLength, 22);
+  local.writeUInt16LE(nameBuf.length, 26);
+  const localFull = Buffer.concat([local, nameBuf, data]);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(0, 10);
+  central.writeUInt32LE(data.byteLength, 20);
+  central.writeUInt32LE(declaredUncompressed, 24);
+  central.writeUInt16LE(nameBuf.length, 28);
+  const centralFull = Buffer.concat([central, nameBuf]);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(centralFull.length, 12);
+  eocd.writeUInt32LE(localFull.length, 16);
+  return Buffer.concat([localFull, centralFull, eocd]);
+}
+
+function forgedDeflateZip(uncompressed: Buffer, declaredUncompressed: number): Buffer {
+  const name = Buffer.from("xl/workbook.xml");
+  const compressed = deflateRawSync(uncompressed);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(compressed.length, 18);
+  local.writeUInt32LE(declaredUncompressed, 22);
+  local.writeUInt16LE(name.length, 26);
+  const localFull = Buffer.concat([local, name, compressed]);
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(compressed.length, 20);
+  central.writeUInt32LE(declaredUncompressed, 24);
+  central.writeUInt16LE(name.length, 28);
+  const centralFull = Buffer.concat([central, name]);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(centralFull.length, 12);
+  eocd.writeUInt32LE(localFull.length, 16);
+  return Buffer.concat([localFull, centralFull, eocd]);
 }
 
 function zipBombBuffer(): Buffer {
@@ -375,6 +449,9 @@ describe("signed inbound email and WhatsApp webhooks", () => {
     );
     const pdfBom = await extractInboundBom(pdfParsed);
     expect(pdfBom.pasted_text).toContain("pastillas QO");
+
+    const flateText = extractPdfTextLayer(flatePdf("3 pastillas QO de 20"));
+    expect(flateText).toContain("pastillas QO");
   });
 
   it("maps recipient aliases and fails closed when the tenant is unmapped", async () => {
@@ -649,5 +726,149 @@ describe("signed inbound email and WhatsApp webhooks", () => {
     if (qoLine?.sku) {
       expect(qoLine.sku.raw_description.toUpperCase()).not.toMatch(/\bQP\b/);
     }
+  });
+
+  it("rejects Meta media URLs that are not HTTPS official hosts and refuses redirects", async () => {
+    expect(() => assertAllowedMetaMediaUrl("http://lookaside.fbsbx.com/media")).toThrow(/HTTPS/);
+    expect(() => assertAllowedMetaMediaUrl("https://169.254.169.254/latest/meta-data")).toThrow(/no permitido/);
+    expect(() => assertAllowedMetaMediaUrl("https://evil.example/steal")).toThrow(/no permitido/);
+    expect(assertAllowedMetaMediaUrl("https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1").hostname).toBe(
+      "lookaside.fbsbx.com",
+    );
+
+    const originalFetch = globalThis.fetch;
+    const seen: Array<{ url: string; redirect?: RequestRedirect }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      seen.push({ url, redirect: init?.redirect });
+      if (url.includes("graph.facebook.com")) {
+        return new Response(JSON.stringify({ url: "https://evil.example/media", mime_type: "audio/ogg" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      throw new Error("media fetch should not run for disallowed hosts");
+    }) as typeof fetch;
+    try {
+      await expect(new GraphMediaFetcher("token").fetchMedia("media-1")).rejects.toMatchObject({
+        status: 422,
+        code: "MEDIA_FETCH_FAILED",
+      });
+      expect(seen.every((entry) => entry.redirect === "error")).toBe(true);
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        seen.push({ url, redirect: init?.redirect });
+        if (url.includes("graph.facebook.com")) {
+          return new Response(
+            JSON.stringify({ url: "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=1", mime_type: "audio/ogg" }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        throw new TypeError("redirect");
+      }) as typeof fetch;
+      await expect(new GraphMediaFetcher("token").fetchMedia("media-2")).rejects.toMatchObject({
+        status: 422,
+        code: "MEDIA_FETCH_FAILED",
+      });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("rejects a forged ZIP central-directory size and maps corrupt OOXML to 400", async () => {
+    const bomb = forgedDeflateZip(Buffer.alloc(21 * 1024 * 1024, 0), 10);
+    expect(() => inspectZipArchive(bomb)).toThrow(/expande|límite|bomba/i);
+
+    const corrupt = storedZip("[Content_Types].xml", Buffer.from("not-ooxml"));
+    const payload = postmarkPayload({
+      MessageID: "<corrupt-xlsx@cliente.mx>",
+      TextBody: "",
+      Attachments: [
+        {
+          Name: "corrupto.xlsx",
+          Content: corrupt.toString("base64"),
+          ContentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        },
+      ],
+    });
+    const body = JSON.stringify(payload);
+    const response = await emailPost(
+      jsonRequest("http://voltquote.local/api/webhooks/email/inbound", body, {
+        "x-postmark-signature": postmarkSignature(body),
+      }),
+    );
+    expect(response.status).toBe(400);
+  });
+
+  it("does not route inbound email from a spoofed To domain or attacker-controlled recipient order", async () => {
+    await expect(
+      resolveInboundDistributor({
+        recipients: [
+          "cotizaciones+otro-tenant-demo@evil.com",
+          "cotizaciones+electrica-del-norte-demo@inbound.voltquote.mx",
+        ],
+      }),
+    ).resolves.toBe(SANDBOX_DISTRIBUTOR_ID);
+
+    const payload = postmarkPayload({
+      OriginalRecipient: "cotizaciones+electrica-del-norte-demo@inbound.voltquote.mx",
+      To: "cotizaciones+otro-tenant-demo@evil.com, cotizaciones+electrica-del-norte-demo@inbound.voltquote.mx",
+      MessageID: "<spoof-to@cliente.mx>",
+    });
+    const body = JSON.stringify(payload);
+    const response = await emailPost(
+      jsonRequest("http://voltquote.local/api/webhooks/email/inbound", body, {
+        "x-postmark-signature": postmarkSignature(body),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { rfq_id: string };
+    const sandboxItems = await listRfqs(await sandboxTenant(), { channel: "EMAIL" });
+    expect(sandboxItems.some((item) => item.rfq.id === json.rfq_id)).toBe(true);
+    const tenantBItems = await listRfqs(tenantB(), { channel: "EMAIL" });
+    expect(tenantBItems.some((item) => item.rfq.id === json.rfq_id)).toBe(false);
+  });
+
+  it("acknowledges unsupported WhatsApp events with 200 and still processes mixed batches", async () => {
+    const payload = {
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                messaging_product: "whatsapp",
+                metadata: { phone_number_id: WA_PHONE },
+                messages: [
+                  {
+                    id: "wamid.TEXT-MIX",
+                    type: "text",
+                    text: { body: "3 pastillas QO de 20" },
+                  },
+                  {
+                    id: "wamid.REACTION1",
+                    type: "reaction",
+                    reaction: { message_id: "wamid.TEXT-MIX", emoji: "👍" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const body = JSON.stringify(payload);
+    const response = await whatsappPost(
+      jsonRequest("http://voltquote.local/api/webhooks/whatsapp", body, {
+        "x-hub-signature-256": whatsappSignature(body),
+      }),
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { results: Array<{ rfq_id: string }>; ignored: number };
+    expect(json.results).toHaveLength(1);
+    expect(json.ignored).toBeGreaterThan(0);
+    const workspace = await getWorkspace(await sandboxTenant(), json.results[0]!.rfq_id);
+    expect(workspace.rfq.channel).toBe("WHATSAPP");
   });
 });

@@ -90,10 +90,10 @@ export function verifySvixSignature(args: {
     throw unauthorizedWebhook();
   }
 
-  const ts = Number(timestamp);
-  if (!Number.isFinite(ts)) {
+  if (!/^\d+$/.test(timestamp)) {
     throw unauthorizedWebhook("Timestamp de webhook inválido");
   }
+  const ts = Number(timestamp);
   const now = args.nowSeconds ?? Math.floor(Date.now() / 1000);
   if (Math.abs(now - ts) > SVIX_TOLERANCE_SECONDS) {
     throw unauthorizedWebhook("Timestamp de webhook fuera de la ventana permitida");

@@ -189,8 +189,11 @@ function detectProvider(payload: unknown): "postmark" | "resend" {
   return "resend";
 }
 
-export function parseInboundEmailPayload(payload: unknown): ParsedInboundEmail {
-  const provider = detectProvider(payload);
+export function parseInboundEmailPayload(
+  payload: unknown,
+  providerHint?: "postmark" | "resend",
+): ParsedInboundEmail {
+  const provider = providerHint ?? detectProvider(payload);
   if (provider === "postmark") {
     const parsed = postmarkInboundSchema.safeParse(payload);
     if (!parsed.success) {
@@ -199,11 +202,15 @@ export function parseInboundEmailPayload(payload: unknown): ParsedInboundEmail {
     const body = parsed.data;
     const headers = body.Headers;
     const sender = extractEmailAddress(body.FromFull?.Email ?? body.From ?? "");
-    const recipients = [
-      ...splitAddresses(body.OriginalRecipient),
-      ...splitAddresses(body.To),
-      ...(body.ToFull ?? []).map((entry) => extractEmailAddress(entry.Email ?? "")),
-    ].filter(Boolean);
+    const originalRecipients = splitAddresses(body.OriginalRecipient);
+    const recipients = (
+      originalRecipients.length > 0
+        ? originalRecipients
+        : [
+            ...splitAddresses(body.To),
+            ...(body.ToFull ?? []).map((entry) => extractEmailAddress(entry.Email ?? "")),
+          ]
+    ).filter(Boolean);
     const messageId =
       (body.MessageID ?? headerLookup(headers, "message-id") ?? "").trim() ||
       headerLookup(headers, "Message-ID") ||
@@ -274,7 +281,12 @@ export async function assertSpreadsheetSafe(buffer: Buffer, name: string): Promi
   assertDecodedBytesWithinCap(buffer.byteLength, `Archivo ${name}`);
   inspectZipArchive(buffer);
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+  try {
+    await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(400, "VALIDATION_ERROR", "No se pudo leer el Excel inbound");
+  }
   if (workbook.worksheets.length > MAX_SPREADSHEET_SHEETS) {
     throw new ApiError(413, "PAYLOAD_TOO_LARGE", "El Excel tiene demasiadas hojas");
   }
