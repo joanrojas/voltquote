@@ -26,15 +26,15 @@ jobs:
         with:
           script: |
             const REQUIRED_CHECKS = [
-              "TypeScript & Postgres/RLS",
-              "Playwright E2E",
-              "Go Windows Sync Agent",
+              "Fast Checks",
+              "CI Gate",
             ];
             const BLOCKING_LABELS = ["needs-human-review", "do-not-merge", "changes-requested"];
             const HUMAN_REVIEW_COMMENT_MARKER = "<!-- voltquote-auto-merge-human-review -->";
             const SENSITIVE_FILES = new Set([
               "AGENTS.md",
               "scripts/check-agents-md.mjs",
+              "scripts/ci-path-filter.mjs",
               "src/lib/viewer-identity.ts",
               "src/lib/pin-rate-limit.ts",
               "src/lib/tenant.ts",

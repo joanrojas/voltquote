@@ -1,6 +1,6 @@
 ## Summary
 
-<!-- What changed and why. One track per PR. Rebase onto latest main before the final push. -->
+<!-- What changed and why. One track per PR. Rebase onto latest main before the final push. Open as Draft while iterating. When CI Gate is green, mark Ready for review and post a PR comment containing `/ready-for-qa`. -->
 
 ## AGENTS.md compliance
 
@@ -30,4 +30,5 @@
 
 - [ ] This PR does **not** touch sensitive boundaries, **or** it has the `needs-human-review` label
 - Sensitive boundaries (never auto-merged unattended): Postgres RLS/schema migrations, auth/PIN/session/tenant code, `packages/pricing` math, `AGENTS.md`, contract lint/rules, `.github/workflows/`
-- Auto-merge requires `@VoltQuote QA & Reviewer` sign-off, the `qa-approved` label, passing CI (`TypeScript & Postgres/RLS`, `Playwright E2E`, `Go Windows Sync Agent`), and no `needs-human-review` / `do-not-merge` label
+- Auto-merge requires `@VoltQuote QA & Reviewer` sign-off, the `qa-approved` label, passing CI (`Fast Checks`, `CI Gate`), and no `needs-human-review` / `do-not-merge` label
+- After `CI Gate` is green, mark Ready for review and post one PR comment containing `/ready-for-qa`. If QA applies `changes-requested`, batch fixes, wait for `CI Gate`, then post a single `/ready-for-qa` comment for re-review.

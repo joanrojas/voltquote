@@ -47,8 +47,14 @@ Set `DATABASE_URL` before running migrations or RLS tests. RLS tests use that UR
 # Typecheck every workspace
 npm run typecheck
 
-# Unit + integration tests
+# Unit + integration tests (fast non-DB suite + Postgres RLS + Go)
 npm test
+
+# Fast unit tests only (no Postgres, no Go)
+npm run test:fast
+
+# Postgres RLS tests (requires DATABASE_URL and psql)
+npm run test:db
 
 # Playwright E2E against a local Next.js server (or VOLTQUOTE_E2E_URL)
 npm run test:e2e
