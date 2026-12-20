@@ -1,0 +1,441 @@
+import { z } from "zod";
+import { ApiError } from "../errors";
+import { MAX_UPLOAD_BYTES, payloadTooLarge } from "../upload-limits";
+import { assertSpreadsheetSafe } from "./email-parser";
+import { assertDecodedBytesWithinCap, extractPdfTextLayer } from "./limits";
+
+const mediaSchema = z
+  .object({
+    id: z.string().min(1),
+    mime_type: z.string().optional(),
+    sha256: z.string().optional(),
+    caption: z.string().optional(),
+    filename: z.string().optional(),
+    voice: z.boolean().optional(),
+  })
+  .passthrough();
+
+const messageSchema = z
+  .object({
+    from: z.string().optional(),
+    id: z.string().min(1),
+    timestamp: z.string().optional(),
+    type: z.string().min(1),
+    text: z.object({ body: z.string().optional() }).passthrough().optional(),
+    audio: mediaSchema.optional(),
+    image: mediaSchema.optional(),
+    document: mediaSchema.optional(),
+  })
+  .passthrough();
+
+export const whatsappWebhookSchema = z
+  .object({
+    object: z.string().optional(),
+    entry: z
+      .array(
+        z
+          .object({
+            id: z.string().optional(),
+            changes: z
+              .array(
+                z
+                  .object({
+                    field: z.string().optional(),
+                    value: z
+                      .object({
+                        messaging_product: z.string().optional(),
+                        metadata: z
+                          .object({
+                            display_phone_number: z.string().optional(),
+                            phone_number_id: z.string().optional(),
+                          })
+                          .passthrough()
+                          .optional(),
+                        messages: z.array(messageSchema).optional(),
+                        statuses: z.array(z.unknown()).optional(),
+                      })
+                      .passthrough(),
+                  })
+                  .passthrough(),
+              )
+              .optional(),
+          })
+          .passthrough(),
+      )
+      .optional(),
+  })
+  .passthrough();
+
+export interface FetchedMedia {
+  buffer: Buffer;
+  mime: string;
+  filename?: string;
+}
+
+export interface MediaFetcher {
+  fetchMedia(mediaId: string): Promise<FetchedMedia>;
+}
+
+export interface AudioTranscriber {
+  transcribe(input: { buffer: Buffer; mime: string }): Promise<string>;
+}
+
+export interface ImageExtractor {
+  extractText(input: { buffer: Buffer; mime: string }): Promise<string>;
+}
+
+export interface WhatsAppExtractors {
+  mediaFetcher: MediaFetcher;
+  audioTranscriber: AudioTranscriber;
+  imageExtractor: ImageExtractor;
+}
+
+export interface ParsedWhatsAppMessage {
+  messageId: string;
+  phoneNumberId: string;
+  type: "text" | "audio" | "image" | "document" | "unsupported";
+  text: string;
+  mediaId: string | null;
+  mime: string | null;
+  filename: string | null;
+  caption: string | null;
+}
+
+const extractorOverrides: Partial<WhatsAppExtractors> = {};
+
+export function setWhatsAppExtractors(overrides: Partial<WhatsAppExtractors> | null): void {
+  extractorOverrides.mediaFetcher = overrides?.mediaFetcher;
+  extractorOverrides.audioTranscriber = overrides?.audioTranscriber;
+  extractorOverrides.imageExtractor = overrides?.imageExtractor;
+}
+
+export function resetWhatsAppExtractors(): void {
+  setWhatsAppExtractors(null);
+}
+
+const FETCH_TIMEOUT_MS = 15_000;
+const META_MEDIA_HOSTS = new Set(["graph.facebook.com", "lookaside.fbsbx.com"]);
+
+export function assertAllowedMetaMediaUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new ApiError(422, "MEDIA_FETCH_FAILED", "URL de medio de WhatsApp inválida");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new ApiError(422, "MEDIA_FETCH_FAILED", "El medio de WhatsApp debe usar HTTPS");
+  }
+  const host = parsed.hostname.toLowerCase();
+  const allowed =
+    META_MEDIA_HOSTS.has(host) ||
+    host.endsWith(".fbcdn.net") ||
+    host.endsWith(".fbsbx.com") ||
+    host.endsWith(".facebook.com");
+  if (!allowed) {
+    throw new ApiError(422, "MEDIA_FETCH_FAILED", "Host de medio de WhatsApp no permitido");
+  }
+  return parsed;
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, {
+      ...init,
+      redirect: "error",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(422, "MEDIA_FETCH_FAILED", "No se pudo contactar el origen oficial del medio");
+  }
+}
+
+async function readResponseBytesLimited(response: Response, label: string): Promise<Buffer> {
+  const declared = response.headers.get("content-length");
+  if (declared) {
+    const bytes = Number(declared);
+    if (Number.isFinite(bytes) && bytes > MAX_UPLOAD_BYTES) {
+      throw payloadTooLarge(`${label} excede el límite de 5 MB`);
+    }
+  }
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_UPLOAD_BYTES) {
+        throw payloadTooLarge(`${label} excede el límite de 5 MB`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore cancel failures after the body was consumed or aborted
+    }
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
+}
+
+export class GraphMediaFetcher implements MediaFetcher {
+  constructor(
+    private readonly accessToken: string,
+    private readonly apiVersion = process.env.WHATSAPP_GRAPH_VERSION?.trim() || "v21.0",
+  ) {}
+
+  async fetchMedia(mediaId: string): Promise<FetchedMedia> {
+    const metaResponse = await fetchWithTimeout(
+      `https://graph.facebook.com/${this.apiVersion}/${encodeURIComponent(mediaId)}`,
+      { headers: { Authorization: `Bearer ${this.accessToken}` } },
+    );
+    if (!metaResponse.ok) {
+      throw new ApiError(422, "MEDIA_FETCH_FAILED", "No se pudo obtener el medio de WhatsApp");
+    }
+    const meta = (await metaResponse.json()) as { url?: string; mime_type?: string; file_size?: string | number };
+    if (!meta.url) {
+      throw new ApiError(422, "MEDIA_FETCH_FAILED", "WhatsApp no devolvió URL de medio");
+    }
+    const mediaUrl = assertAllowedMetaMediaUrl(meta.url);
+    if (meta.file_size !== undefined) {
+      const size = Number(meta.file_size);
+      if (Number.isFinite(size) && size > MAX_UPLOAD_BYTES) {
+        throw payloadTooLarge("El medio de WhatsApp excede el límite de 5 MB");
+      }
+    }
+    const mediaResponse = await fetchWithTimeout(mediaUrl.toString(), {
+      headers: { Authorization: `Bearer ${this.accessToken}` },
+    });
+    if (!mediaResponse.ok) {
+      throw new ApiError(422, "MEDIA_FETCH_FAILED", "No se pudo descargar el medio de WhatsApp");
+    }
+    const buffer = await readResponseBytesLimited(mediaResponse, "El medio de WhatsApp");
+    return {
+      buffer,
+      mime: meta.mime_type ?? mediaResponse.headers.get("content-type") ?? "application/octet-stream",
+    };
+  }
+}
+
+export class ConfiguredAudioTranscriber implements AudioTranscriber {
+  async transcribe(input: { buffer: Buffer; mime: string }): Promise<string> {
+    const endpoint = process.env.TRANSCRIPTION_API_URL?.trim() || process.env.OPENAI_TRANSCRIPTION_URL?.trim();
+    const apiKey = process.env.TRANSCRIPTION_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim();
+    if (!endpoint || !apiKey) {
+      throw new ApiError(422, "EXTRACTOR_UNAVAILABLE", "No hay transcriptor de audio configurado");
+    }
+    assertDecodedBytesWithinCap(input.buffer.byteLength, "El audio");
+    const form = new FormData();
+    form.set("file", new Blob([new Uint8Array(input.buffer)], { type: input.mime }), "voice.ogg");
+    form.set("model", process.env.TRANSCRIPTION_MODEL?.trim() || "whisper-1");
+    const response = await fetchWithTimeout(endpoint, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+    });
+    if (!response.ok) {
+      throw new ApiError(422, "TRANSCRIPTION_FAILED", "No se pudo transcribir la nota de voz");
+    }
+    const body = (await response.json()) as { text?: string };
+    return (body.text ?? "").trim();
+  }
+}
+
+export class ConfiguredImageExtractor implements ImageExtractor {
+  async extractText(input: { buffer: Buffer; mime: string }): Promise<string> {
+    const endpoint = process.env.VISION_API_URL?.trim() || process.env.OPENAI_VISION_URL?.trim();
+    const apiKey = process.env.VISION_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim();
+    if (!endpoint || !apiKey) {
+      throw new ApiError(422, "EXTRACTOR_UNAVAILABLE", "No hay extractor de imagen configurado");
+    }
+    assertDecodedBytesWithinCap(input.buffer.byteLength, "La imagen");
+    const response = await fetchWithTimeout(endpoint, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        mime: input.mime,
+        image_base64: input.buffer.toString("base64"),
+        instruction: "Extract the handwritten or printed material list as plain text lines only. Do not compute prices, quantities totals, tax, or FX.",
+      }),
+    });
+    if (!response.ok) {
+      throw new ApiError(422, "VISION_FAILED", "No se pudo leer la lista de la imagen");
+    }
+    const body = (await response.json()) as { text?: string };
+    return (body.text ?? "").trim();
+  }
+}
+
+export function resolveWhatsAppExtractors(): WhatsAppExtractors {
+  const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim() ?? "";
+  return {
+    mediaFetcher:
+      extractorOverrides.mediaFetcher ??
+      (token
+        ? new GraphMediaFetcher(token)
+        : {
+            async fetchMedia() {
+              throw new ApiError(422, "EXTRACTOR_UNAVAILABLE", "No hay token de WhatsApp Cloud API configurado");
+            },
+          }),
+    audioTranscriber: extractorOverrides.audioTranscriber ?? new ConfiguredAudioTranscriber(),
+    imageExtractor: extractorOverrides.imageExtractor ?? new ConfiguredImageExtractor(),
+  };
+}
+
+export function parseWhatsAppWebhook(payload: unknown): {
+  messages: ParsedWhatsAppMessage[];
+  ignoredStatuses: number;
+  ignoredUnsupported: number;
+} {
+  const parsed = whatsappWebhookSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Payload de WhatsApp Cloud API inválido");
+  }
+  if (parsed.data.object && parsed.data.object !== "whatsapp_business_account") {
+    throw new ApiError(400, "VALIDATION_ERROR", "Solo se acepta el webhook oficial de WhatsApp Business Cloud API");
+  }
+
+  const messages: ParsedWhatsAppMessage[] = [];
+  let ignoredStatuses = 0;
+  let ignoredUnsupported = 0;
+  for (const entry of parsed.data.entry ?? []) {
+    for (const change of entry.changes ?? []) {
+      const value = change.value;
+      if (value.messaging_product && value.messaging_product !== "whatsapp") {
+        throw new ApiError(400, "VALIDATION_ERROR", "Producto de mensajería no soportado");
+      }
+      ignoredStatuses += value.statuses?.length ?? 0;
+      const phoneNumberId = value.metadata?.phone_number_id?.trim() ?? "";
+      for (const message of value.messages ?? []) {
+        const type = message.type;
+        if (type === "text") {
+          messages.push({
+            messageId: message.id,
+            phoneNumberId,
+            type: "text",
+            text: message.text?.body ?? "",
+            mediaId: null,
+            mime: null,
+            filename: null,
+            caption: null,
+          });
+          continue;
+        }
+        if (type === "audio" && message.audio?.id) {
+          messages.push({
+            messageId: message.id,
+            phoneNumberId,
+            type: "audio",
+            text: "",
+            mediaId: message.audio.id,
+            mime: message.audio.mime_type ?? "audio/ogg",
+            filename: null,
+            caption: null,
+          });
+          continue;
+        }
+        if (type === "image" && message.image?.id) {
+          messages.push({
+            messageId: message.id,
+            phoneNumberId,
+            type: "image",
+            text: "",
+            mediaId: message.image.id,
+            mime: message.image.mime_type ?? "image/jpeg",
+            filename: null,
+            caption: message.image.caption ?? null,
+          });
+          continue;
+        }
+        if (type === "document" && message.document?.id) {
+          messages.push({
+            messageId: message.id,
+            phoneNumberId,
+            type: "document",
+            text: "",
+            mediaId: message.document.id,
+            mime: message.document.mime_type ?? "application/octet-stream",
+            filename: message.document.filename ?? "documento.bin",
+            caption: message.document.caption ?? null,
+          });
+          continue;
+        }
+        ignoredUnsupported += 1;
+      }
+    }
+  }
+  return { messages, ignoredStatuses, ignoredUnsupported };
+}
+
+export async function extractWhatsAppBom(
+  message: ParsedWhatsAppMessage,
+  extractors: WhatsAppExtractors = resolveWhatsAppExtractors(),
+): Promise<{ pasted_text: string; files: Array<{ name: string; mime: string; buffer: Buffer }> }> {
+  if (message.type === "unsupported") {
+    throw new ApiError(400, "VALIDATION_ERROR", "Tipo de mensaje de WhatsApp no soportado");
+  }
+  if (message.type === "text") {
+    const text = message.text.trim();
+    if (!text) throw new ApiError(400, "VALIDATION_ERROR", "El mensaje de WhatsApp está vacío");
+    return { pasted_text: text, files: [] };
+  }
+  if (!message.mediaId) {
+    throw new ApiError(400, "VALIDATION_ERROR", "El mensaje de WhatsApp no incluye medio");
+  }
+  const media = await extractors.mediaFetcher.fetchMedia(message.mediaId);
+  assertDecodedBytesWithinCap(media.buffer.byteLength, "El medio de WhatsApp");
+
+  if (message.type === "audio") {
+    const mime = message.mime ?? media.mime;
+    if (!/ogg|opus|mpeg|mp4|aac|amr/i.test(mime)) {
+      throw new ApiError(400, "VALIDATION_ERROR", "Formato de audio no soportado");
+    }
+    const transcript = (await extractors.audioTranscriber.transcribe({ buffer: media.buffer, mime })).trim();
+    if (!transcript) {
+      throw new ApiError(400, "VALIDATION_ERROR", "La nota de voz no produjo texto");
+    }
+    return { pasted_text: transcript, files: [] };
+  }
+
+  if (message.type === "image") {
+    const extracted = (await extractors.imageExtractor.extractText({ buffer: media.buffer, mime: message.mime ?? media.mime })).trim();
+    const caption = message.caption?.trim() ?? "";
+    const pasted_text = [caption, extracted].filter(Boolean).join("\n");
+    if (!pasted_text) {
+      throw new ApiError(400, "VALIDATION_ERROR", "La imagen no produjo partidas");
+    }
+    return { pasted_text, files: [] };
+  }
+
+  const filename = message.filename ?? media.filename ?? "documento.bin";
+  const mime = message.mime ?? media.mime;
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".xlsx") || mime.includes("spreadsheetml")) {
+    await assertSpreadsheetSafe(media.buffer, filename);
+    return { pasted_text: message.caption ?? "", files: [{ name: filename, mime, buffer: media.buffer }] };
+  }
+  if (lower.endsWith(".csv") || mime.includes("csv")) {
+    return { pasted_text: message.caption ?? "", files: [{ name: filename, mime, buffer: media.buffer }] };
+  }
+  if (lower.endsWith(".txt") || mime.startsWith("text/plain")) {
+    return { pasted_text: media.buffer.toString("utf8"), files: [] };
+  }
+  if (lower.endsWith(".pdf") || mime.includes("pdf")) {
+    const pdfText = extractPdfTextLayer(media.buffer);
+    const pasted_text = [message.caption ?? "", pdfText].filter(Boolean).join("\n").trim();
+    if (!pasted_text) {
+      throw new ApiError(400, "VALIDATION_ERROR", "El PDF no contiene texto extraíble");
+    }
+    return { pasted_text, files: [] };
+  }
+  throw new ApiError(400, "VALIDATION_ERROR", "Documento de WhatsApp no soportado");
+}

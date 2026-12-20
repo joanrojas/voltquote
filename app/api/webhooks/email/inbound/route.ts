@@ -1,20 +1,25 @@
-import { NextResponse } from "next/server";
+import { handleInboundEmail } from "@/lib/inbound/intake";
+import { verifyEmailWebhook } from "@/lib/inbound/verify";
+import { json, toErrorResponse } from "@/lib/http";
+import { ApiError } from "@/lib/errors";
+import { readRequestBytesWithinCap } from "@/lib/upload-limits";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
-/**
- * Stage 2 contract stub. Production intake will verify Postmark inbound
- * webhook signatures and deduplicate on Message-ID. MVP web intake does not
- * depend on this route.
- */
-export async function POST() {
-  return NextResponse.json(
-    {
-      error: {
-        code: "NOT_IMPLEMENTED",
-        message: "Stage 2 Postmark inbound webhook — contrato reservado, no activo en este slice",
-      },
-    },
-    { status: 501 },
-  );
+export async function POST(request: Request) {
+  try {
+    const rawBody = await readRequestBytesWithinCap(request);
+    const provider = verifyEmailWebhook(rawBody, request.headers);
+    let payload: unknown;
+    try {
+      payload = JSON.parse(Buffer.from(rawBody).toString("utf8"));
+    } catch {
+      throw new ApiError(400, "VALIDATION_ERROR", "JSON inválido");
+    }
+    const result = await handleInboundEmail(payload, provider);
+    return json(result, 200);
+  } catch (error) {
+    return toErrorResponse(error);
+  }
 }
