@@ -137,14 +137,35 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
       if (gold.expected_erp_sku_id) expectedSkuIds.add(gold.expected_erp_sku_id);
       const extractedLine = aligned.get(gold.line_number) ?? null;
       if (extractedLine) recalledLines += 1;
-      const raw = extractedLine?.raw_text ?? gold.raw_text;
-      const match = matcher.match(raw, {
-        uom: extractedLine?.parsed_uom ?? null,
-        qty: extractedLine?.parsed_qty ?? null,
-        brand: extractedLine?.parsed_brand ?? null,
-        mpn: extractedLine?.parsed_mpn ?? null,
-        sku: extractedLine?.parsed_sku ?? null,
-      });
+      const raw = extractedLine?.raw_text ?? "";
+      const match = extractedLine
+        ? matcher.match(raw, {
+            uom: extractedLine.parsed_uom ?? null,
+            qty: extractedLine.parsed_qty ?? null,
+            brand: extractedLine.parsed_brand ?? null,
+            mpn: extractedLine.parsed_mpn ?? null,
+            sku: extractedLine.parsed_sku ?? null,
+          })
+        : {
+            parsed: {
+              raw: "",
+              qty: null,
+              uom: null,
+              category: null,
+              brand: null,
+              specs: {},
+              tokens: [],
+              poles_unconfirmed: false,
+              missing_critical_spec: true,
+              wants_roll: false,
+              wants_cut_meter: false,
+              mpn_guess: null,
+            },
+            top: null,
+            candidates: [],
+            match_type: "UNMATCHED" as const,
+            extra_flags: [],
+          };
       const ranked = uniqueCandidates(match.top, match.candidates);
       const predictedIds = ranked.map((c) => c.sku.erp_sku_id);
 

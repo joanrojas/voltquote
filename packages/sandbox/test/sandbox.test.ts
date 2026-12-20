@@ -1,16 +1,31 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { CanonicalSkuRecordSchema } from "@voltquote/schema";
 import { generateSandbox } from "../src/generate.js";
 import { assertEquivalentSymmetry, mountsAreCompatible } from "../src/equivalents.js";
 import type { BrandEquivalent } from "@voltquote/schema";
 import type { CatalogSku } from "../src/catalog.js";
 
+const tempDirs: string[] = [];
+
+function sandboxTempDir(prefix: string): string {
+  const outDir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(outDir);
+  return outDir;
+}
+
 describe("sandbox generator", () => {
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("builds 2,500 SKUs, 400–550 equivalents, and 55+ Golden RFQs", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "vq-sandbox-"));
+    const outDir = sandboxTempDir("vq-sandbox-");
     const result = await generateSandbox({ outDir });
     expect(result.sku_count).toBe(2500);
     expect(result.golden_rfq_count).toBeGreaterThanOrEqual(55);
@@ -32,7 +47,7 @@ describe("sandbox generator", () => {
   });
 
   it("covers all 9 electrical categories with unique Golden RFQ bodies and ≥60 SKUs", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "vq-golden-"));
+    const outDir = sandboxTempDir("vq-golden-");
     await generateSandbox({ outDir });
     const goldens = JSON.parse(readFileSync(join(outDir, "golden_rfqs.json"), "utf8")) as Array<{
       id: string;
@@ -65,7 +80,7 @@ describe("sandbox generator", () => {
   });
 
   it("keeps BrandEquivalent pairs 100% bidirectional and blocks unsafe mounts", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "vq-eq-"));
+    const outDir = sandboxTempDir("vq-eq-");
     await generateSandbox({ outDir });
     const equivalents = JSON.parse(readFileSync(join(outDir, "brand_equivalents.json"), "utf8")) as BrandEquivalent[];
     expect(assertEquivalentSymmetry(equivalents)).toEqual([]);
@@ -89,7 +104,7 @@ describe("sandbox generator", () => {
   });
 
   it("gives sandbox duplicates realistic ERP traits without relying on -DUP suffixes", async () => {
-    const outDir = mkdtempSync(join(tmpdir(), "vq-dup-"));
+    const outDir = sandboxTempDir("vq-dup-");
     await generateSandbox({ outDir });
     const skus = readFileSync(join(outDir, "skus.jsonl"), "utf8")
       .split("\n")

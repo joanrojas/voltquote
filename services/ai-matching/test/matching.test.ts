@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { enrichSku } from "../src/enrich.js";
 import { HybridSkuMatcher } from "../src/match.js";
 import { parseMexicanElectricalQuery } from "../src/slang.js";
-import { extractCsvBom, extractExcelBom, extractWhatsAppLines } from "../src/extract.js";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { extractCsvBom, extractExcelBom, extractWhatsAppLines, parseBomQty } from "../src/extract.js";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
@@ -433,31 +433,47 @@ describe("Wave 1.1 matcher regressions", () => {
     expect(parsed.specs.amps).toBe(20);
   });
 
+  it("parses Mexican thousands-grouped and decimal-comma BOM quantities", () => {
+    expect(parseBomQty("1,200")).toBe(1200);
+    expect(parseBomQty("1,200.50")).toBe(1200.5);
+    expect(parseBomQty("2,5")).toBe(2.5);
+    expect(parseBomQty("10,000")).toBe(10000);
+
+    const lines = extractCsvBom(
+      'Cantidad;U.M.;Descripción\n"1,200";M;CAB CU THW-LS CAL 12 NG VIAKON\n"1,200.50";M;CAB CU THW-LS CAL 12 RJ VIAKON\n"2,5";M;POLIDUCTO NARANJA 3/4 IN\n',
+    );
+    expect(lines.map((line) => line.parsed_qty)).toEqual([1200, 1200.5, 2.5]);
+  });
+
   it("extracts multi-sheet Excel BOMs with MARCA/CLAVE/MPN columns", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vq-xlsx-"));
     const path = join(dir, "bom.xlsx");
-    const wb = new ExcelJS.Workbook();
-    const fuerza = wb.addWorksheet("FUERZA");
-    fuerza.mergeCells("A1:G1");
-    fuerza.getCell("A1").value = "SOLICITUD DE COTIZACION";
-    fuerza.addRow([]);
-    fuerza.addRow(["Partida", "Cant", "U.M.", "Marca", "Clave", "MPN", "Descripción"]);
-    fuerza.addRow([1, 4, "PZA", "SQD", "QO120", "QO120", "INT TERM QO 1P 20A SQD"]);
-    fuerza.addRow(["", "", "", "", "", "", "SUBTOTAL"]);
-    const control = wb.addWorksheet("CONTROL");
-    control.getCell("A1").value = "Hoja de control";
-    control.addRow([]);
-    control.addRow(["Cantidad", "U.M.", "Marca", "Código", "No. Parte", "Concepto"]);
-    control.addRow([2, "PZA", "BUSSMANN", "BUS-FRS-R-30", "FRS-R30", "FUSIBLE FRS-R 30A BUSSMANN 600V"]);
-    await wb.xlsx.writeFile(path);
+    try {
+      const wb = new ExcelJS.Workbook();
+      const fuerza = wb.addWorksheet("FUERZA");
+      fuerza.mergeCells("A1:G1");
+      fuerza.getCell("A1").value = "SOLICITUD DE COTIZACION";
+      fuerza.addRow([]);
+      fuerza.addRow(["Partida", "Cant", "U.M.", "Marca", "Clave", "MPN", "Descripción"]);
+      fuerza.addRow([1, 4, "PZA", "SQD", "QO120", "QO120", "INT TERM QO 1P 20A SQD"]);
+      fuerza.addRow(["", "", "", "", "", "", "SUBTOTAL"]);
+      const control = wb.addWorksheet("CONTROL");
+      control.getCell("A1").value = "Hoja de control";
+      control.addRow([]);
+      control.addRow(["Cantidad", "U.M.", "Marca", "Código", "No. Parte", "Concepto"]);
+      control.addRow([2, "PZA", "BUSSMANN", "BUS-FRS-R-30", "FRS-R30", "FUSIBLE FRS-R 30A BUSSMANN 600V"]);
+      await wb.xlsx.writeFile(path);
 
-    const lines = await extractExcelBom(path);
-    expect(lines).toHaveLength(2);
-    expect(lines[0]?.source_ref.sheet).toBe("FUERZA");
-    expect(lines[0]?.parsed_sku).toBe("QO120");
-    expect(lines[0]?.parsed_brand).toBe("SQD");
-    expect(lines[1]?.source_ref.sheet).toBe("CONTROL");
-    expect(lines[1]?.parsed_mpn).toBe("FRS-R30");
+      const lines = await extractExcelBom(path);
+      expect(lines).toHaveLength(2);
+      expect(lines[0]?.source_ref.sheet).toBe("FUERZA");
+      expect(lines[0]?.parsed_sku).toBe("QO120");
+      expect(lines[0]?.parsed_brand).toBe("SQD");
+      expect(lines[1]?.source_ref.sheet).toBe("CONTROL");
+      expect(lines[1]?.parsed_mpn).toBe("FRS-R30");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("extracts CSV BOMs with accented headers, semicolon delimiters, and Latin-1", () => {

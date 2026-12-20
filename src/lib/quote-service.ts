@@ -13,7 +13,7 @@ import type {
   RfqLine,
 } from "@voltquote/schema";
 import { IVA_RATE, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { extractCsvBom, extractExcelBom, extractWhatsAppLines } from "@voltquote/ai-matching";
+import { decodeCsvText, extractCsvBom, extractExcelBom, extractWhatsAppLines } from "@voltquote/ai-matching";
 import { canSendQuote, DiscountCeilingError, assertDiscountWithinCeiling, discountCeilingPct } from "@voltquote/pricing";
 import { evaluateApprovalGates, gatesAreClear } from "./approval-gates";
 import { ApiError } from "./errors";
@@ -840,36 +840,13 @@ async function extractGoldenLines(
   return extractWhatsAppLines(golden.raw_message ?? golden.lines.map((l) => l.raw_text).join("\n"));
 }
 
-function parseCsv(text: string): Array<{
-  line_number: number;
-  raw_text: string;
-  source_ref: RfqLine["source_ref"];
-  parsed_qty: number | null;
-  parsed_uom: string | null;
-}> {
-  const rows = text.split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
-  const out: Array<{
-    line_number: number;
-    raw_text: string;
-    source_ref: RfqLine["source_ref"];
-    parsed_qty: number | null;
-    parsed_uom: string | null;
-  }> = [];
-  rows.forEach((row, idx) => {
-    if (idx === 0 && /cant|desc|u\.?m/i.test(row)) return;
-    const cells = row.split(/[,;\t]/).map((c) => c.trim());
-    const raw = cells.length >= 3 ? cells[cells.length - 1]! : row;
-    const qty = cells.length >= 2 ? Number(cells[0]) : null;
-    const uom = cells.length >= 3 ? cells[1]! : null;
-    out.push({
-      line_number: out.length + 1,
-      raw_text: raw,
-      source_ref: { row: idx + 1 },
-      parsed_qty: qty && Number.isFinite(qty) ? qty : null,
-      parsed_uom: uom,
-    });
-  });
-  return out;
+function bomExtractionError(error: unknown): never {
+  if (error instanceof ApiError) throw error;
+  throw new ApiError(
+    400,
+    "VALIDATION_ERROR",
+    "No se pudo leer el BOM. Incluye encabezados Cantidad, U.M. y Descripción, o un CSV simple cantidad,unidad,descripción.",
+  );
 }
 
 export async function createRfq(
@@ -970,7 +947,11 @@ export async function createRfq(
       const extension = /\.xls$/i.test(excel.name) && !/\.xlsx$/i.test(excel.name) ? ".xls" : ".xlsx";
       const path = resolveInside(dir, `upload${extension}`);
       writeFileSync(path, excel.buffer);
-      extracted = await extractExcelBom(path);
+      try {
+        extracted = await extractExcelBom(path);
+      } catch (error) {
+        bomExtractionError(error);
+      }
       preview = {
         kind: "EXCEL",
         sheet: extracted[0]?.source_ref.sheet,
@@ -985,9 +966,12 @@ export async function createRfq(
       rmSync(dir, { recursive: true, force: true });
     }
   } else if (csv) {
-    const text = csv.buffer.toString("utf8");
-    extracted = extractCsvBom(csv.buffer, { file: csv.name });
-    preview = { kind: "CSV", text: csv.buffer.toString("utf8"), file_name: csv.name };
+    try {
+      extracted = extractCsvBom(csv.buffer, { file: csv.name });
+    } catch (error) {
+      bomExtractionError(error);
+    }
+    preview = { kind: "CSV", text: decodeCsvText(csv.buffer), file_name: csv.name };
   } else if (input.pasted_text?.trim()) {
     extracted = extractWhatsAppLines(input.pasted_text);
     preview = { kind: "TEXT", text: input.pasted_text };

@@ -160,11 +160,33 @@ export async function extractExcelBom(path: string): Promise<ExtractedLine[]> {
   return out;
 }
 
+export function decodeCsvText(input: string | Buffer): string {
+  return decodeCsvBuffer(typeof input === "string" ? Buffer.from(input, "utf8") : input);
+}
+
+export function parseBomQty(raw: string): number | null {
+  const value = String(raw ?? "").trim().replace(/\s+/g, "");
+  if (!value) return null;
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(value)) {
+    const n = Number(value.replace(/,/g, ""));
+    return Number.isFinite(n) ? n : null;
+  }
+  if (/^\d+,\d{1,2}$/.test(value)) {
+    const n = Number(value.replace(",", "."));
+    return Number.isFinite(n) ? n : null;
+  }
+  if (/^\d+(\.\d+)?$/.test(value)) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
 export function extractCsvBom(
   input: string | Buffer,
   options: { file?: string } = {},
 ): ExtractedLine[] {
-  const text = decodeCsvBuffer(typeof input === "string" ? Buffer.from(input, "utf8") : input);
+  const text = decodeCsvText(input);
   const delimiter = detectDelimiter(text);
   const table = parseCsvTable(text, delimiter);
   const columns = detectHeader(table);
@@ -278,7 +300,7 @@ function lineFromColumns(
   const uomRaw = columns.uomCol ? (row[columns.uomCol] ?? "").trim() : "";
   const raw_text = desc || [brand, mpn || sku].filter(Boolean).join(" ");
   const parsed = parseMexicanElectricalQuery(`${qtyRaw} ${uomRaw} ${brand} ${mpn} ${sku} ${raw_text}`);
-  const qtyNum = qtyRaw === "" ? parsed.qty : Number(String(qtyRaw).replace(",", "."));
+  const qtyNum = qtyRaw === "" ? parsed.qty : parseBomQty(qtyRaw);
   return {
     raw_text,
     source_ref,
