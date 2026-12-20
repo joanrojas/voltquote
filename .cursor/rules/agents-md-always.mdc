@@ -1,0 +1,34 @@
+---
+description: Always load the VoltQuote AGENTS.md operating contract and core checklist before any code change or review.
+alwaysApply: true
+---
+
+# VoltQuote AGENTS.md — always-on checklist
+
+Read `AGENTS.md` in full before editing code, migrations, evals, CI, or docs. This rule is a short reminder; `AGENTS.md` wins if they differ.
+
+## Before you start
+
+- Re-read `AGENTS.md` at the start of every task and every PR review.
+- Confirm the live app is https://voltquote.apps.grok.bot when the task touches product behavior.
+
+## Non-negotiables
+
+- Zero LLM math: money, FX, 16% IVA, UoM, copper TTL, stock, and margin floors stay in `packages/pricing` (Decimal/centavos).
+- One-hop enrichment into tenant-scoped `Sku`; curated `BrandEquivalent` seed only.
+- Postgres RLS by `distributor_id` via `voltquote_app` + `SET app.distributor_id`. Fail-closed auth. PIN lockout keyed by distributor+viewer. 5 MB upload cap even without `Content-Length`. `actor_id` is not the ERP UUID. No PII/secrets in logs.
+- 0% unsafe mount/series swaps (Square D QO vs Siemens QP / ABB SH200 / Eaton BR). Never guarantee NOM-001-SEDE on substitutes.
+- Read-only ERP ingest while quoting; `price_updated_at` is never overwritten by `synced_at`. ERP write/export only on buyer-confirmed `WON` quotes. CFDI 4.0 stays in the ERP. Official Meta WhatsApp Business Cloud API only.
+
+## Quality
+
+- Zod on API routes and webhooks. Never return 401 on SSR pages.
+- 1 bug = 1 regression test (unit or Playwright).
+- Verify with `npm run build` + `next start`, not only `next dev`.
+- Spanish actionable error states/toasts. No silent UI failures.
+
+## PR gate
+
+Run: `npm run typecheck`, `npm test`, `npm run lint:migrations`, `npm run lint:agents`, `npm run eval`, `npm run test:e2e`, plus Go checks when `agents/windows-sync-agent` changes.
+
+Apply `needs-human-review` for RLS/schema migrations, auth/PIN/session, `packages/pricing`, `AGENTS.md`, and `.github/workflows/`. Auto-merge requires `qa-approved` and passing CI; it never runs unattended on those boundaries.
