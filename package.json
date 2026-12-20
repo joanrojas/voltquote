@@ -17,6 +17,7 @@
     "typecheck": "npm run build -w @voltquote/schema && npm run build -w @voltquote/pricing && npm run build -w @voltquote/sandbox && npm run build -w @voltquote/ai-matching && npm run build -w @voltquote/erp-connectors && npm run typecheck --workspaces --if-present",
     "test": "npm run build -w @voltquote/schema && npm run build -w @voltquote/pricing && npm run build -w @voltquote/sandbox && npm run build -w @voltquote/ai-matching && npm run build -w @voltquote/erp-connectors && npm run test --workspaces --if-present && npm run test:go",
     "test:go": "cd agents/windows-sync-agent && go test ./... && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/voltquote-sync.exe ./cmd/voltquote-sync",
+    "test:e2e": "playwright test",
     "seed": "npm run generate -w @voltquote/sandbox",
     "eval": "npm run build && npm run eval -w @voltquote/ai-matching",
     "lint:migrations": "npm run lint:migrations -w @voltquote/schema",
@@ -30,5 +31,8 @@
     "next": "^15.2.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1"
   }
 }

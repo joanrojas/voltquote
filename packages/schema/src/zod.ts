@@ -289,6 +289,7 @@ export const AuditEventSchema = z.object({
   id: z.string().min(1),
   distributor_id: z.string().min(1),
   user_id: z.string().nullable(),
+  actor_id: z.string().nullable().optional(),
   entity_type: z.string().min(1),
   entity_id: z.string().min(1),
   action: z.string().min(1),

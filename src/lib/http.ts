@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireIdentity } from "@cursor/identity";
 import { ApiError, errorEnvelope } from "./errors";
 import { resolveTenant, type TenantContext } from "./tenant";
+import { actorFromIdentity, isHostedViewerMode, localDevActor } from "./viewer-identity";
 
 export async function withTenant(
   request: Request,
@@ -9,8 +10,14 @@ export async function withTenant(
 ): Promise<Response> {
   try {
     const identity = await requireIdentity(request);
-    if (identity instanceof Response) return identity;
-    const ctx = await resolveTenant();
+    if (identity instanceof Response) {
+      if (!isHostedViewerMode()) {
+        const ctx = await resolveTenant(localDevActor());
+        return await handler(ctx);
+      }
+      return identity;
+    }
+    const ctx = await resolveTenant(actorFromIdentity(identity));
     return await handler(ctx);
   } catch (error) {
     return toErrorResponse(error);
@@ -19,7 +26,13 @@ export async function withTenant(
 
 export function toErrorResponse(error: unknown): NextResponse {
   if (error instanceof ApiError) {
-    return NextResponse.json(errorEnvelope(error), { status: error.status });
+    const response = NextResponse.json(errorEnvelope(error), { status: error.status });
+    if (error.headers) {
+      for (const [key, value] of Object.entries(error.headers)) {
+        response.headers.set(key, value);
+      }
+    }
+    return response;
   }
   return NextResponse.json(
     { error: { code: "INTERNAL_ERROR", message: "Error interno" } },

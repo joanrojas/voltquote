@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ActorIdentity } from "@/components/actor-identity";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -28,7 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     Cargar catálogo
                   </Link>
                   <span className="rounded-full bg-orange-500/20 px-3 py-1 text-orange-200">Modo Sandbox</span>
-                  <span className="text-slate-300">Mariana Ventas Internas</span>
+                  <ActorIdentity />
                 </div>
               </div>
             </header>

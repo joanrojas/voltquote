@@ -50,6 +50,9 @@ npm run typecheck
 # Unit + integration tests
 npm test
 
+# Playwright E2E against a local Next.js server (or VOLTQUOTE_E2E_URL)
+npm run test:e2e
+
 # Generate the sandbox ERP + Golden RFQs (single command)
 npm run seed
 
@@ -100,7 +103,7 @@ npm run seed
 npm run dev -w @voltquote/web
 ```
 
-Open `http://localhost:3000`. The BFF uses an in-memory sandbox repository (no Postgres credentials required). Margin-floor overrides require `VOLTQUOTE_SUPERVISOR_PIN` in the server environment.
+Open `http://localhost:3000`. The BFF uses an in-memory sandbox repository (no Postgres credentials required). Margin-floor overrides require `VOLTQUOTE_SUPERVISOR_PIN` in the server environment. Discount overrides are capped by customer-tier ceilings in `@voltquote/pricing`. Supervisor PIN attempts lock after 5 failures (`429` + `Retry-After`). Excel/CSV uploads are capped at 5 MB.
 
 Guardrails enforced in this slice: zero LLM/client financial math, human Traffic-Light approval before export, NOM-001-SEDE non-guarantee on equivalents, CFDI 4.0 stays in the ERP, official WhatsApp Cloud API only (copy-ready summary in MVP).
 

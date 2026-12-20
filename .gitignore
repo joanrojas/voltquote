@@ -11,6 +11,9 @@ data/sandbox/
 .vite/
 .next/
 apps/web/.next/
+playwright-report/
+test-results/
+blob-report/
 agents/windows-sync-agent/voltquote-sync.exe
 agents/windows-sync-agent/state.db
 

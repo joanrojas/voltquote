@@ -432,6 +432,8 @@ export interface AuditEvent {
   id: string;
   distributor_id: string;
   user_id: string | null;
+  /** Opaque hosted-viewer or local/dev actor key. Never display this value. */
+  actor_id?: string | null;
   entity_type: string;
   entity_id: string;
   action: AuditAction | string;

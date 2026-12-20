@@ -21,7 +21,7 @@ export function viewerAudit(tenant: TenantContext, identity: ViewerIdentity | nu
   if (identity?.verified) {
     return {
       user_id: tenant.user.id,
-      viewer_sub: identity.sub,
+      viewer_sub: identity.sub || tenant.actor_id,
       viewer_email: identity.email,
       viewer_name: identity.name || tenant.user.full_name,
       viewer_simulated: identity.simulated,
@@ -29,7 +29,7 @@ export function viewerAudit(tenant: TenantContext, identity: ViewerIdentity | nu
   }
   return {
     user_id: tenant.user.id,
-    viewer_sub: tenant.user.id,
+    viewer_sub: tenant.actor_id,
     viewer_email: tenant.user.email,
     viewer_name: tenant.user.full_name,
     viewer_simulated: true,
