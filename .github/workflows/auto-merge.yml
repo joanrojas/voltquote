@@ -8,7 +8,7 @@ on:
     types: ["completed"]
 
 concurrency:
-  group: auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.head_sha || github.ref }}
+  group: auto-merge-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.ref }}
   cancel-in-progress: false
 
 permissions:
@@ -170,7 +170,9 @@ jobs:
                 pull_number,
                 per_page: 100,
               });
-              const sensitive = files.map((file) => file.filename).filter(isSensitivePath);
+              const sensitive = files
+                .flatMap((file) => [file.filename, file.previous_filename].filter(Boolean))
+                .filter(isSensitivePath);
               if (sensitive.length > 0 && !labels.includes("allow-auto-merge")) {
                 core.info(`#${pull_number} touches human-review paths: ${sensitive.join(", ")}`);
                 await commentOnce(

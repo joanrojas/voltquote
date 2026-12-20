@@ -3,7 +3,7 @@
  * Deterministic AGENTS.md contract lint. Zero external dependencies.
  * Fails if required operating-contract files or invariant sections are missing.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -137,11 +137,15 @@ const required = {
 
 const failures = [];
 
-const forbiddenUppercaseTemplate = join(repoRoot, ".github/PULL_REQUEST_TEMPLATE.md");
-if (existsSync(forbiddenUppercaseTemplate)) {
+const githubDir = join(repoRoot, ".github");
+const githubEntries = existsSync(githubDir) ? readdirSync(githubDir) : [];
+if (githubEntries.includes("PULL_REQUEST_TEMPLATE.md")) {
   failures.push(
     "duplicate PR template: remove .github/PULL_REQUEST_TEMPLATE.md and keep only .github/pull_request_template.md (case-insensitive filesystems collide)",
   );
+}
+if (!githubEntries.includes("pull_request_template.md")) {
+  failures.push("missing file: .github/pull_request_template.md");
 }
 
 for (const relativePath of Object.values(files)) {
