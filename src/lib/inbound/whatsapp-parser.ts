@@ -113,6 +113,44 @@ export function resetWhatsAppExtractors(): void {
   setWhatsAppExtractors(null);
 }
 
+const FETCH_TIMEOUT_MS = 15_000;
+const META_MEDIA_HOSTS = new Set(["graph.facebook.com", "lookaside.fbsbx.com"]);
+
+export function assertAllowedMetaMediaUrl(rawUrl: string): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new ApiError(422, "MEDIA_FETCH_FAILED", "URL de medio de WhatsApp inválida");
+  }
+  if (parsed.protocol !== "https:") {
+    throw new ApiError(422, "MEDIA_FETCH_FAILED", "El medio de WhatsApp debe usar HTTPS");
+  }
+  const host = parsed.hostname.toLowerCase();
+  const allowed =
+    META_MEDIA_HOSTS.has(host) ||
+    host.endsWith(".fbcdn.net") ||
+    host.endsWith(".fbsbx.com") ||
+    host.endsWith(".facebook.com");
+  if (!allowed) {
+    throw new ApiError(422, "MEDIA_FETCH_FAILED", "Host de medio de WhatsApp no permitido");
+  }
+  return parsed;
+}
+
+async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, {
+      ...init,
+      redirect: "error",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(422, "MEDIA_FETCH_FAILED", "No se pudo contactar el origen oficial del medio");
+  }
+}
+
 async function readResponseBytesLimited(response: Response, label: string): Promise<Buffer> {
   const declared = response.headers.get("content-length");
   if (declared) {
@@ -125,14 +163,22 @@ async function readResponseBytesLimited(response: Response, label: string): Prom
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    total += value.byteLength;
-    if (total > MAX_UPLOAD_BYTES) {
-      throw payloadTooLarge(`${label} excede el límite de 5 MB`);
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_UPLOAD_BYTES) {
+        throw payloadTooLarge(`${label} excede el límite de 5 MB`);
+      }
+      chunks.push(value);
     }
-    chunks.push(value);
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // ignore cancel failures after the body was consumed or aborted
+    }
   }
   return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk)));
 }
@@ -144,7 +190,7 @@ export class GraphMediaFetcher implements MediaFetcher {
   ) {}
 
   async fetchMedia(mediaId: string): Promise<FetchedMedia> {
-    const metaResponse = await fetch(
+    const metaResponse = await fetchWithTimeout(
       `https://graph.facebook.com/${this.apiVersion}/${encodeURIComponent(mediaId)}`,
       { headers: { Authorization: `Bearer ${this.accessToken}` } },
     );
@@ -155,13 +201,14 @@ export class GraphMediaFetcher implements MediaFetcher {
     if (!meta.url) {
       throw new ApiError(422, "MEDIA_FETCH_FAILED", "WhatsApp no devolvió URL de medio");
     }
+    const mediaUrl = assertAllowedMetaMediaUrl(meta.url);
     if (meta.file_size !== undefined) {
       const size = Number(meta.file_size);
       if (Number.isFinite(size) && size > MAX_UPLOAD_BYTES) {
         throw payloadTooLarge("El medio de WhatsApp excede el límite de 5 MB");
       }
     }
-    const mediaResponse = await fetch(meta.url, {
+    const mediaResponse = await fetchWithTimeout(mediaUrl.toString(), {
       headers: { Authorization: `Bearer ${this.accessToken}` },
     });
     if (!mediaResponse.ok) {
@@ -186,7 +233,7 @@ export class ConfiguredAudioTranscriber implements AudioTranscriber {
     const form = new FormData();
     form.set("file", new Blob([new Uint8Array(input.buffer)], { type: input.mime }), "voice.ogg");
     form.set("model", process.env.TRANSCRIPTION_MODEL?.trim() || "whisper-1");
-    const response = await fetch(endpoint, {
+    const response = await fetchWithTimeout(endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}` },
       body: form,
@@ -207,7 +254,7 @@ export class ConfiguredImageExtractor implements ImageExtractor {
       throw new ApiError(422, "EXTRACTOR_UNAVAILABLE", "No hay extractor de imagen configurado");
     }
     assertDecodedBytesWithinCap(input.buffer.byteLength, "La imagen");
-    const response = await fetch(endpoint, {
+    const response = await fetchWithTimeout(endpoint, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
@@ -247,6 +294,7 @@ export function resolveWhatsAppExtractors(): WhatsAppExtractors {
 export function parseWhatsAppWebhook(payload: unknown): {
   messages: ParsedWhatsAppMessage[];
   ignoredStatuses: number;
+  ignoredUnsupported: number;
 } {
   const parsed = whatsappWebhookSchema.safeParse(payload);
   if (!parsed.success) {
@@ -258,6 +306,7 @@ export function parseWhatsAppWebhook(payload: unknown): {
 
   const messages: ParsedWhatsAppMessage[] = [];
   let ignoredStatuses = 0;
+  let ignoredUnsupported = 0;
   for (const entry of parsed.data.entry ?? []) {
     for (const change of entry.changes ?? []) {
       const value = change.value;
@@ -320,20 +369,11 @@ export function parseWhatsAppWebhook(payload: unknown): {
           });
           continue;
         }
-        messages.push({
-          messageId: message.id,
-          phoneNumberId,
-          type: "unsupported",
-          text: "",
-          mediaId: null,
-          mime: null,
-          filename: null,
-          caption: null,
-        });
+        ignoredUnsupported += 1;
       }
     }
   }
-  return { messages, ignoredStatuses };
+  return { messages, ignoredStatuses, ignoredUnsupported };
 }
 
 export async function extractWhatsAppBom(

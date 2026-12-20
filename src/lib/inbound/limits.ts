@@ -1,4 +1,4 @@
-import { inflateRawSync } from "node:zlib";
+import { inflateRawSync, inflateSync } from "node:zlib";
 import { ApiError } from "../errors";
 import { MAX_UPLOAD_BYTES, payloadTooLarge } from "../upload-limits";
 
@@ -49,37 +49,119 @@ export function inspectZipArchive(buffer: Buffer): ZipInspection {
 
   let cursor = cdOffset;
   let compressedBytes = 0;
-  let uncompressedBytes = 0;
+  let declaredUncompressedBytes = 0;
+  const localEntries: Array<{ offset: number; compressed: number; method: number }> = [];
   for (let i = 0; i < entries; i += 1) {
     if (cursor + 46 > buffer.length || buffer.readUInt32LE(cursor) !== 0x02014b50) {
       throw new ApiError(400, "VALIDATION_ERROR", "El archivo Excel está incompleto o corrupto");
     }
+    const method = buffer.readUInt16LE(cursor + 10);
     const compressed = buffer.readUInt32LE(cursor + 20);
     const uncompressed = buffer.readUInt32LE(cursor + 24);
     const nameLen = buffer.readUInt16LE(cursor + 28);
     const extraLen = buffer.readUInt16LE(cursor + 30);
     const commentLen = buffer.readUInt16LE(cursor + 32);
+    const localOffset = buffer.readUInt32LE(cursor + 42);
+    if (compressed === 0xffffffff || uncompressed === 0xffffffff || localOffset === 0xffffffff) {
+      throw new ApiError(400, "VALIDATION_ERROR", "El Excel usa ZIP64, que no está soportado");
+    }
     compressedBytes += compressed;
-    uncompressedBytes += uncompressed;
-    if (uncompressedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+    declaredUncompressedBytes += uncompressed;
+    localEntries.push({ offset: localOffset, compressed, method });
+    if (declaredUncompressedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
       throw payloadTooLarge("El Excel se expande más allá del límite seguro");
     }
     cursor += 46 + nameLen + extraLen + commentLen;
   }
 
-  if (compressedBytes > 0 && uncompressedBytes / compressedBytes > MAX_ZIP_RATIO && uncompressedBytes > 1024 * 1024) {
+  if (
+    compressedBytes > 0 &&
+    declaredUncompressedBytes / compressedBytes > MAX_ZIP_RATIO &&
+    declaredUncompressedBytes > 1024 * 1024
+  ) {
     throw payloadTooLarge("El Excel parece una bomba de descompresión");
   }
 
-  return { entries, compressedBytes, uncompressedBytes };
+  const actualUncompressedBytes = inflateZipEntriesWithinCap(buffer, localEntries);
+  if (
+    compressedBytes > 0 &&
+    actualUncompressedBytes / compressedBytes > MAX_ZIP_RATIO &&
+    actualUncompressedBytes > 1024 * 1024
+  ) {
+    throw payloadTooLarge("El Excel parece una bomba de descompresión");
+  }
+
+  return { entries, compressedBytes, uncompressedBytes: actualUncompressedBytes };
+}
+
+function inflateZipEntriesWithinCap(
+  buffer: Buffer,
+  localEntries: Array<{ offset: number; compressed: number; method: number }>,
+): number {
+  let actualUncompressedBytes = 0;
+  for (const entry of localEntries) {
+    const localOffset = entry.offset;
+    if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== 0x04034b50) {
+      throw new ApiError(400, "VALIDATION_ERROR", "El archivo Excel está incompleto o corrupto");
+    }
+    const method = buffer.readUInt16LE(localOffset + 8);
+    const localCompressed = buffer.readUInt32LE(localOffset + 18);
+    const compressed = localCompressed || entry.compressed;
+    const nameLen = buffer.readUInt16LE(localOffset + 26);
+    const extraLen = buffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + nameLen + extraLen;
+    const dataEnd = dataStart + compressed;
+    if (dataEnd > buffer.length) {
+      throw new ApiError(400, "VALIDATION_ERROR", "El archivo Excel está incompleto o corrupto");
+    }
+    const payload = buffer.subarray(dataStart, dataEnd);
+    const remaining = MAX_ZIP_UNCOMPRESSED_BYTES - actualUncompressedBytes;
+    if (remaining <= 0) {
+      throw payloadTooLarge("El Excel se expande más allá del límite seguro");
+    }
+    let inflatedBytes = 0;
+    if (method === 0) {
+      inflatedBytes = payload.byteLength;
+    } else if (method === 8) {
+      inflatedBytes = inflateZipEntryLimited(payload, remaining).byteLength;
+    } else {
+      throw new ApiError(400, "VALIDATION_ERROR", "El Excel usa un método de compresión no soportado");
+    }
+    actualUncompressedBytes += inflatedBytes;
+    if (actualUncompressedBytes > MAX_ZIP_UNCOMPRESSED_BYTES) {
+      throw payloadTooLarge("El Excel se expande más allá del límite seguro");
+    }
+  }
+  return actualUncompressedBytes;
 }
 
 export function inflateZipEntryLimited(compressed: Buffer, maxBytes: number): Buffer {
   try {
     return Buffer.from(inflateRawSync(compressed, { maxOutputLength: maxBytes }));
-  } catch {
-    throw payloadTooLarge("No se pudo descomprimir el adjunto de forma segura");
+  } catch (error) {
+    if (isMaxOutputError(error)) {
+      throw payloadTooLarge("El Excel se expande más allá del límite seguro");
+    }
+    throw new ApiError(400, "VALIDATION_ERROR", "No se pudo descomprimir el Excel de forma segura");
   }
+}
+
+export function inflatePdfFlateLimited(compressed: Buffer, maxBytes: number): Buffer {
+  try {
+    return Buffer.from(inflateSync(compressed, { maxOutputLength: maxBytes }));
+  } catch (error) {
+    if (isMaxOutputError(error)) {
+      throw payloadTooLarge("El PDF se expande más allá del límite seguro");
+    }
+    throw new ApiError(400, "VALIDATION_ERROR", "El PDF comprimido no es válido");
+  }
+}
+
+function isMaxOutputError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = "code" in error ? String(error.code) : "";
+  const message = error instanceof Error ? error.message : "";
+  return code === "ERR_BUFFER_TOO_LARGE" || /maxOutputLength|too large|exceed/i.test(message);
 }
 
 export function extractPdfTextLayer(buffer: Buffer): string {
@@ -98,8 +180,10 @@ export function extractPdfTextLayer(buffer: Buffer): string {
     const headerStart = Math.max(0, match.index - 180);
     const header = raw.slice(headerStart, match.index);
     let payload: Buffer = Buffer.from(match[1] ?? "", "latin1");
+    if (payload.subarray(-1).toString("latin1") === "\n") payload = payload.subarray(0, payload.length - 1);
+    if (payload.subarray(-1).toString("latin1") === "\r") payload = payload.subarray(0, payload.length - 1);
     if (/\/FlateDecode/.test(header)) {
-      payload = inflateZipEntryLimited(payload, MAX_UPLOAD_BYTES);
+      payload = inflatePdfFlateLimited(payload, MAX_UPLOAD_BYTES);
     }
     chunks.push(extractPdfOperators(payload.toString("latin1")));
   }

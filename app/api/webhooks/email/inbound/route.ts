@@ -10,14 +10,14 @@ export const dynamic = "force-dynamic";
 export async function POST(request: Request) {
   try {
     const rawBody = await readRequestBytesWithinCap(request);
-    verifyEmailWebhook(rawBody, request.headers);
+    const provider = verifyEmailWebhook(rawBody, request.headers);
     let payload: unknown;
     try {
       payload = JSON.parse(Buffer.from(rawBody).toString("utf8"));
     } catch {
       throw new ApiError(400, "VALIDATION_ERROR", "JSON inválido");
     }
-    const result = await handleInboundEmail(payload);
+    const result = await handleInboundEmail(payload, provider);
     return json(result, 200);
   } catch (error) {
     return toErrorResponse(error);

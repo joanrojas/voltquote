@@ -72,8 +72,28 @@ export async function recordInboundMessage(record: InboundIdempotencyRecord): Pr
   await persistStore(record.distributor_id);
 }
 
+function inboundEmailDomains(): string[] {
+  const configured = (process.env.INBOUND_EMAIL_DOMAINS ?? "")
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase())
+    .filter(Boolean);
+  return configured.length > 0 ? configured : ["inbound.voltquote.mx", "voltquote.mx"];
+}
+
+function recipientDomain(email: string): string | null {
+  const at = email.lastIndexOf("@");
+  if (at < 0) return null;
+  return email.slice(at + 1).trim().toLowerCase() || null;
+}
+
+function domainAllowed(domain: string): boolean {
+  return inboundEmailDomains().some((allowed) => domain === allowed || domain.endsWith(`.${allowed}`));
+}
+
 function aliasSlugFromRecipient(recipient: string): string | null {
   const email = recipient.trim().toLowerCase();
+  const domain = recipientDomain(email);
+  if (!domain || !domainAllowed(domain)) return null;
   const plus = email.match(/^cotizaciones\+([a-z0-9-]+)@/i);
   if (plus?.[1]) return plus[1];
   const subdomain = email.match(/^cotizaciones@([a-z0-9-]+)\.voltquote\.mx$/i);
@@ -108,14 +128,20 @@ export async function resolveInboundDistributor(args: {
     ["otro-tenant-demo", TENANT_B_ID],
   ]);
 
+  const mapped = new Set<string>();
   for (const recipient of args.recipients ?? []) {
     const normalized = recipient.trim().toLowerCase();
     if (catalog.distributor.inbound_email && normalized === catalog.distributor.inbound_email.toLowerCase()) {
-      return catalog.distributor.id;
+      mapped.add(catalog.distributor.id);
+      continue;
     }
     const slug = aliasSlugFromRecipient(normalized);
-    if (slug && slugToId.has(slug)) return slugToId.get(slug)!;
+    if (slug && slugToId.has(slug)) mapped.add(slugToId.get(slug)!);
   }
+  if (mapped.size > 1) {
+    throw new ApiError(403, "TENANT_UNMAPPED", "El correo inbound apunta a más de un tenant");
+  }
+  if (mapped.size === 1) return [...mapped][0]!;
 
   const phone = args.phoneNumberId?.trim() ?? "";
   if (phone) {

@@ -98,10 +98,29 @@ async function acceptInbound(args: {
   };
 }
 
-export async function handleInboundEmail(payload: unknown): Promise<InboundAcceptResult> {
-  const email = parseInboundEmailPayload(payload);
+export async function handleInboundEmail(
+  payload: unknown,
+  provider?: "postmark" | "resend",
+): Promise<InboundAcceptResult> {
+  const email = parseInboundEmailPayload(payload, provider);
   assertSenderAllowed(email.sender);
   const distributorId = await resolveInboundDistributor({ recipients: email.recipients });
+  const existing = await lookupInboundMessage("EMAIL", distributorId, email.messageId);
+  if (existing) {
+    inboundLog("inbound_duplicate", {
+      channel: "EMAIL",
+      distributor_id: distributorId,
+      duplicate: true,
+    });
+    return {
+      ok: true,
+      channel: "EMAIL",
+      rfq_id: existing.rfq_id,
+      duplicate: true,
+      thread_rfq_id: existing.thread_rfq_id,
+      line_count: null,
+    };
+  }
   const bom = await extractInboundBom(email);
   return acceptInbound({
     channel: "EMAIL",
@@ -120,11 +139,16 @@ export async function handleInboundWhatsApp(
 ): Promise<{ ok: true; results: InboundAcceptResult[]; ignored: number }> {
   const parsed = parseWhatsAppWebhook(payload);
   if (parsed.messages.length === 0) {
-    return { ok: true, results: [], ignored: parsed.ignoredStatuses };
+    return { ok: true, results: [], ignored: parsed.ignoredStatuses + parsed.ignoredUnsupported };
   }
 
   const results: InboundAcceptResult[] = [];
+  let ignored = parsed.ignoredStatuses + parsed.ignoredUnsupported;
   for (const message of parsed.messages) {
+    if (message.type === "unsupported") {
+      ignored += 1;
+      continue;
+    }
     if (!message.phoneNumberId) {
       throw new ApiError(400, "VALIDATION_ERROR", "El webhook de WhatsApp no incluye phone_number_id");
     }
@@ -154,5 +178,5 @@ export async function handleInboundWhatsApp(
       }),
     );
   }
-  return { ok: true, results, ignored: parsed.ignoredStatuses };
+  return { ok: true, results, ignored };
 }
