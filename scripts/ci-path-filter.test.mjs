@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
@@ -23,8 +23,16 @@ function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
-function initRepo() {
-  const dir = mkdtempSync(join(tmpdir(), "ci-path-filter-"));
+function withTempDir(prefix, fn) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  try {
+    return fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function initRepo(dir) {
   git(dir, ["init", "-b", "main"]);
   git(dir, ["config", "user.email", "ci@voltquote.test"]);
   git(dir, ["config", "user.name", "VoltQuote CI"]);
@@ -49,6 +57,10 @@ describe("matchesPattern", () => {
     assert.equal(matchesPattern("next.config.ts", "next.config.*"), true);
     assert.equal(matchesPattern("apps/web/next.config.ts", "next.config.*"), true);
     assert.equal(matchesPattern("next.config", "next.config.*"), false);
+    assert.equal(matchesPattern("tsconfig.json", "tsconfig*.json"), true);
+    assert.equal(matchesPattern("tsconfig.base.json", "tsconfig*.json"), true);
+    assert.equal(matchesPattern("playwright.config.ts", "playwright.config.*"), true);
+    assert.equal(matchesPattern("middleware.ts", "middleware.*"), true);
   });
 
   it("normalizes Windows separators", () => {
@@ -82,6 +94,12 @@ describe("classifyPaths", () => {
       "src/lib/tenant.ts",
       "package.json",
       "package-lock.json",
+      "tsconfig.json",
+      "tsconfig.base.json",
+      "apps/web/tsconfig.json",
+      "middleware.ts",
+      "middleware.js",
+      "cursor/identity.js",
     ]) {
       assert.equal(classifyPaths([file]).postgres_rls, true, file);
     }
@@ -101,6 +119,13 @@ describe("classifyPaths", () => {
       "tests/e2e/quote-flow.spec.ts",
       "next.config.ts",
       "apps/web/next.config.ts",
+      "playwright.config.ts",
+      "tailwind.config.ts",
+      "postcss.config.mjs",
+      "tsconfig.json",
+      "tsconfig.base.json",
+      "middleware.ts",
+      "cursor/identity.js",
       "package.json",
     ]) {
       assert.equal(classifyPaths([file]).playwright_e2e, true, file);
@@ -152,61 +177,100 @@ describe("classifyFromArgs", () => {
 
 describe("git diff integration", () => {
   it("classifies files changed between two commits", () => {
-    const dir = initRepo();
-    const base = git(dir, ["rev-parse", "HEAD"]);
-    mkdirSync(join(dir, "src", "lib"), { recursive: true });
-    writeFileSync(join(dir, "src", "lib", "tenant.ts"), "export {}\n");
-    git(dir, ["add", "src/lib/tenant.ts"]);
-    git(dir, ["commit", "-m", "tenant"]);
-    const head = git(dir, ["rev-parse", "HEAD"]);
+    withTempDir("ci-path-filter-", (dir) => {
+      initRepo(dir);
+      const base = git(dir, ["rev-parse", "HEAD"]);
+      mkdirSync(join(dir, "src", "lib"), { recursive: true });
+      writeFileSync(join(dir, "src", "lib", "tenant.ts"), "export {}\n");
+      git(dir, ["add", "src/lib/tenant.ts"]);
+      git(dir, ["commit", "-m", "tenant"]);
+      const head = git(dir, ["rev-parse", "HEAD"]);
 
-    const listed = listChangedFiles(base, head, dir);
-    assert.equal(listed.ok, true);
-    assert.deepEqual(listed.files, ["src/lib/tenant.ts"]);
+      const listed = listChangedFiles(base, head, dir);
+      assert.equal(listed.ok, true);
+      assert.deepEqual(listed.files, ["src/lib/tenant.ts"]);
 
-    const classified = classifyFromArgs(parseArgs(["--base", base, "--head", head]), { cwd: dir });
-    assert.equal(classified.reason, "git-diff");
-    assert.deepEqual(classified.flags, {
-      postgres_rls: true,
-      playwright_e2e: true,
-      windows_sync: false,
+      const classified = classifyFromArgs(parseArgs(["--base", base, "--head", head]), { cwd: dir });
+      assert.equal(classified.reason, "git-diff");
+      assert.deepEqual(classified.flags, {
+        postgres_rls: true,
+        playwright_e2e: true,
+        windows_sync: false,
+      });
+    });
+  });
+
+  it("keeps non-ASCII paths unquoted so glob matching still fires", () => {
+    withTempDir("ci-path-filter-utf8-", (dir) => {
+      initRepo(dir);
+      const base = git(dir, ["rev-parse", "HEAD"]);
+      mkdirSync(join(dir, "src", "lib"), { recursive: true });
+      writeFileSync(join(dir, "src", "lib", "café.ts"), "export {}\n");
+      git(dir, ["add", "src/lib/café.ts"]);
+      git(dir, ["commit", "-m", "utf8"]);
+      const head = git(dir, ["rev-parse", "HEAD"]);
+
+      const listed = listChangedFiles(base, head, dir);
+      assert.equal(listed.ok, true);
+      assert.deepEqual(listed.files, ["src/lib/café.ts"]);
+      assert.equal(classifyPaths(listed.files).postgres_rls, true);
     });
   });
 });
 
 describe("CLI", () => {
   it("prints JSON and writes GITHUB_OUTPUT flags", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ci-path-filter-out-"));
-    const outputPath = join(dir, "github-output");
-    writeFileSync(outputPath, "");
+    withTempDir("ci-path-filter-out-", (dir) => {
+      const outputPath = join(dir, "github-output");
+      writeFileSync(outputPath, "");
 
-    const stdout = execFileSync(process.execPath, [scriptPath, "README.md"], {
-      encoding: "utf8",
-      env: { ...process.env, GITHUB_OUTPUT: outputPath },
+      const stdout = execFileSync(process.execPath, [scriptPath, "README.md"], {
+        encoding: "utf8",
+        env: { ...process.env, GITHUB_OUTPUT: outputPath },
+      });
+      const payload = JSON.parse(stdout);
+      assert.equal(payload.postgres_rls, false);
+      assert.equal(payload.playwright_e2e, false);
+      assert.equal(payload.windows_sync, false);
+
+      const output = readFileSync(outputPath, "utf8");
+      assert.match(output, /^postgres_rls=false$/m);
+      assert.match(output, /^playwright_e2e=false$/m);
+      assert.match(output, /^windows_sync=false$/m);
     });
-    const payload = JSON.parse(stdout);
-    assert.equal(payload.postgres_rls, false);
-    assert.equal(payload.playwright_e2e, false);
-    assert.equal(payload.windows_sync, false);
-
-    const output = readFileSync(outputPath, "utf8");
-    assert.match(output, /^postgres_rls=false$/m);
-    assert.match(output, /^playwright_e2e=false$/m);
-    assert.match(output, /^windows_sync=false$/m);
   });
 
   it("writes all-true GITHUB_OUTPUT flags for --event push", () => {
-    const dir = mkdtempSync(join(tmpdir(), "ci-path-filter-push-"));
-    const outputPath = join(dir, "github-output");
-    writeFileSync(outputPath, "");
-    execFileSync(process.execPath, [scriptPath, "--event", "push"], {
-      encoding: "utf8",
-      env: { ...process.env, GITHUB_OUTPUT: outputPath },
+    withTempDir("ci-path-filter-push-", (dir) => {
+      const outputPath = join(dir, "github-output");
+      writeFileSync(outputPath, "");
+      execFileSync(process.execPath, [scriptPath, "--event", "push"], {
+        encoding: "utf8",
+        env: { ...process.env, GITHUB_OUTPUT: outputPath },
+      });
+      const output = readFileSync(outputPath, "utf8");
+      assert.match(output, /^postgres_rls=true$/m);
+      assert.match(output, /^playwright_e2e=true$/m);
+      assert.match(output, /^windows_sync=true$/m);
     });
-    const output = readFileSync(outputPath, "utf8");
-    assert.match(output, /^postgres_rls=true$/m);
-    assert.match(output, /^playwright_e2e=true$/m);
-    assert.match(output, /^windows_sync=true$/m);
+  });
+
+  it("classifies the QA repro paths as safety and E2E relevant", () => {
+    const configs = JSON.parse(
+      execFileSync(process.execPath, [scriptPath, "playwright.config.ts", "tailwind.config.ts", "postcss.config.mjs", "tsconfig.json"], {
+        encoding: "utf8",
+      }),
+    );
+    assert.equal(configs.playwright_e2e, true);
+    assert.equal(configs.postgres_rls, true);
+
+    const auth = JSON.parse(
+      execFileSync(process.execPath, [scriptPath, "middleware.ts", "cursor/identity.js"], {
+        encoding: "utf8",
+      }),
+    );
+    assert.equal(auth.postgres_rls, true);
+    assert.equal(auth.playwright_e2e, true);
   });
 
   it("keeps main() testable without spawning", () => {

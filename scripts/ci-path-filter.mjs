@@ -44,6 +44,9 @@ export const FILTERS = Object.freeze({
     "services/erp-connectors/**",
     "app/api/**",
     "src/lib/**",
+    "middleware.*",
+    "cursor/**",
+    "tsconfig*.json",
     "package.json",
     "package-lock.json",
     ".github/workflows/ci.yml",
@@ -57,6 +60,12 @@ export const FILTERS = Object.freeze({
     "services/**",
     "tests/**",
     "next.config.*",
+    "playwright.config.*",
+    "tailwind.config.*",
+    "postcss.config.*",
+    "tsconfig*.json",
+    "middleware.*",
+    "cursor/**",
     "package.json",
     "package-lock.json",
     ".github/workflows/ci.yml",
@@ -125,15 +134,45 @@ export function classifyPaths(paths) {
   return flags;
 }
 
+function decodeGitQuotedPath(line) {
+  if (!(line.startsWith('"') && line.endsWith('"'))) return line;
+  const inner = line.slice(1, -1);
+  const bytes = [];
+  for (let i = 0; i < inner.length; i += 1) {
+    if (inner[i] !== "\\") {
+      bytes.push(inner.charCodeAt(i));
+      continue;
+    }
+    const next = inner[i + 1];
+    if (next >= "0" && next <= "7") {
+      let octal = next;
+      let consumed = 1;
+      while (consumed < 3 && inner[i + 1 + consumed] >= "0" && inner[i + 1 + consumed] <= "7") {
+        octal += inner[i + 1 + consumed];
+        consumed += 1;
+      }
+      bytes.push(parseInt(octal, 8));
+      i += consumed;
+      continue;
+    }
+    const escaped = { n: 10, t: 9, r: 13, '"': 34, "\\": 92 }[next];
+    bytes.push(escaped ?? next.charCodeAt(0));
+    i += 1;
+  }
+  return Buffer.from(bytes).toString("utf8");
+}
+
 function splitLines(text) {
   return String(text ?? "")
     .split(/\r?\n/)
-    .map((line) => line.trim())
+    .map((line) => decodeGitQuotedPath(line.trim()))
     .filter(Boolean);
 }
 
+const GIT_DIFF_ARGS = ["-c", "core.quotepath=false", "diff", "--name-only", "--no-renames"];
+
 export function listChangedFiles(base, head, cwd = process.cwd()) {
-  const threeDot = spawnSync("git", ["diff", "--name-only", "--no-renames", `${base}...${head}`], {
+  const threeDot = spawnSync("git", [...GIT_DIFF_ARGS, `${base}...${head}`], {
     cwd,
     encoding: "utf8",
   });
@@ -141,7 +180,7 @@ export function listChangedFiles(base, head, cwd = process.cwd()) {
     return { ok: true, files: splitLines(threeDot.stdout) };
   }
 
-  const twoDot = spawnSync("git", ["diff", "--name-only", "--no-renames", base, head], {
+  const twoDot = spawnSync("git", [...GIT_DIFF_ARGS, base, head], {
     cwd,
     encoding: "utf8",
   });
