@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote.apps.grok.bot",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-20T19:10:34Z"
+    "updated_at": "2026-12-20T20:50:00Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -438,12 +438,345 @@
       "blocked_reason": ""
     },
     {
+      "id": "IN-01",
+      "title": "Public signed webhook ingress on Vercel Hobby and Supabase Postgres",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["W2-UX"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "The hosted demo must accept inbound email and official WhatsApp events on a $0 Vercel Hobby + Supabase Postgres tier. UI and API routes stay fail-closed for viewers, while /api/webhooks/* authenticate with cryptographic provider signatures.",
+      "decision": "Keep hosted viewer auth fail-closed on UI and API. Authenticate /api/webhooks/* with provider signatures only. SSR pages never return HTTP 401. Demo hosting stays on the $0 Vercel Hobby + Supabase tier.",
+      "acceptance": [
+        "POST /api/webhooks/* rejects unsigned or invalid signatures and never falls back to anonymous viewer access.",
+        "UI and non-webhook API routes remain fail-closed for missing or invalid hosted viewer identity.",
+        "SSR pages render a signed-out state and never return HTTP 401.",
+        "The demo ingress runs on Vercel Hobby + Supabase Postgres without a paid add-on."
+      ],
+      "tests": [
+        "Webhook signature fail-closed tests for /api/webhooks/*",
+        "SSR signed-out render test that asserts no HTTP 401",
+        "Fail-closed viewer identity tests on UI and API routes"
+      ],
+      "evidence_required": [
+        "Merged PR with webhook ingress on the $0 demo deployment",
+        "Signed vs unsigned webhook request log from the demo tenant"
+      ],
+      "rollback": "Disable public webhook routes and keep RFQ intake on paste/upload; do not reopen anonymous UI or API access.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "IN-02",
+      "title": "RLS-protected channel_routes and inbound_events tables",
+      "phase": "W2",
+      "track": "schema",
+      "effort": "M",
+      "depends_on": ["IN-01"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Inbound email aliases and authorized WhatsApp sender numbers must resolve to a distributor_id before an RFQ is created. Provider retries must not create duplicate inbound events.",
+      "decision": "Store channel_routes and inbound_events as tenant tables with Postgres RLS by distributor_id. Map inbound email aliases and authorized WhatsApp sender numbers to distributor_id. Enforce unique provider_message_id as the idempotency guard against webhook retries.",
+      "acceptance": [
+        "channel_routes maps inbound email aliases and authorized WhatsApp sender numbers to distributor_id.",
+        "inbound_events enforces unique provider_message_id so webhook retries are idempotent.",
+        "Both tables enable RLS by distributor_id; application connections use voltquote_app and SET app.distributor_id.",
+        "Tenant A cannot read Tenant B channel routes or inbound events."
+      ],
+      "tests": [
+        "npm run lint:migrations",
+        "packages/schema RLS tests for channel_routes and inbound_events",
+        "provider_message_id uniqueness regression for webhook retries"
+      ],
+      "evidence_required": [
+        "Merged migration PR with RLS smoke for channel_routes and inbound_events",
+        "Idempotent retry evidence showing one inbound_events row per provider_message_id"
+      ],
+      "rollback": "Revert the channel_routes and inbound_events migration; do not weaken RLS to recover.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "EM-01",
+      "title": "Zero-cost inbound email routing for the demo tenant",
+      "phase": "W2",
+      "track": "connectors",
+      "effort": "S",
+      "depends_on": ["IN-02"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "The $0 demo needs a public inbound address that can receive contractor RFQ emails without a custom domain. Later the same route can swap to cotizaciones@voltquote.mx.",
+      "decision": "Use a $0 Postmark or Resend Inbound demo address that posts to POST /api/webhooks/email/inbound. Keep the handler domain-agnostic so a custom domain such as cotizaciones@voltquote.mx can replace the demo address later.",
+      "acceptance": [
+        "A $0 demo inbound address delivers mail to POST /api/webhooks/email/inbound.",
+        "The inbound alias maps through channel_routes to the demo distributor_id.",
+        "The routing config can swap to a custom domain such as cotizaciones@voltquote.mx without changing the webhook contract."
+      ],
+      "tests": [
+        "Inbound alias to distributor_id mapping test",
+        "Webhook route contract test for POST /api/webhooks/email/inbound"
+      ],
+      "evidence_required": [
+        "Demo inbound address and provider routing screenshot or config record",
+        "One delivered demo email that created an inbound_events row"
+      ],
+      "rollback": "Disable the demo inbound address and keep RFQ intake on paste/upload.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "EM-02",
+      "title": "Signed email webhook handler and MIME/attachment parser",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["EM-01"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Inbound RFQ email arrives as a signed provider webhook with a MIME body and optional .xlsx, .csv, or .pdf attachments. Unsigned payloads and oversized uploads must fail closed.",
+      "decision": "Verify HMAC or Svix signatures fail-closed. Enforce the 5 MB upload cap even without Content-Length, plus an XLSX memory-expansion guard. Extract the body and .xlsx/.csv/.pdf attachments only. Zod-validate the webhook body.",
+      "acceptance": [
+        "Invalid or missing HMAC/Svix signatures are rejected fail-closed.",
+        "Uploads over 5 MB are rejected even when Content-Length is absent, and XLSX memory expansion is bounded.",
+        "The handler extracts the email body plus .xlsx, .csv, and .pdf attachments into a tenant-scoped inbound event.",
+        "Invalid webhook bodies return 400 with a Spanish error envelope."
+      ],
+      "tests": [
+        "HMAC/Svix signature verification tests",
+        "5 MB cap and missing Content-Length regression",
+        "XLSX memory-expansion guard test",
+        "MIME extraction tests for body plus .xlsx/.csv/.pdf"
+      ],
+      "evidence_required": [
+        "Merged PR with signed email webhook handler",
+        "Parser fixture results for body and allowed attachments"
+      ],
+      "rollback": "Disable POST /api/webhooks/email/inbound and keep email RFQs on manual upload.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "EM-03",
+      "title": "Email thread deduplication and revision linking",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["EM-02"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Contractors forward revised RFQ lists on the same email thread. Retries and forwards must not open a second buyer/obra RFQ.",
+      "decision": "Deduplicate on Message-ID and link In-Reply-To revisions to the same buyer/obra. provider_message_id remains the webhook retry guard; thread headers link forwarded revisions.",
+      "acceptance": [
+        "Duplicate Message-ID deliveries do not create a second RFQ.",
+        "In-Reply-To and forwarded revisions attach to the same buyer/obra thread.",
+        "A new unrelated Message-ID still opens a distinct RFQ for the mapped distributor."
+      ],
+      "tests": [
+        "Message-ID dedup regression",
+        "In-Reply-To revision linking tests",
+        "Forwarded revision fixture for the same buyer/obra"
+      ],
+      "evidence_required": [
+        "Merged PR with thread-linking evidence on a demo email revision",
+        "inbound_events rows showing deduped Message-ID retries"
+      ],
+      "rollback": "Treat each inbound email as a new RFQ and hide revision linking.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "WA-01",
+      "title": "Official Meta WhatsApp Business Cloud API sandbox setup",
+      "phase": "W2",
+      "track": "connectors",
+      "effort": "S",
+      "depends_on": ["IN-01"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "The $0 demo can use Meta's official WhatsApp Business Cloud API test phone number. Live pilot send remains gated on WHATSAPP-CLOUD. Personal-WhatsApp QR scrapers stay forbidden.",
+      "decision": "Configure the official Meta Cloud API sandbox with the $0 test phone number, VERIFY_TOKEN, and APP_SECRET. Use the official WhatsApp Business Cloud API only. Completing this sandbox task does not confirm WHATSAPP-CLOUD or authorize buyer-facing send.",
+      "acceptance": [
+        "Meta sandbox uses the official Cloud API test phone number plus VERIFY_TOKEN and APP_SECRET.",
+        "No personal-WhatsApp QR scraper or unofficial session is introduced.",
+        "WHATSAPP-CLOUD stays pending; sandbox setup does not authorize live buyer messages."
+      ],
+      "tests": [
+        "Config presence checks for VERIFY_TOKEN and APP_SECRET without logging secret values",
+        "Roadmap check that P1-WA remains gated on WHATSAPP-CLOUD"
+      ],
+      "evidence_required": [
+        "Meta sandbox app record with test phone number (secrets omitted)",
+        "Note that WHATSAPP-CLOUD remains pending"
+      ],
+      "rollback": "Remove sandbox webhook credentials and keep WhatsApp intake on copy-paste summaries.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "WA-02",
+      "title": "Official WhatsApp webhook verification and media download",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["WA-01", "IN-02"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Meta delivers GET hub verification and POST message events. Voice notes, handwritten photos, and documents must download from the Graph API under size caps before extraction.",
+      "decision": "Verify GET hub.challenge with VERIFY_TOKEN and POST payloads with X-Hub-Signature-256. Download audio/ogg voice notes, image/jpeg handwritten lists, and .xlsx/.pdf docs from the official Graph API with size caps. Map authorized sender numbers through channel_routes. Zod-validate webhook query and body.",
+      "acceptance": [
+        "GET hub verification succeeds only with the configured VERIFY_TOKEN.",
+        "POST requests without a valid X-Hub-Signature-256 are rejected fail-closed.",
+        "Media download from the Meta Graph API accepts audio/ogg, image/jpeg, .xlsx, and .pdf under size caps.",
+        "Unauthorized sender numbers do not create a tenant RFQ."
+      ],
+      "tests": [
+        "GET hub verification tests",
+        "X-Hub-Signature-256 fail-closed tests",
+        "Media download size-cap tests for audio/ogg, image/jpeg, .xlsx, and .pdf",
+        "channel_routes authorization test for WhatsApp sender numbers"
+      ],
+      "evidence_required": [
+        "Merged PR with official WhatsApp webhook handler",
+        "Sandbox media download log with size-cap enforcement (no secrets)"
+      ],
+      "rollback": "Disable the WhatsApp webhook and return to copy-ready WhatsApp summaries.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "WA-03",
+      "title": "es-MX electrical voice-note STT and handwritten photo extractor",
+      "phase": "W2",
+      "track": "matching",
+      "effort": "L",
+      "depends_on": ["WA-02"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Mexican counter RFQs often arrive as noisy es-MX voice notes or photos of handwritten lists. Extraction may recover raw qty, uom, and description text only.",
+      "decision": "VoltQuote Data & AI scope is extraction ONLY of raw qty/uom/description. Zero LLM Math stays intact: matching, UoM conversion, IVA, FX, copper TTL, and QO vs QP safety stay deterministic in services/ai-matching and packages/pricing.",
+      "acceptance": [
+        "Voice-note STT and handwritten photo extraction emit raw qty, uom, and description text only.",
+        "LLMs never compute money, converted quantities, tax, FX, stock, or eligibility.",
+        "Matching, UoM, IVA, FX, 48h copper TTL, and Square D QO vs Siemens QP / ABB SH200 / Eaton BR safety stay in services/ai-matching and packages/pricing.",
+        "Unsafe mount/series swaps remain 0%; NOM-001-SEDE is never guaranteed on substitutes."
+      ],
+      "tests": [
+        "Extractor fixtures that assert raw qty/uom/description output only",
+        "npm run eval",
+        "Regression that extracted qty still prices through packages/pricing"
+      ],
+      "evidence_required": [
+        "Merged PR with es-MX voice and photo extraction fixtures",
+        "Eval scorecard showing unsafe mounts remain 0%"
+      ],
+      "rollback": "Disable voice/photo extraction and require pasted text or spreadsheet RFQs.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "WA-04",
+      "title": "Golden eval suite for noisy es-MX voice transcripts and handwritten RFQ photos",
+      "phase": "W2",
+      "track": "matching",
+      "effort": "M",
+      "depends_on": ["WA-03"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Voice transcripts and handwritten photos are noisier than typed Golden RFQs. CI needs a locked eval suite before the live demo inbox treats those channels as quoting input.",
+      "decision": "Add Golden fixtures for noisy es-MX voice transcripts and handwritten RFQ photos. Score extraction and downstream matching with the existing deterministic harness. LLMs still extract or rank text only.",
+      "acceptance": [
+        "Golden fixtures cover noisy es-MX voice transcripts and handwritten RFQ photos.",
+        "Eval harness fails CI when line recall, Top-1, UoM, or unsafe-mount thresholds miss the locked baseline.",
+        "Extracted lines still price through packages/pricing; evals never accept LLM money math."
+      ],
+      "tests": [
+        "npm run eval",
+        "Golden voice-transcript and handwritten-photo fixture suite"
+      ],
+      "evidence_required": [
+        "Merged eval fixtures and CI scorecard for voice and photo RFQs"
+      ],
+      "rollback": "Remove the voice/photo Golden suite and keep evals on typed Golden RFQs.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-LIVE-01",
+      "title": "Live auto-refreshing RFQ inbox and source evidence drawer",
+      "phase": "W2",
+      "track": "web",
+      "effort": "L",
+      "depends_on": ["EM-03", "WA-04"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Counter reps need to see inbound email and WhatsApp RFQs arrive without a manual refresh, then inspect the original evidence beside Traffic-Light lines.",
+      "decision": "Poll or stream the inbox every 3-5 seconds. Toast arrivals in Spanish, for example \"Nuevo RFQ por WhatsApp · Nota de voz\". Show playable audio plus transcript, or the original email preview, beside Traffic-Light lines. Surface API errors; never fail silently.",
+      "acceptance": [
+        "Inbox auto-refreshes every 3-5 seconds by polling or SSE and shows newly arrived email and WhatsApp RFQs.",
+        "Arrival toasts use actionable Spanish copy such as \"Nuevo RFQ por WhatsApp · Nota de voz\".",
+        "The evidence drawer plays the voice note with transcript, or previews the original email, beside Traffic-Light lines.",
+        "Failed inbox refresh or media load shows a Spanish error state or toast."
+      ],
+      "tests": [
+        "Playwright coverage for live inbox arrival, toast, and evidence drawer",
+        "npm run test:e2e"
+      ],
+      "evidence_required": [
+        "Merged PR with Fresh-Eyes notes on the live inbox",
+        "Production-parity screenshot or recording of an arrived WhatsApp voice RFQ"
+      ],
+      "rollback": "Disable auto-refresh and the evidence drawer; restore the previous static inbox.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-LIVE-02",
+      "title": "Demo simulator and deterministic CI E2E harness for inbound webhooks",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["UX-LIVE-01"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "CI and the hosted demo cannot depend on live Postmark, Resend, or Meta network calls. Reviewers still need a deterministic way to fire inbound email and WhatsApp voice/photo webhooks.",
+      "decision": "Ship a demo simulator plus CI E2E harness that posts signed fixture webhooks for inbound email and WhatsApp voice/photo without live network dependency. Fixtures stay tenant-scoped to the demo distributor.",
+      "acceptance": [
+        "Demo simulator can emit signed inbound email and WhatsApp voice/photo webhook fixtures.",
+        "CI E2E covers those webhook paths with no live provider network dependency.",
+        "Simulator and fixtures cannot write another tenant's channel_routes or inbound_events."
+      ],
+      "tests": [
+        "Playwright E2E for simulated email and WhatsApp voice/photo webhooks",
+        "npm run test:e2e",
+        "Tenant isolation test on simulator-created inbound events"
+      ],
+      "evidence_required": [
+        "Merged PR with green CI E2E on the production server",
+        "Simulator run log for email and WhatsApp voice/photo fixtures"
+      ],
+      "rollback": "Remove the simulator routes and keep webhook tests on local signed fixtures only.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
       "id": "W2-SIGNOFF",
       "title": "Live Pilot E2E verification and Fresh-Eyes sign-off",
       "phase": "W2",
       "track": "web",
       "effort": "M",
-      "depends_on": ["W2-UX", "W2-AGENTS"],
+      "depends_on": ["UX-LIVE-02", "W2-AGENTS"],
       "gates": [],
       "status": "todo",
       "pr_url": "",
