@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote.apps.grok.bot",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-20T20:50:00Z"
+    "updated_at": "2026-12-20T22:58:56Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -181,7 +181,8 @@
       "rollback": "Revert PR #1 matcher tuning and restore the previous eval baseline.",
       "evidence": [
         "https://github.com/joanrojas/voltquote/pull/1 Wave 1.1: Top-1 error audit and matcher tuning",
-        "https://github.com/joanrojas/voltquote/commit/c162088b2bd9d5c694f49ee0e47fc5f99a9bb75c Tune Wave 1.1 matcher Top-1 accuracy and add miss diagnostics (#1)"
+        "https://github.com/joanrojas/voltquote/commit/c162088b2bd9d5c694f49ee0e47fc5f99a9bb75c Tune Wave 1.1 matcher Top-1 accuracy and add miss diagnostics (#1)",
+        "https://github.com/joanrojas/voltquote/pull/14 PR #14 — Hardened Golden evals, BOM extraction, duplicate tie-breaks and curated equivalents."
       ],
       "blocked_reason": ""
     },
@@ -246,7 +247,8 @@
       "rollback": "Revert PR #4 workflow and compose files; do not skip RLS tests to unblock CI.",
       "evidence": [
         "https://github.com/joanrojas/voltquote/pull/4 Add CI, local Postgres stack, and engineering guardrails",
-        "https://github.com/joanrojas/voltquote/commit/06c939657e6db0d4e4f7fd03fcdf395f37b2bbf4 Add CI, local Postgres stack, and engineering guardrails (#4)"
+        "https://github.com/joanrojas/voltquote/commit/06c939657e6db0d4e4f7fd03fcdf395f37b2bbf4 Add CI, local Postgres stack, and engineering guardrails (#4)",
+        "https://github.com/joanrojas/voltquote/pull/17 PR #17 — Added scripts/dev-board.mjs for backlog claims and open PR file-overlap checks."
       ],
       "blocked_reason": ""
     },
@@ -418,7 +420,7 @@
       "depends_on": ["W2-E2E", "W2-WON"],
       "gates": [],
       "status": "todo",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/15",
       "context": "Counter reps live in WhatsApp. The MVP already copies a quote summary, but the workspace still asks humans to inspect Green lines that the engine already priced.",
       "decision": "Default the workspace to exception-only review: Yellow/Red/Por Cotizar lines demand attention; Green lines stay collapsed unless the rep expands them. WhatsApp copy stays honest about vigencia and PDF. Official Cloud API send remains a later gated task.",
       "acceptance": [
@@ -434,7 +436,9 @@
         "Merged PR with before/after Fresh-Eyes notes on https://voltquote.apps.grok.bot"
       ],
       "rollback": "Revert the UX PR and restore the previous Traffic-Light layout.",
-      "evidence": [],
+      "evidence": [
+        "PR #15 — Added /clientes, buyer and obra filters, exception-first RFQ review and WhatsApp PDF wording. The inbox still defaults to Todos. Fresh-Eyes sign-off remains pending."
+      ],
       "blocked_reason": ""
     },
     {
@@ -446,7 +450,7 @@
       "depends_on": ["W2-UX"],
       "gates": [],
       "status": "todo",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/16",
       "context": "The hosted demo must accept inbound email and official WhatsApp events on a $0 Vercel Hobby + Supabase Postgres tier. UI and API routes stay fail-closed for viewers, while /api/webhooks/* authenticate with cryptographic provider signatures.",
       "decision": "Keep hosted viewer auth fail-closed on UI and API. Authenticate /api/webhooks/* with provider signatures only. SSR pages never return HTTP 401. Demo hosting stays on the $0 Vercel Hobby + Supabase tier.",
       "acceptance": [
@@ -465,7 +469,9 @@
         "Signed vs unsigned webhook request log from the demo tenant"
       ],
       "rollback": "Disable public webhook routes and keep RFQ intake on paste/upload; do not reopen anonymous UI or API access.",
-      "evidence": [],
+      "evidence": [
+        "PR #16 — Signed email and Meta endpoints are on main. The $0 Vercel Hobby and Supabase deployment and signed vs unsigned demo request log remain unverified."
+      ],
       "blocked_reason": ""
     },
     {
@@ -536,8 +542,8 @@
       "effort": "M",
       "depends_on": ["EM-01"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/16",
       "context": "Inbound RFQ email arrives as a signed provider webhook with a MIME body and optional .xlsx, .csv, or .pdf attachments. Unsigned payloads and oversized uploads must fail closed.",
       "decision": "Verify HMAC or Svix signatures fail-closed. Enforce the 5 MB upload cap even without Content-Length, plus an XLSX memory-expansion guard. Extract the body and .xlsx/.csv/.pdf attachments only. Zod-validate the webhook body.",
       "acceptance": [
@@ -557,7 +563,9 @@
         "Parser fixture results for body and allowed attachments"
       ],
       "rollback": "Disable POST /api/webhooks/email/inbound and keep email RFQs on manual upload.",
-      "evidence": [],
+      "evidence": [
+        "PR #16 — apps/web/test/inbound-webhooks.test.ts covers Postmark and Svix verification, tenant-scoped email intake, body and CSV/XLSX/PDF parsing, the 5 MB streaming cap and XLSX expansion limits."
+      ],
       "blocked_reason": ""
     },
     {
@@ -568,8 +576,8 @@
       "effort": "M",
       "depends_on": ["EM-02"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "blocked",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/16",
       "context": "Contractors forward revised RFQ lists on the same email thread. Retries and forwards must not open a second buyer/obra RFQ.",
       "decision": "Deduplicate on Message-ID and link In-Reply-To revisions to the same buyer/obra. provider_message_id remains the webhook retry guard; thread headers link forwarded revisions.",
       "acceptance": [
@@ -587,8 +595,10 @@
         "inbound_events rows showing deduped Message-ID retries"
       ],
       "rollback": "Treat each inbound email as a new RFQ and hide revision linking.",
-      "evidence": [],
-      "blocked_reason": ""
+      "evidence": [
+        "PR #16 — Workspace records deduplicate Message-ID and link direct In-Reply-To replies. Forwarded revisions still need buyer/obra linking via References."
+      ],
+      "blocked_reason": "IN-02 must provide inbound_events before Message-ID retry evidence can be verified in Postgres."
     },
     {
       "id": "WA-01",
@@ -628,7 +638,7 @@
       "depends_on": ["WA-01", "IN-02"],
       "gates": [],
       "status": "todo",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/16",
       "context": "Meta delivers GET hub verification and POST message events. Voice notes, handwritten photos, and documents must download from the Graph API under size caps before extraction.",
       "decision": "Verify GET hub.challenge with VERIFY_TOKEN and POST payloads with X-Hub-Signature-256. Download audio/ogg voice notes, image/jpeg handwritten lists, and .xlsx/.pdf docs from the official Graph API with size caps. Map authorized sender numbers through channel_routes. Zod-validate webhook query and body.",
       "acceptance": [
@@ -648,7 +658,9 @@
         "Sandbox media download log with size-cap enforcement (no secrets)"
       ],
       "rollback": "Disable the WhatsApp webhook and return to copy-ready WhatsApp summaries.",
-      "evidence": [],
+      "evidence": [
+        "PR #16 — Implemented Meta challenge and signature verification and capped Graph API downloads. Routing uses the receiving phone_number_id. Sender authorization and sandbox download evidence remain pending."
+      ],
       "blocked_reason": ""
     },
     {
