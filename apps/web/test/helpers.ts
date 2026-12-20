@@ -1,5 +1,6 @@
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { loadSandboxCatalog } from "../src/lib/sandbox-data";
+import { resetPinRateLimit } from "../src/lib/pin-rate-limit";
 import { resetStore } from "../src/lib/store";
 import { publicActor } from "../src/lib/tenant";
 import { SANDBOX_REP_ID, TENANT_B_ID, type AppUser } from "../src/lib/types";
@@ -8,7 +9,12 @@ import type { TenantContext } from "../src/lib/tenant";
 export async function sandboxTenant(): Promise<TenantContext> {
   const catalog = await loadSandboxCatalog();
   const user = catalog.users.find((u) => u.id === SANDBOX_REP_ID)!;
-  return { distributor_id: SANDBOX_DISTRIBUTOR_ID, user: publicActor(user) };
+  return {
+    distributor_id: SANDBOX_DISTRIBUTOR_ID,
+    user: publicActor(user),
+    actor_id: SANDBOX_REP_ID,
+    viewer_mode: "local_dev",
+  };
 }
 
 export function tenantB(): TenantContext {
@@ -20,9 +26,15 @@ export function tenantB(): TenantContext {
     role: "REP",
     max_discount_override_pct: 0,
   };
-  return { distributor_id: TENANT_B_ID, user };
+  return {
+    distributor_id: TENANT_B_ID,
+    user,
+    actor_id: user.id,
+    viewer_mode: "local_dev",
+  };
 }
 
 export function resetAll() {
   resetStore();
+  resetPinRateLimit();
 }

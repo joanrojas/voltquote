@@ -16,7 +16,7 @@
     "plugins": [{ "name": "next" }],
     "paths": {
       "@/*": ["./src/*"],
-      "@cursor/identity": ["../../cursor/identity.js"]
+      "@cursor/identity": ["../../cursor/identity"]
     },
     "noUncheckedIndexedAccess": true,
     "forceConsistentCasingInFileNames": true

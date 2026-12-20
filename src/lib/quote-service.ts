@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import type {
@@ -14,7 +14,7 @@ import type {
 } from "@voltquote/schema";
 import { IVA_RATE, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { extractExcelBom, extractWhatsAppLines } from "@voltquote/ai-matching";
-import { canSendQuote } from "@voltquote/pricing";
+import { canSendQuote, DiscountCeilingError, assertDiscountWithinCeiling } from "@voltquote/pricing";
 import { evaluateApprovalGates, gatesAreClear } from "./approval-gates";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
@@ -27,7 +27,14 @@ import {
   recommendedValidUntil,
 } from "./pricing-bridge";
 import { loadSandboxCatalog, type SandboxCatalog } from "./sandbox-data";
-import { appendAudit, getStore, idempotencyKey, listAudit, nextFolio } from "./store";
+import {
+  assertPinAttemptAllowed,
+  pinAttemptKey,
+  recordPinFailure,
+  recordPinSuccess,
+} from "./pin-rate-limit";
+import { appendAudit, boundStoredQuotes, getStore, idempotencyKey, listAudit, nextFolio } from "./store";
+import { assertUploadBuffersWithinCap } from "./upload-limits";
 import type { TenantContext } from "./tenant";
 import type {
   AppUser,
@@ -41,7 +48,6 @@ import type {
 } from "./types";
 import { buildWhatsAppSummary } from "./whatsapp-summary";
 
-const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_FILES = 8;
 const MAX_PASTE_CHARS = 200_000;
 
@@ -198,6 +204,7 @@ function priceRfqLine(args: {
   match_confidence?: number;
   extra_flags?: QuoteLineFlag[];
   discount_pct?: number;
+  extra_discount_override_pct?: number;
   candidates?: Array<{ erp_sku_id: string; score: number; reason: string }>;
   ai_original_sku_id?: string | null;
   preserve?: Partial<WorkspaceQuoteLine>;
@@ -239,6 +246,7 @@ function priceRfqLine(args: {
       match_type: args.match_type ?? "EXACT",
       extra_flags: args.extra_flags,
       discount_pct: args.discount_pct,
+      extra_discount_override_pct: args.extra_discount_override_pct,
     },
     ctx,
   );
@@ -557,6 +565,7 @@ async function persistNewRfq(args: {
   recomputeQuote(stored, args.catalog);
   getStore().rfqs.set(rfqId, stored);
   if (args.golden_rfq_id) getStore().goldenIndex.set(args.golden_rfq_id, rfqId);
+  boundStoredQuotes();
   return stored;
 }
 
@@ -763,11 +772,7 @@ export async function createRfq(
   if ((input.pasted_text?.length ?? 0) > MAX_PASTE_CHARS) {
     throw new ApiError(400, "VALIDATION_ERROR", "El texto pegado excede el límite permitido");
   }
-  for (const file of files) {
-    if (file.buffer.byteLength > MAX_FILE_BYTES) {
-      throw new ApiError(400, "VALIDATION_ERROR", `Archivo ${file.name} excede 25 MB`);
-    }
-  }
+  assertUploadBuffersWithinCap(files);
 
   let extracted: Array<{
     line_number: number;
@@ -783,20 +788,24 @@ export async function createRfq(
   const csv = files.find((f) => /\.csv$/i.test(f.name));
   if (excel) {
     const dir = mkdtempSync(join(tmpdir(), "vq-"));
-    const extension = /\.xls$/i.test(excel.name) && !/\.xlsx$/i.test(excel.name) ? ".xls" : ".xlsx";
-    const path = resolveInside(dir, `upload${extension}`);
-    writeFileSync(path, excel.buffer);
-    extracted = await extractExcelBom(path);
-    preview = {
-      kind: "EXCEL",
-      sheet: extracted[0]?.source_ref.sheet,
-      headers: ["Cant", "U.M.", "Descripción"],
-      rows: extracted.map((line) => ({
-        row: line.source_ref.row ?? line.line_number,
-        cells: [String(line.parsed_qty ?? ""), line.parsed_uom ?? "", line.raw_text],
-      })),
-      file_name: excel.name,
-    };
+    try {
+      const extension = /\.xls$/i.test(excel.name) && !/\.xlsx$/i.test(excel.name) ? ".xls" : ".xlsx";
+      const path = resolveInside(dir, `upload${extension}`);
+      writeFileSync(path, excel.buffer);
+      extracted = await extractExcelBom(path);
+      preview = {
+        kind: "EXCEL",
+        sheet: extracted[0]?.source_ref.sheet,
+        headers: ["Cant", "U.M.", "Descripción"],
+        rows: extracted.map((line) => ({
+          row: line.source_ref.row ?? line.line_number,
+          cells: [String(line.parsed_qty ?? ""), line.parsed_uom ?? "", line.raw_text],
+        })),
+        file_name: excel.name,
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   } else if (csv) {
     const text = csv.buffer.toString("utf8");
     extracted = parseCsv(text);
@@ -858,16 +867,56 @@ function writeIdempotent(distributorId: string, route: string, key: string, stat
   });
 }
 
-function supervisorFromPin(catalog: SandboxCatalog, pin: string | undefined): AppUser {
+function supervisorFromPin(
+  catalog: SandboxCatalog,
+  pin: string | undefined,
+  tenant: TenantContext,
+  rfqId: string,
+): AppUser {
+  const key = pinAttemptKey(tenant.actor_id, rfqId);
+  assertPinAttemptAllowed(key);
   const expected = process.env.VOLTQUOTE_SUPERVISOR_PIN?.trim();
   if (!expected || !pinsMatch(pin, expected)) {
+    recordPinFailure(key);
+    try {
+      assertPinAttemptAllowed(key);
+    } catch (error) {
+      throw error;
+    }
     throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
   }
   const supervisor = catalog.users.find((u) => u.role === "SUPERVISOR");
   if (!supervisor) {
     throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
   }
+  recordPinSuccess(key);
   return supervisor;
+}
+
+function assertRequestedDiscount(
+  customer: CanonicalCustomerRecord,
+  discountPct: number,
+  tenant: TenantContext,
+): void {
+  try {
+    assertDiscountWithinCeiling({
+      customer,
+      requested_pct: discountPct,
+      extra_override_pct: tenant.user.max_discount_override_pct,
+    });
+  } catch (error) {
+    if (error instanceof DiscountCeilingError) {
+      throw new ApiError(422, error.code, error.message, {
+        requested_pct: error.requested_pct,
+        max_discount_pct: error.max_discount_pct,
+      });
+    }
+    throw new ApiError(
+      400,
+      "VALIDATION_ERROR",
+      error instanceof Error ? error.message : "Descuento inválido",
+    );
+  }
 }
 
 export async function patchQuoteLine(
@@ -918,6 +967,9 @@ export async function patchQuoteLine(
   const requested_qty = body.quoted_qty ?? current.requested_qty;
   const requested_uom = body.quoted_uom ?? current.requested_uom;
   const discount = body.discount_pct ?? current.discount_pct;
+  if (body.discount_pct !== undefined) {
+    assertRequestedDiscount(customer, body.discount_pct, tenant);
+  }
 
   let updated = priceRfqLine({
     catalog,
@@ -930,6 +982,7 @@ export async function patchQuoteLine(
     match_type: nextSku ? nextMatchType : "UNMATCHED",
     match_confidence: nextSku === current.matched_sku_id ? current.match_confidence : 1,
     discount_pct: discount,
+    extra_discount_override_pct: tenant.user.max_discount_override_pct,
     candidates: current.candidate_alternatives,
     ai_original_sku_id: current.ai_original_sku_id,
     preserve: {
@@ -966,7 +1019,7 @@ export async function patchQuoteLine(
     });
   }
   if (body.margin_override) {
-    const supervisor = supervisorFromPin(catalog, body.margin_override.supervisor_pin);
+    const supervisor = supervisorFromPin(catalog, body.margin_override.supervisor_pin, tenant, rfqId);
     updated.margin_override_reason = body.margin_override.reason_code;
     updated.margin_override_note = body.margin_override.note ?? null;
     updated.margin_approved_by_user_id = supervisor.id;
@@ -1040,6 +1093,7 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
       match_type: line.match_type,
       match_confidence: line.match_confidence,
       discount_pct: line.discount_pct,
+      extra_discount_override_pct: tenant.user.max_discount_override_pct,
       candidates: line.candidate_alternatives,
       ai_original_sku_id: line.ai_original_sku_id,
       preserve: line,
@@ -1152,10 +1206,16 @@ function audit(
     id: newId(),
     distributor_id: tenant.distributor_id,
     user_id: tenant.user.id,
+    actor_id: tenant.actor_id,
     entity_type: "quote_line",
     entity_id: entityId,
     action,
-    payload,
+    payload: {
+      ...payload,
+      actor_id: tenant.actor_id,
+      actor_name: tenant.user.full_name,
+      viewer_mode: tenant.viewer_mode,
+    },
     created_at: new Date().toISOString(),
   });
 }

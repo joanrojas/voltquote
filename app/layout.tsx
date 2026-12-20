@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { ActorIdentity } from "@/components/actor-identity";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -21,7 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 </div>
                 <div className="flex items-center gap-3 text-sm">
                   <span className="rounded-full bg-orange-500/20 px-3 py-1 text-orange-200">Modo Sandbox</span>
-                  <span className="text-slate-300">Mariana Ventas Internas</span>
+                  <ActorIdentity />
                 </div>
               </div>
             </header>

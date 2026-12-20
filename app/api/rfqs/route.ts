@@ -1,6 +1,7 @@
 import { createRfq, listRfqs } from "@/lib/quote-service";
 import { json, requireIdempotencyKey, withTenant } from "@/lib/http";
 import { ApiError } from "@/lib/errors";
+import { assertContentLengthWithinCap } from "@/lib/upload-limits";
 
 export const runtime = "nodejs";
 
@@ -19,6 +20,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   return withTenant(request, async (tenant) => {
     const idempotency = requireIdempotencyKey(request);
+    assertContentLengthWithinCap(request.headers.get("content-length"));
     const contentType = request.headers.get("content-type") ?? "";
 
     if (contentType.includes("multipart/form-data")) {

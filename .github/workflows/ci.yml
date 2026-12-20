@@ -67,6 +67,33 @@ jobs:
       - name: Eval
         run: npm run eval
 
+  playwright-e2e:
+    name: Playwright E2E
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Seed sandbox
+        run: npm run seed
+
+      - name: E2E
+        run: npm run test:e2e
+        env:
+          CI: "true"
+
   windows-sync-agent:
     name: Go Windows Sync Agent
     runs-on: ubuntu-latest

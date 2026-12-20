@@ -1,5 +1,6 @@
 import type { AuditEvent } from "@voltquote/schema";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
+import { MAX_STORED_AUDIT_EVENTS, MAX_STORED_SANDBOX_RFQS } from "./upload-limits";
 import type { IdempotencyRecord, StoredRfq } from "./types";
 
 export interface MemoryStore {
@@ -45,7 +46,23 @@ export function nextFolio(): string {
 }
 
 export function appendAudit(event: AuditEvent) {
-  getStore().audit.push(Object.freeze({ ...event, payload: { ...event.payload } }));
+  const store = getStore();
+  store.audit.push(Object.freeze({ ...event, payload: { ...event.payload } }));
+  if (store.audit.length > MAX_STORED_AUDIT_EVENTS) {
+    store.audit.splice(0, store.audit.length - MAX_STORED_AUDIT_EVENTS);
+  }
+}
+
+export function boundStoredQuotes(): void {
+  const store = getStore();
+  if (store.rfqs.size <= MAX_STORED_SANDBOX_RFQS) return;
+  const extras = [...store.rfqs.values()]
+    .filter((stored) => !stored.golden_rfq_id)
+    .sort((a, b) => a.rfq.received_at.localeCompare(b.rfq.received_at));
+  while (store.rfqs.size > MAX_STORED_SANDBOX_RFQS && extras.length > 0) {
+    const victim = extras.shift()!;
+    store.rfqs.delete(victim.rfq.id);
+  }
 }
 
 export function listAudit(distributorId = SANDBOX_DISTRIBUTOR_ID): AuditEvent[] {
