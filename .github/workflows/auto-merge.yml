@@ -1,0 +1,222 @@
+name: Auto-merge
+
+on:
+  pull_request:
+    types: [labeled, synchronize, reopened, ready_for_review]
+  workflow_run:
+    workflows: ["CI"]
+    types: ["completed"]
+
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+
+jobs:
+  auto-merge:
+    name: QA-approved auto-merge
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluate and squash-merge
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const REQUIRED_CHECKS = [
+              "TypeScript & Postgres/RLS",
+              "Playwright E2E",
+              "Go Windows Sync Agent",
+            ];
+            const BLOCKING_LABELS = ["needs-human-review", "do-not-merge", "changes-requested"];
+            const HUMAN_REVIEW_COMMENT_MARKER = "<!-- voltquote-auto-merge-human-review -->";
+            const SENSITIVE_FILES = new Set([
+              "AGENTS.md",
+              "scripts/check-agents-md.mjs",
+              "src/lib/viewer-identity.ts",
+              "src/lib/pin-rate-limit.ts",
+              "src/lib/tenant.ts",
+              "src/lib/approval-gates.ts",
+              "src/lib/upload-limits.ts",
+              "src/lib/pricing-bridge.ts",
+              "src/lib/http.ts",
+              "app/api/session/route.ts",
+              "middleware.ts",
+              "middleware.js",
+              "cursor/identity.js",
+              "cursor/identity.dev.js",
+              "cursor/identity.d.ts",
+            ]);
+            const SENSITIVE_PREFIXES = [
+              ".github/workflows/",
+              "packages/schema/migrations/",
+              "packages/pricing/",
+              ".cursor/rules/",
+              "app/api/auth/",
+            ];
+
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            function labelNames(pr) {
+              return (pr.labels || []).map((label) => (typeof label === "string" ? label : label.name));
+            }
+
+            function isSensitivePath(filename) {
+              return (
+                SENSITIVE_FILES.has(filename) ||
+                SENSITIVE_PREFIXES.some((prefix) => filename.startsWith(prefix))
+              );
+            }
+
+            async function resolvePullNumbers() {
+              if (context.eventName === "pull_request") {
+                return [context.payload.pull_request.number];
+              }
+
+              const run = context.payload.workflow_run;
+              const associated = (run.pull_requests || []).map((pr) => pr.number);
+              if (associated.length > 0) return associated;
+
+              const pulls = await github.paginate(github.rest.pulls.list, {
+                owner,
+                repo,
+                state: "open",
+                per_page: 100,
+              });
+              return pulls
+                .filter((pr) => pr.head.sha === run.head_sha)
+                .map((pr) => pr.number);
+            }
+
+            async function latestRequiredChecks(sha) {
+              const runs = await github.paginate(github.rest.checks.listForRef, {
+                owner,
+                repo,
+                ref: sha,
+                filter: "latest",
+                per_page: 100,
+              });
+              const latestByName = new Map();
+              for (const run of runs) {
+                const current = latestByName.get(run.name);
+                if (!current || run.id > current.id) {
+                  latestByName.set(run.name, run);
+                }
+              }
+              return REQUIRED_CHECKS.map((name) => ({ name, run: latestByName.get(name) || null }));
+            }
+
+            async function commentOnce(issueNumber, body) {
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: issueNumber,
+                per_page: 100,
+              });
+              if (comments.some((comment) => (comment.body || "").includes(HUMAN_REVIEW_COMMENT_MARKER))) {
+                core.info(`Human-review comment already present on #${issueNumber}`);
+                return;
+              }
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: issueNumber,
+                body,
+              });
+            }
+
+            const pullNumbers = await resolvePullNumbers();
+            if (pullNumbers.length === 0) {
+              core.info("No open pull request associated with this event; skipping auto-merge.");
+              return;
+            }
+
+            for (const pull_number of pullNumbers) {
+              const { data: pr } = await github.rest.pulls.get({ owner, repo, pull_number });
+              const labels = labelNames(pr);
+
+              if (pr.state !== "open") {
+                core.info(`#${pull_number} is ${pr.state}; skipping.`);
+                continue;
+              }
+              if (pr.draft) {
+                core.info(`#${pull_number} is a draft; skipping.`);
+                continue;
+              }
+              if (pr.base.ref !== "main") {
+                core.info(`#${pull_number} targets ${pr.base.ref}, not main; skipping.`);
+                continue;
+              }
+              if (!pr.head.repo || pr.head.repo.full_name !== `${owner}/${repo}`) {
+                core.info(`#${pull_number} is from a fork; skipping auto-merge.`);
+                continue;
+              }
+              if (!labels.includes("qa-approved")) {
+                core.info(`#${pull_number} is missing qa-approved; skipping.`);
+                continue;
+              }
+              const blocking = BLOCKING_LABELS.filter((label) => labels.includes(label));
+              if (blocking.length > 0) {
+                core.info(`#${pull_number} has blocking label(s): ${blocking.join(", ")}; skipping.`);
+                continue;
+              }
+
+              const files = await github.paginate(github.rest.pulls.listFiles, {
+                owner,
+                repo,
+                pull_number,
+                per_page: 100,
+              });
+              const sensitive = files
+                .flatMap((file) => [file.filename, file.previous_filename].filter(Boolean))
+                .filter(isSensitivePath);
+              if (sensitive.length > 0 && !labels.includes("allow-auto-merge")) {
+                core.info(`#${pull_number} touches human-review paths: ${sensitive.join(", ")}`);
+                await commentOnce(
+                  pull_number,
+                  [
+                    HUMAN_REVIEW_COMMENT_MARKER,
+                    "Auto-merge skipped: this PR changes a human-review boundary (auth/PIN/session, RLS migrations, `packages/pricing`, `AGENTS.md`, contract lint/rules, or `.github/workflows/`).",
+                    "A human must review and merge it. Add `allow-auto-merge` only after that review if squash auto-merge is still desired.",
+                  ].join("\n\n"),
+                );
+                continue;
+              }
+
+              const checks = await latestRequiredChecks(pr.head.sha);
+              const failed = checks.filter(
+                ({ run }) => !run || run.status !== "completed" || run.conclusion !== "success",
+              );
+              if (failed.length > 0) {
+                for (const { name, run } of failed) {
+                  core.info(
+                    `#${pull_number} required check "${name}" is not successful` +
+                      (run ? ` (status=${run.status}, conclusion=${run.conclusion})` : " (missing)"),
+                  );
+                }
+                continue;
+              }
+
+              core.info(`Squash-merging #${pull_number} at ${pr.head.sha}`);
+              await github.rest.pulls.merge({
+                owner,
+                repo,
+                pull_number,
+                merge_method: "squash",
+                sha: pr.head.sha,
+              });
+
+              try {
+                await github.rest.git.deleteRef({
+                  owner,
+                  repo,
+                  ref: `heads/${pr.head.ref}`,
+                });
+                core.info(`Deleted branch ${pr.head.ref}`);
+              } catch (error) {
+                core.warning(`Merged #${pull_number} but could not delete ${pr.head.ref}: ${error.message}`);
+              }
+            }

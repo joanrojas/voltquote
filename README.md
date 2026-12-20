@@ -62,6 +62,9 @@ npm run eval
 # Lint SQL migrations for pgvector / RLS coverage
 npm run lint:migrations
 
+# Lint AGENTS.md, Cursor rule, and PR template contract markers
+npm run lint:agents
+
 # Tier 2 Go agent unit tests + windows/amd64 static build
 npm run test:go
 ```
@@ -85,7 +88,7 @@ See `packages/schema/src/types.ts`. SQL lives in `packages/schema/migrations/`:
 3. `003_rls.sql` — Row-Level Security by `distributor_id` (`SET app.distributor_id`)
 4. `004_wave2_connectors.sql` — ingest staging, ERP connection tables, and Wave 2 RLS
 
-Agent and PR guardrails live in `AGENTS.md` and `.github/PULL_REQUEST_TEMPLATE.md`.
+Agent and PR guardrails live in `AGENTS.md`, `.cursor/rules/agents-md-always.mdc`, and `.github/pull_request_template.md`.
 
 ## Pricing engine guarantees
 

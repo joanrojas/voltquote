@@ -1,35 +1,118 @@
-# VoltQuote MX agent guardrails
+# VoltQuote MX engineering and agent operating contract
 
-These invariants are non-negotiable. Do not weaken them in application code, migrations, evals, or agent workflows.
+This file is the source of truth for humans and agents working in `joanrojas/voltquote`. Re-read it in full at the start of every task and every PR review. Do not weaken these rules in application code, migrations, evals, CI, or agent workflows.
 
-## Zero LLM math
+Live app: https://voltquote.apps.grok.bot
 
-All list prices, discounts, USD/MXN FX, 16% IVA, UoM (`M` / `RLL100` / `CAR1000` / `PZA`), 48h copper TTLs, stock, and margin floors run in `packages/pricing` using exact Decimal/centavos arithmetic. LLMs may extract or rank text. They must never compute money, quantities, tax, FX, or eligibility.
+## Repo & Architecture Map
 
-## One-hop enrichment
+| Path | Responsibility |
+| --- | --- |
+| `packages/schema` | Canonical TypeScript contracts, Zod validators, Postgres + pgvector migrations, RLS lint. Tenant tables live in `packages/schema/migrations/`. |
+| `packages/pricing` | Deterministic Decimal/centavos engine: list prices, discounts, USD/MXN FX, 16% IVA, UoM, 48h copper TTLs, stock, margin floors, discount ceilings. |
+| `packages/sandbox` | Seed generator for the demo tenant: SKUs, curated `BrandEquivalent` pairs, Golden RFQs, ERP CSV/Excel fixtures. Output lands in `data/sandbox/` via `npm run seed`. |
+| `services/ai-matching` | One-hop enrichment, slang dictionary, BM25/trigram matcher, eval harness. LLMs may extract or rank text only. |
+| `services/erp-connectors` | Read-only canonical ingest API, Tier 1 CSV/Excel/Microsip mapper, outbound ERP quote templates. CFDI fields are pass-through metadata. |
+| `agents/windows-sync-agent` | Tier 2 Go Windows sync agent: read-only ERP views, HTTPS push. Run Go tests and the `windows/amd64` build when this tree changes. |
+| `app/` | Next.js App Router pages and route handlers (`app/api/**`, `app/rfqs/**`). SSR pages must render; they must never return HTTP 401. |
+| `src/` | Shared web libraries and UI (`src/lib/**`, `src/components/**`): tenant/viewer identity, PIN lockout, upload caps, BFF quote service, PDF, money display helpers. |
+| `apps/web` | Workspace wrapper. `apps/web/app` and `apps/web/src` symlink to the root `app/` and `src/` trees. Vitest lives in `apps/web/test/`. |
+| `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`). Prefer scripts over prose-only checks. |
+| `tests/` | Playwright E2E (`tests/e2e/`). Production-parity runs use `npm run build` + `next start`, not `next dev`. |
+| `.github/workflows/` | CI (`ci.yml`) and QA-approved auto-merge (`auto-merge.yml`). |
+| Live app | https://voltquote.apps.grok.bot — hosted Next.js production surface used for Fresh-Eyes audits. |
+
+Working demo tenant: **Distribuidora Eléctrica del Norte — Demo**.
+
+## Non-Negotiable Domain Invariants
+
+### Zero LLM Math
+
+All list prices, discounts, USD/MXN FX, 16% IVA, UoM (`M` / `RLL100` / `CAR1000` / `PZA`), 48h copper TTLs, stock, and margin floors run in `packages/pricing` using exact Decimal/centavos arithmetic. LLMs may extract or rank text. They must never compute money, quantities, tax, FX, or eligibility. Client UI and BFF helpers may format values that `packages/pricing` already computed; they must not recompute them.
+
+### One-Hop Enrichment
 
 Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There is no scraped global master SKU table. Cross-references stay in the curated `BrandEquivalent` seed.
 
-## Tenant isolation
+### Tenant Isolation & Security Baseline
 
-Postgres RLS by `distributor_id` is required on every tenant table. Application connections must `SET app.distributor_id` and use the `voltquote_app` role. Never bypass RLS.
+- Postgres RLS by `distributor_id` is required on every tenant table. Application connections must `SET app.distributor_id` and use the `voltquote_app` role. Never bypass RLS.
+- Auth is fail-closed. Hosted viewer identity is required; missing or invalid identity is unauthenticated. Supervisor PIN lockout is keyed by distributor + viewer (`src/lib/pin-rate-limit.ts`).
+- Excel/CSV uploads are capped at 5 MB. Enforce the cap even when `Content-Length` is absent (chunked bodies included). See `src/lib/upload-limits.ts`.
+- `actor_id` is the opaque viewer identity key. It is separate from the ERP `app_user` UUID. Persist `actor_id` on audit events; do not overload ERP user ids.
+- Never write PII, secrets, PINs, tokens, or raw identity headers to logs.
 
-## Hard electrical safety
+### Hard Electrical Safety
 
-Never auto-swap incompatible mounts or series (for example Square D QO vs Siemens QP / ABB SH200 / Eaton BR). Never guarantee NOM-001-SEDE compliance on substitutes.
+Never auto-swap incompatible mounts or series (for example Square D QO vs Siemens QP / ABB SH200 / Eaton BR). Target **0% unsafe mount/series swaps**. Never guarantee NOM-001-SEDE compliance on substitutes.
 
-## ERP and channel boundaries
+### ERP & Channel Boundaries
 
-- ERP ingestion is read-only in the MVP. `price_updated_at` is never overwritten by `synced_at`.
+- ERP ingestion is read-only during quoting. `price_updated_at` is never overwritten by `synced_at`.
+- ERP write/export happens ONLY on buyer-confirmed `WON` quotes.
 - CFDI 4.0 timbrado stays inside the ERP.
 - Use the official Meta WhatsApp Business Cloud API only. No personal-WhatsApp QR scrapers.
 
-## Required verification before opening a PR
+## Engineering & Quality Rules
+
+- Prefer deterministic scripts and code mode over prose-only checks. If a rule can be linted, lint it (`npm run lint:agents`, `npm run lint:migrations`).
+- Typed API boundaries: Zod-validate every API route and webhook body/query. Reject invalid input with 400 and a Spanish error envelope. Never return HTTP 401 on SSR pages (`app/**/page.tsx`, layouts). Unauthenticated hosted viewers see a rendered signed-out state; API routes may return 401.
+- **1-Bug = 1-Regression Test.** Every bug fix adds a unit or Playwright regression test that would have caught the bug.
+- Production parity: verify UI and routing against `npm run build` + the production server (`next start` / `npm start`), not only `next dev`. Playwright already boots the production server unless `VOLTQUOTE_E2E_URL` is set.
+- Zero silent UI failures. Surface actionable Spanish error states and toasts. Do not swallow API errors in the client.
+
+## PR, Merge Train & QA-Approved Auto-Merge Protocol
+
+1. Scope each PR to one track (schema, pricing, matching, connectors, web, agent, or docs/CI). Do not mix unrelated work.
+2. Rebase onto the latest `main` before the final push.
+3. Fill `.github/pull_request_template.md`. Keep the AGENTS.md compliance checklist honest.
+
+### Required verification before opening a PR
 
 Run and pass:
 
 - `npm run typecheck`
 - `npm test`
 - `npm run lint:migrations`
+- `npm run lint:agents` (`node scripts/check-agents-md.mjs`)
 - `npm run eval`
+- `npm run test:e2e`
 - If `agents/windows-sync-agent` changed: `go test ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync` in that directory
+
+CI job names that auto-merge requires:
+
+- `TypeScript & Postgres/RLS`
+- `Playwright E2E`
+- `Go Windows Sync Agent`
+
+### Auto-merge flow
+
+When `@VoltQuote QA & Reviewer` signs off and adds the `qa-approved` label **and** all required CI checks pass **and** no `needs-human-review` or `do-not-merge` label is present, `.github/workflows/auto-merge.yml` deterministically squash-merges the PR and deletes the branch.
+
+Auto-merge also refuses `changes-requested`, draft PRs, and PRs that do not target `main`.
+
+### Human-review boundaries
+
+These changes require the `needs-human-review` label and are never auto-merged unattended:
+
+- Postgres RLS / schema migrations (`packages/schema/migrations/`)
+- Auth / PIN / session code
+- `packages/pricing` math
+- `AGENTS.md`
+- `.github/workflows/`
+
+The auto-merge workflow skips PRs that touch those boundaries unless the PR has the explicit `allow-auto-merge` label. Path checks cover `AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, `packages/pricing/`, `.cursor/rules/`, `scripts/check-agents-md.mjs`, auth/PIN/session/tenant files (`src/lib/viewer-identity.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/`, `app/api/auth/`, `middleware.ts`, `cursor/identity*`). Authors must still apply `needs-human-review` on the boundaries above. Fork PRs are never auto-merged.
+
+## Anti-Drift & Fresh-Eyes Protocols
+
+- Mandatory re-read of `AGENTS.md` at the start of every task and PR review. Cursor sessions load `.cursor/rules/agents-md-always.mdc`; still read this file in full before editing code.
+- Update `AGENTS.md` in the same PR whenever a new invariant, script, or gotcha is discovered. Weekly drift audits compare this contract to CI, scripts, and production behavior.
+- Fresh-Eyes Audit: periodic zero-context product walkthroughs on https://voltquote.apps.grok.bot from a first-time Mexican distributor counter-rep perspective, independent of unit tests and code review. Record confusing Spanish copy, silent failures, unsafe substitute suggestions, and quoting dead-ends.
+
+## Required reading before editing
+
+1. This file, in full.
+2. The nearest package README or source contract (`packages/schema/src/types.ts`, `packages/pricing`, `src/lib/`).
+3. The PR template checklist.
+
+If this contract and the code disagree, stop and fix the drift in the same PR. Do not invent a weaker local rule.
