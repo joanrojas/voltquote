@@ -6,6 +6,7 @@ coverage/
 data/sandbox/
 .env
 .env.*
+!.env.example
 *.log
 .vite/
 agents/windows-sync-agent/voltquote-sync.exe

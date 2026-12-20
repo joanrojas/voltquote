@@ -16,7 +16,11 @@
     "test": "npm run build && npm run test --workspaces --if-present && npm run test:go",
     "test:go": "cd agents/windows-sync-agent && go test ./... && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/voltquote-sync.exe ./cmd/voltquote-sync",
     "seed": "npm run generate -w @voltquote/sandbox",
-    "eval": "npm run eval -w @voltquote/ai-matching",
-    "lint:migrations": "npm run lint:migrations -w @voltquote/schema"
+    "eval": "npm run build && npm run eval -w @voltquote/ai-matching",
+    "lint:migrations": "npm run lint:migrations -w @voltquote/schema",
+    "db:up": "docker compose up -d --wait",
+    "db:down": "docker compose down",
+    "db:migrate": "bash scripts/db-migrate.sh",
+    "dev:bootstrap": "bash scripts/dev-bootstrap.sh"
   }
 }

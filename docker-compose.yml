@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: voltquote-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: voltquote
+      POSTGRES_PASSWORD: voltquote
+      POSTGRES_DB: voltquote
+    ports:
+      - "5432:5432"
+    volumes:
+      - voltquote_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voltquote -d voltquote"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+volumes:
+  voltquote_pgdata:

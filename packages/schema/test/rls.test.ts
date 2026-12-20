@@ -1,48 +1,113 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "..", "migrations");
+const TEST_DB = "voltquote_rls_test";
 
-function psqlAvailable(): boolean {
+function databaseUrl(): string | undefined {
+  const value = process.env.DATABASE_URL?.trim();
+  return value ? value : undefined;
+}
+
+function commandExists(command: string, args: string[]): boolean {
   try {
-    execFileSync("pg_isready", ["-q"], { stdio: "ignore" });
+    execFileSync(command, args, { stdio: "ignore" });
     return true;
   } catch {
     return false;
   }
 }
 
-function psql(db: string, sql: string, user = "postgres"): string {
+function localPostgresAvailable(): boolean {
+  return commandExists("pg_isready", ["-q"]);
+}
+
+function canRunRlsTests(): boolean {
+  if (process.env.CI && !databaseUrl()) {
+    throw new Error("CI requires DATABASE_URL so Postgres RLS tests run against the service container");
+  }
+  if (databaseUrl()) {
+    if (!commandExists("psql", ["--version"])) {
+      throw new Error("DATABASE_URL is set but the psql client is not installed");
+    }
+    return true;
+  }
+  return localPostgresAvailable();
+}
+
+function urlWithDatabase(url: string, database: string): string {
+  const parsed = new URL(url);
+  parsed.pathname = `/${database}`;
+  return parsed.toString();
+}
+
+function psqlLocal(db: string, sql: string): string {
   return execFileSync(
     "sudo",
-    ["-u", user, "psql", "-d", db, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", sql],
+    ["-u", "postgres", "psql", "-d", db, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", sql],
     { encoding: "utf8" },
   ).trim();
 }
 
-function applyMigrations(db: string) {
+function psqlUrl(url: string, extra: string[]): string {
+  return execFileSync("psql", [url, "-v", "ON_ERROR_STOP=1", ...extra], {
+    encoding: "utf8",
+    env: process.env,
+  }).trim();
+}
+
+function adminSql(sql: string): void {
+  const url = databaseUrl();
+  if (url) {
+    psqlUrl(urlWithDatabase(url, "postgres"), ["-c", sql]);
+    return;
+  }
+  execFileSync("sudo", ["-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", sql], {
+    encoding: "utf8",
+  });
+}
+
+function applyMigrations(): void {
   const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort();
+  const url = databaseUrl();
   for (const file of files) {
-    execFileSync("sudo", ["-u", "postgres", "psql", "-d", db, "-v", "ON_ERROR_STOP=1", "-f", join(migrationsDir, file)], {
+    const path = join(migrationsDir, file);
+    if (url) {
+      psqlUrl(urlWithDatabase(url, TEST_DB), ["-f", path]);
+      continue;
+    }
+    execFileSync("sudo", ["-u", "postgres", "psql", "-d", TEST_DB, "-v", "ON_ERROR_STOP=1", "-f", path], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
   }
 }
 
-describe.skipIf(!psqlAvailable())("Postgres RLS tenant isolation", () => {
-  it("prevents Tenant A from reading or writing Tenant B catalog rows", () => {
-    const db = "voltquote_rls_test";
-    execFileSync("sudo", ["-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", `DROP DATABASE IF EXISTS ${db};`]);
-    execFileSync("sudo", ["-u", "postgres", "psql", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", `CREATE DATABASE ${db};`]);
-    applyMigrations(db);
+function query(sql: string): string {
+  const url = databaseUrl();
+  if (url) {
+    return psqlUrl(urlWithDatabase(url, TEST_DB), ["-t", "-A", "-c", sql]);
+  }
+  return psqlLocal(TEST_DB, sql);
+}
 
-    psql(
-      db,
-      `
+function asApp(distributorId: string, sql: string): string {
+  return query(`SET ROLE voltquote_app; SET app.distributor_id = '${distributorId}'; ${sql}`)
+    .split("\n")
+    .filter((line) => line !== "SET")
+    .join("\n");
+}
+
+describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
+  it("prevents Tenant A from reading or writing Tenant B catalog rows", () => {
+    adminSql(`DROP DATABASE IF EXISTS ${TEST_DB};`);
+    adminSql(`CREATE DATABASE ${TEST_DB};`);
+    applyMigrations();
+
+    query(`
       INSERT INTO distributor (id, slug, legal_name, rfc, erp_type, fx_usd_mxn)
       VALUES
         ('00000000-0000-4000-8000-00000000000a', 'tenant-a', 'Tenant A', 'AAA010101AAA', 'MICROSIP', 20.45),
@@ -51,31 +116,7 @@ describe.skipIf(!psqlAvailable())("Postgres RLS tenant isolation", () => {
       VALUES
         ('00000000-0000-4000-8000-00000000000a', 'SKU-A', 'A', 'A', 'SKU A', 'PZA', 'PZA', 1),
         ('00000000-0000-4000-8000-00000000000b', 'SKU-B', 'B', 'B', 'SKU B', 'PZA', 'PZA', 1);
-      `,
-    );
-
-    const asApp = (distributorId: string, sql: string) =>
-      execFileSync(
-        "sudo",
-        [
-          "-u",
-          "postgres",
-          "psql",
-          "-d",
-          db,
-          "-v",
-          "ON_ERROR_STOP=1",
-          "-t",
-          "-A",
-          "-c",
-          `SET ROLE voltquote_app; SET app.distributor_id = '${distributorId}'; ${sql}`,
-        ],
-        { encoding: "utf8" },
-      )
-        .trim()
-        .split("\n")
-        .filter((line) => line !== "SET")
-        .join("\n");
+    `);
 
     const visibleA = asApp("00000000-0000-4000-8000-00000000000a", "SELECT erp_sku_id FROM sku ORDER BY erp_sku_id;");
     expect(visibleA).toBe("SKU-A");

@@ -331,6 +331,53 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
   return card;
 }
 
+export const EVAL_GATES = {
+  minLineRecall: 0.985,
+  minTop1Accuracy: 0.85,
+  minTop3Accuracy: 0.95,
+  maxMatcherUomErrorRate: 0,
+  maxPricingUomErrorRate: 0,
+  maxUnsafeMountSwaps: 0,
+  minTrafficLightPrecision: 1,
+  minGoldenRfqs: 50,
+} as const;
+
+export function assertEvalGates(card: EvalScorecard): string[] {
+  const failures: string[] = [];
+  const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
+
+  if (card.rfq_count < EVAL_GATES.minGoldenRfqs) {
+    failures.push(`expected ${EVAL_GATES.minGoldenRfqs}+ Golden RFQs, got ${card.rfq_count}`);
+  }
+  if (card.line_recall < EVAL_GATES.minLineRecall) {
+    failures.push(`line recall ${pct(card.line_recall)} < 98.5%`);
+  }
+  if (card.top1_accuracy < EVAL_GATES.minTop1Accuracy) {
+    failures.push(`Top-1 SKU accuracy ${pct(card.top1_accuracy)} < 85.0%`);
+  }
+  if (card.top3_accuracy < EVAL_GATES.minTop3Accuracy) {
+    failures.push(`Top-3 SKU accuracy ${pct(card.top3_accuracy)} < 95.0%`);
+  }
+  if (card.uom_error_rate > EVAL_GATES.maxMatcherUomErrorRate) {
+    failures.push(`matcher UoM error rate ${pct(card.uom_error_rate)} > 0.0%`);
+  }
+  if (card.pricing_uom_error_rate > EVAL_GATES.maxPricingUomErrorRate) {
+    failures.push(`pricing UoM/arithmetic error rate ${pct(card.pricing_uom_error_rate)} > 0.0%`);
+  }
+  if (card.unsafe_mount_swaps > EVAL_GATES.maxUnsafeMountSwaps) {
+    failures.push(`unsafe mount swaps ${pct(card.unsafe_mount_swaps)} > 0.0%`);
+  }
+  if (card.traffic_light_overall_precision < EVAL_GATES.minTrafficLightPrecision) {
+    failures.push(`traffic-light precision ${pct(card.traffic_light_overall_precision)} < 100%`);
+  }
+  for (const light of ["GREEN", "YELLOW", "RED"] as const) {
+    if (card.traffic_light_precision[light] < EVAL_GATES.minTrafficLightPrecision) {
+      failures.push(`traffic-light ${light} precision ${pct(card.traffic_light_precision[light])} < 100%`);
+    }
+  }
+  return failures;
+}
+
 export function formatScorecard(card: EvalScorecard): string {
   const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
   return [
