@@ -14,6 +14,8 @@ export default function QuotePreviewPage() {
   const rfqId = params.id;
   const [copied, setCopied] = useState(false);
   const [pdfError, setPdfError] = useState<string | null>(null);
+  const [pdfOk, setPdfOk] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   const workspace = useQuery({
     queryKey: ["rfq", rfqId],
@@ -21,29 +23,52 @@ export default function QuotePreviewPage() {
   });
 
   const data = workspace.data;
-  if (!data) return <main className="p-6">Cargando vista previa…</main>;
+  if (workspace.isLoading) return <main className="p-6">Cargando vista previa…</main>;
+  if (workspace.error || !data) {
+    return (
+      <main className="p-6 text-rose-700">
+        {(workspace.error as Error | undefined)?.message ?? "RFQ no encontrada"}
+      </main>
+    );
+  }
 
   const approved =
     data.quote.status === "APPROVED" || data.quote.status === "SENT" || data.quote.status === "WON";
 
   async function downloadPdf() {
     setPdfError(null);
-    const response = await fetch(`/api/rfqs/${rfqId}/export/pdf`, {
-      method: "POST",
-      headers: { "Idempotency-Key": newIdempotencyKey() },
-    });
-    if (!response.ok) {
-      const payload = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
-      setPdfError(payload?.error?.message ?? "No se pudo exportar el PDF");
-      return;
+    setPdfBusy(true);
+    try {
+      const response = await fetch(`/api/rfqs/${rfqId}/export/pdf`, {
+        method: "POST",
+        headers: { "Idempotency-Key": newIdempotencyKey() },
+      });
+      if (!response.ok) {
+        const payload = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
+        setPdfError(payload?.error?.message ?? "No se pudo exportar el PDF");
+        setPdfOk(false);
+        return;
+      }
+      const blob = await response.blob();
+      if (!blob.size) {
+        setPdfError("El PDF llegó vacío");
+        setPdfOk(false);
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${data?.quote.folio ?? "cotizacion"}.pdf`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setPdfOk(true);
+      await workspace.refetch();
+    } catch (error) {
+      setPdfError(error instanceof Error ? error.message : "No se pudo exportar el PDF");
+      setPdfOk(false);
+    } finally {
+      setPdfBusy(false);
     }
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${data?.quote.folio ?? "cotizacion"}.pdf`;
-    a.click();
-    URL.revokeObjectURL(url);
   }
 
   return (
@@ -68,10 +93,10 @@ export default function QuotePreviewPage() {
         <div className="flex gap-2">
           <button
             className="rounded bg-ink-950 px-3 py-2 text-sm text-white disabled:opacity-40"
-            disabled={!approved}
+            disabled={!approved || pdfBusy}
             onClick={() => void downloadPdf()}
           >
-            Descargar PDF
+            {pdfBusy ? "Generando PDF…" : "Descargar PDF"}
           </button>
         </div>
       </div>
@@ -82,7 +107,8 @@ export default function QuotePreviewPage() {
           totales calculados por el servidor.
         </p>
       ) : null}
-      {pdfError ? <p className="text-sm text-rose-700">{pdfError}</p> : null}
+      {pdfError ? <p className="rounded border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">{pdfError}</p> : null}
+      {pdfOk ? <p className="text-sm text-emerald-700">PDF descargado correctamente.</p> : null}
 
       <ErpOrderPanel rfqId={rfqId} workspace={data} onChanged={() => workspace.refetch()} />
 
@@ -107,22 +133,27 @@ export default function QuotePreviewPage() {
             </tr>
           </thead>
           <tbody>
-            {data.quote_lines.map((line) => (
+            {data.quote_lines
+              .filter((line) => line.status_override !== "DISCARDED")
+              .map((line) => {
+                const pending = line.status_override === "POR_COTIZAR";
+                return (
               <tr key={line.id} className="border-t">
                 <td className="px-2 py-2">{line.line_number}</td>
                 <td className="px-2 py-2">{line.sku?.erp_code ?? "—"}</td>
                 <td className="px-2 py-2">
                   {line.sku?.raw_description ?? line.raw_text}
                   {line.match_type === "EQUIVALENT" ? " · Equivalente" : ""}
-                  {line.status_override === "POR_COTIZAR" ? " · Por cotizar / Pendiente" : ""}
+                  {pending ? " · Por cotizar / Pendiente" : ""}
                 </td>
                 <td className="px-2 py-2">
-                  {line.quoted_qty} {line.quoted_uom}
+                  {pending ? "—" : `${line.quoted_qty} ${line.quoted_uom}`}
                 </td>
-                <td className="px-2 py-2">{formatMxn(line.unit_net_price)}</td>
-                <td className="px-2 py-2">{formatMxn(line.line_total)}</td>
+                <td className="px-2 py-2">{pending ? "—" : formatMxn(line.unit_net_price)}</td>
+                <td className="px-2 py-2">{pending ? "—" : formatMxn(line.line_total)}</td>
               </tr>
-            ))}
+                );
+              })}
           </tbody>
         </table>
         <div className="mt-4 ml-auto w-72 space-y-1 text-sm">
@@ -169,8 +200,13 @@ export default function QuotePreviewPage() {
           className="mt-2 h-48 w-full rounded border p-2 font-mono text-xs"
           readOnly
           value={
-            data.whatsapp_summary ??
-            "Aprueba la cotización para generar el resumen determinístico de WhatsApp."
+            pdfError
+              ? (data.whatsapp_summary ?? "").replace(
+                  "Adjuntamos PDF con el desglose completo. Quedamos atentos para confirmar pedido.",
+                  "Quedamos atentos para confirmar pedido.",
+                ) || "Aprueba la cotización para generar el resumen determinístico de WhatsApp."
+              : data.whatsapp_summary ??
+                "Aprueba la cotización para generar el resumen determinístico de WhatsApp."
           }
         />
         <button

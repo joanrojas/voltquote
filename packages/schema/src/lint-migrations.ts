@@ -45,6 +45,7 @@ const rlsTables = [
   "ingest_stage_stock",
   "ingest_stage_customer",
   "ingest_chunk_receipt",
+  "workspace_snapshot",
 ];
 
 for (const table of rlsTables) {

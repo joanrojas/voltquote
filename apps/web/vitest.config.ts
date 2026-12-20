@@ -10,6 +10,11 @@ export default defineConfig({
     include: ["test/**/*.test.ts"],
     testTimeout: 60_000,
     hookTimeout: 60_000,
+    fileParallelism: false,
+    env: {
+      VOLTQUOTE_STORE: "file",
+      VOLTQUOTE_STORE_DIR: "/tmp/voltquote-web-test-store",
+    },
   },
   resolve: {
     alias: {

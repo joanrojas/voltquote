@@ -131,7 +131,7 @@ export async function commitCatalogUpload(
   idempotency: string,
 ): Promise<CatalogImportSummary> {
   const route = "POST /api/catalog/import/commit";
-  const cached = getStore().idempotency.get(idempotencyKey(tenant.distributor_id, route, idempotency));
+  const cached = getStore(tenant.distributor_id).idempotency.get(idempotencyKey(tenant.distributor_id, route, idempotency));
   if (cached && Date.now() - cached.created_at <= 24 * 3_600_000) {
     return cached.body as CatalogImportSummary;
   }
@@ -250,7 +250,7 @@ export async function commitCatalogUpload(
     prices_preserved: pricesPreserved,
     message: `Catálogo importado: ${created} SKUs creados, ${updated} actualizados, ${parsed.errors.length} errores omitidos.`,
   };
-  getStore().idempotency.set(idempotencyKey(tenant.distributor_id, route, idempotency), {
+  getStore(tenant.distributor_id).idempotency.set(idempotencyKey(tenant.distributor_id, route, idempotency), {
     key: idempotency,
     distributor_id: tenant.distributor_id,
     route,

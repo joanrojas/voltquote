@@ -60,12 +60,18 @@ function canWriteDir(dir: string): boolean {
   }
 }
 
+function writableSandboxDir(): string {
+  if (process.env.VOLTQUOTE_SANDBOX_DIR) return resolve(process.env.VOLTQUOTE_SANDBOX_DIR);
+  return join(tmpdir(), "voltquote-sandbox-data");
+}
+
 export function sandboxDataDir(): string {
   if (process.env.VOLTQUOTE_SANDBOX_DIR) return resolve(process.env.VOLTQUOTE_SANDBOX_DIR);
   const candidates = [
     resolve(process.cwd(), "data/sandbox"),
     resolve(process.cwd(), "../../data/sandbox"),
     resolve(process.cwd(), "../data/sandbox"),
+    writableSandboxDir(),
   ];
   const existing = candidates.find((dir) => existsSync(join(dir, "golden_rfqs.json")));
   if (existing) return existing;
@@ -106,8 +112,12 @@ export function invalidateMergedCatalog(): void {
 
 async function loadBaseSandboxCatalog(): Promise<SandboxCatalog> {
   if (baseCached) return baseCached;
-  const dataDir = sandboxDataDir();
+  let dataDir = sandboxDataDir();
   if (!existsSync(join(dataDir, "golden_rfqs.json"))) {
+    if (!canWriteDir(dataDir)) {
+      dataDir = writableSandboxDir();
+    }
+    mkdirSync(dataDir, { recursive: true });
     await generateSandbox({ outDir: dataDir });
   }
 

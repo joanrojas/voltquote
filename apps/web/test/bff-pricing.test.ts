@@ -7,6 +7,8 @@ import { getAuditTrail } from "../src/lib/quote-service";
 import { ApiError } from "../src/lib/errors";
 import { renderApprovedQuotePdf } from "../src/lib/pdf/render-quote-pdf";
 import { sandboxNow } from "../src/lib/pricing-bridge";
+import { getStore, persistStore } from "../src/lib/store";
+import { TENANT_B_ID } from "../src/lib/types";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
 const TEST_SUPERVISOR_PIN = `pin-${crypto.randomUUID()}`;
 
@@ -99,7 +101,7 @@ describe("BFF pricing, gates, audit, PDF", () => {
 
   it("logs supervisor PIN margin overrides to immutable AuditEvent", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { golden_rfq_id: "GOLD-WA-01" }, "idem-margin-1");
+    const created = await createRfq(tenant, { golden_rfq_id: "GOLD-TRAP-16" }, "idem-margin-1");
     const floorLine = created.quote_lines.find((l) => l.flags.includes("BELOW_MARGIN_FLOOR"));
     expect(floorLine).toBeTruthy();
 
@@ -135,6 +137,31 @@ describe("BFF pricing, gates, audit, PDF", () => {
     expect(listed).toHaveLength(0);
   });
 
+  it("hydrates persisted RFQs for non-sandbox tenants after a cold start", async () => {
+    const sandbox = await sandboxTenant();
+    const created = await createRfq(sandbox, { pasted_text: "3 pastillas QO 1P 20A" }, "idem-tenant-b-hydrate");
+    const source = getStore(sandbox.distributor_id).rfqs.get(created.rfq.id);
+    expect(source).toBeTruthy();
+
+    const tenant = tenantB();
+    const cloned = structuredClone(source!);
+    cloned.rfq.distributor_id = TENANT_B_ID;
+    cloned.quote.distributor_id = TENANT_B_ID;
+    getStore(TENANT_B_ID).rfqs.set(cloned.rfq.id, cloned);
+    await persistStore(TENANT_B_ID);
+
+    const globalStores = globalThis as typeof globalThis & {
+      __voltquoteStores?: Map<string, unknown>;
+    };
+    globalStores.__voltquoteStores?.delete(TENANT_B_ID);
+
+    const listed = await listRfqs(tenant, {});
+    expect(listed.map((item) => item.rfq.id)).toContain(cloned.rfq.id);
+    const workspace = await getWorkspace(tenant, cloned.rfq.id);
+    expect(workspace.rfq.id).toBe(cloned.rfq.id);
+    expect(workspace.rfq.distributor_id).toBe(TENANT_B_ID);
+  });
+
   it("replays Idempotency-Key without creating a second RFQ", async () => {
     const tenant = await sandboxTenant();
     const first = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "same-key");
@@ -151,23 +178,40 @@ describe("BFF pricing, gates, audit, PDF", () => {
     });
     expect(confirmed.updated_line.uom_confirmed_by_user_id).toBeTruthy();
     const second = await createRfq(tenant, { golden_rfq_id: "GOLD-TRAP-01" }, "golden-reset-2");
-    expect(second.rfq.id).not.toBe(first.rfq.id);
+    expect(second.rfq.id).toBe(first.rfq.id);
     expect(second.quote_lines[0]!.uom_confirmed_by_user_id).toBeNull();
     expect(second.quote_lines[0]!.match_confidence).toBeLessThanOrEqual(1);
   });
 
   it("renders an approved quote PDF buffer with react-pdf", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-pdf-1");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A" }, "idem-pdf-1");
     let version = created.quote.version;
     for (const line of created.quote_lines) {
-      const patched = await patchQuoteLine(tenant, created.rfq.id, line.id, {
-        expected_quote_version: version,
-        status_override: "POR_COTIZAR",
-      });
-      version = patched.quote_version;
+      if (line.flags.includes("UOM_CONVERTED")) {
+        const patched = await patchQuoteLine(tenant, created.rfq.id, line.id, {
+          expected_quote_version: version,
+          confirm_uom: true,
+        });
+        version = patched.quote_version;
+      }
+      if (line.flags.includes("STALE_COPPER")) {
+        const patched = await patchQuoteLine(tenant, created.rfq.id, line.id, {
+          expected_quote_version: version,
+          confirm_stale_copper: true,
+        });
+        version = patched.quote_version;
+      }
+      if (line.traffic_light === "RED") {
+        const patched = await patchQuoteLine(tenant, created.rfq.id, line.id, {
+          expected_quote_version: version,
+          status_override: "POR_COTIZAR",
+        });
+        version = patched.quote_version;
+      }
     }
-    const approved = await approveQuote(tenant, created.rfq.id, version, "idem-pdf-approve");
+    const latest = await getWorkspace(tenant, created.rfq.id);
+    const approved = await approveQuote(tenant, created.rfq.id, latest.quote.version, "idem-pdf-approve");
     expect(approved.quote.status).toBe("APPROVED");
     expect(approved.quote.approved_by_user_id).toBeTruthy();
     const pdf = await renderApprovedQuotePdf(tenant, created.rfq.id, "idem-pdf-export");

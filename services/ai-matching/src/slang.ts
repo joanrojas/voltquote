@@ -72,8 +72,10 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
 
   const compact = normalizeMpn(text);
 
-  const polesP = text.match(/\b([123])\s*P\b/) || compact.match(/QO[B]?([123])(\d{2,3})/);
-  if (text.match(/\b([123])P\b/)) specs.poles = Number(text.match(/\b([123])P\b/)![1]);
+  const polesP = text.match(/\b([123])\s*P(?:OLOS?)?\b/) || compact.match(/QO[B]?([123])(\d{2,3})/);
+  if (text.match(/\b([123])\s*P(?:OLOS?)?\b/)) specs.poles = Number(text.match(/\b([123])\s*P(?:OLOS?)?\b/)![1]);
+  const poloWord = text.match(/\b([123])\s*POLOS?\b/);
+  if (!specs.poles && poloWord) specs.poles = Number(poloWord[1]);
   const xMatch = text.match(/\b([123])\s*[X×]\s*(\d{1,3})\b/);
   if (xMatch) {
     specs.poles = Number(xMatch[1]);
@@ -245,6 +247,9 @@ function extractBrand(text: string): string | null {
 
 function extractCategory(text: string): SkuCategory | null {
   if (/\b(PASTILLA|PASTILLAS|PASTILLITAS|INT TERM|INTERRUPTOR(?:ES)? TERMOMAG(?:NETICO)?S?|BREAKER)\b/.test(text)) {
+    return "breaker";
+  }
+  if (/\b(QO|QP|QOB)\b/.test(text) && !/\bQOD\b/.test(text)) {
     return "breaker";
   }
   if (/\bINTERRUPTOR PRINCIPAL\b/.test(text)) return "breaker";

@@ -95,6 +95,9 @@ function line(overrides: Partial<WorkspaceQuoteLine> = {}): WorkspaceQuoteLine {
     compatibility_notes: null,
     lock_reason: null,
     line_subtotal: 10,
+    mount_warning: null,
+    discount_ceiling_pct: 10,
+    allowed_uoms: ["PZA"],
     ...overrides,
   };
 }
@@ -123,6 +126,21 @@ describe("evaluateApprovalGates", () => {
       user,
     );
     expect(gates.find((g) => g.code === "UNRESOLVED_RED_LINES")?.blocked).toBe(false);
+    expect(gates.find((g) => g.code === "NO_PRICED_LINES")?.blocked).toBe(true);
+  });
+
+  it("blocks approval when every line is pending or discarded", () => {
+    const gates = evaluateApprovalGates(
+      quote(),
+      [
+        line({ status_override: "POR_COTIZAR" }),
+        line({ id: "l2", status_override: "DISCARDED" }),
+      ],
+      distributor,
+      user,
+    );
+    expect(gates.find((g) => g.code === "NO_PRICED_LINES")?.blocked).toBe(true);
+    expect(gatesAreClear(gates)).toBe(false);
   });
 
   it("blocks unacknowledged UoM conversion", () => {

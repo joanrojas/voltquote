@@ -27,6 +27,7 @@ export default function IntakeQueuePage() {
   const [paste, setPaste] = useState("");
   const [dragOver, setDragOver] = useState(false);
   const [goldenId, setGoldenId] = useState("GOLD-TRAP-01");
+  const [notice, setNotice] = useState<string | null>(null);
 
   const inbox = useQuery({
     queryKey: ["rfqs"],
@@ -56,8 +57,12 @@ export default function IntakeQueuePage() {
       });
     },
     onSuccess: async (workspace) => {
+      setNotice(`RFQ ${workspace.quote.folio} creada`);
       await queryClient.invalidateQueries({ queryKey: ["rfqs"] });
       window.location.href = `/rfqs/${workspace.rfq.id}`;
+    },
+    onError: (error: Error) => {
+      setNotice(error.message || "No se pudo crear la RFQ");
     },
   });
 
@@ -115,7 +120,7 @@ export default function IntakeQueuePage() {
             disabled={!paste.trim() || create.isPending}
             onClick={() => create.mutate({ pasted_text: paste })}
           >
-            Crear desde texto
+            {create.isPending ? "Creando cotización…" : "Crear desde texto"}
           </button>
         </section>
 
@@ -133,13 +138,16 @@ export default function IntakeQueuePage() {
             ))}
           </select>
           <button
-            className="mt-2 w-full rounded-lg bg-copper-500 px-3 py-2 text-sm font-medium text-white"
+            className="mt-2 w-full rounded-lg bg-copper-500 px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
+            disabled={create.isPending}
             onClick={() => create.mutate({ golden_rfq_id: goldenId })}
           >
-            Cargar Golden RFQ
+            {create.isPending ? "Cargando Golden RFQ…" : "Cargar Golden RFQ"}
           </button>
         </section>
+        {notice ? <p className="text-sm text-slate-700">{notice}</p> : null}
         {create.error ? <p className="text-sm text-rose-700">{(create.error as Error).message}</p> : null}
+        {inbox.error ? <p className="text-sm text-rose-700">{(inbox.error as Error).message}</p> : null}
       </aside>
 
       <section className="rounded-xl border border-slate-200 bg-white shadow-sm">

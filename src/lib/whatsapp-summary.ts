@@ -10,15 +10,20 @@ export function buildWhatsAppSummary(args: {
   quote: Quote;
   totals: QuoteTotalsView;
   lines: WorkspaceQuoteLine[];
+  pdfAttached?: boolean;
 }): string {
-  const quoted = args.lines.filter((l) => l.status_override !== "POR_COTIZAR");
+  const quoted = args.lines.filter((l) => l.status_override !== "POR_COTIZAR" && l.status_override !== "DISCARDED");
   const pending = args.lines.filter((l) => l.status_override === "POR_COTIZAR");
   const pendingNote = pending.length > 0 ? `(${pending.length} por cotizar / pendiente)` : "";
-  const copperWarning = args.totals.has_copper_indexed_lines
-    ? "— vigencia cobre 24–48h"
-    : "";
+  const hasCopper = args.lines.some(
+    (l) => l.is_copper_indexed && l.status_override !== "DISCARDED",
+  );
+  const copperWarning = hasCopper ? "— vigencia cobre 24–48h" : "";
   const nom = args.totals.has_equivalent_lines ? `\n${NOM_EQUIVALENT_DISCLAIMER}` : "";
-  const copper = args.totals.has_copper_indexed_lines ? `\n${COPPER_VALIDITY_DISCLAIMER}` : "";
+  const copper = hasCopper ? `\n${COPPER_VALIDITY_DISCLAIMER}` : "";
+  const pdfLine = args.pdfAttached
+    ? "Adjuntamos PDF con el desglose completo. Quedamos atentos para confirmar pedido."
+    : "Quedamos atentos para confirmar pedido.";
 
   return [
     `*Cotización ${args.folio}* — ${args.distributorName}`,
@@ -31,7 +36,7 @@ export function buildWhatsAppSummary(args: {
     nom,
     copper,
     "",
-    "Adjuntamos PDF con el desglose completo. Quedamos atentos para confirmar pedido.",
+    pdfLine,
     CFDI_NOTICE,
   ]
     .filter((line) => line !== "")

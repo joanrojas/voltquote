@@ -7,7 +7,7 @@ import {
 import { ApiError } from "./errors";
 import { newId } from "./ids";
 import { loadSandboxCatalog } from "./sandbox-data";
-import { appendAudit, getStore, idempotencyKey } from "./store";
+import { appendAudit, getStore, hydrateStore, idempotencyKey, persistStore } from "./store";
 import type { TenantContext } from "./tenant";
 import type { StoredRfq, WorkspaceQuoteLine } from "./types";
 
@@ -56,6 +56,7 @@ export function isPricedExportLine(line: WorkspaceQuoteLine): boolean {
 }
 
 export async function markQuoteWon(tenant: TenantContext, rfqId: string, idempotency: string) {
+  await hydrateStore(tenant.distributor_id);
   const route = `POST /api/rfqs/${rfqId}/won`;
   const cached = readIdempotent(tenant.distributor_id, route, idempotency);
   if (cached) return cached;
@@ -95,6 +96,7 @@ export async function markQuoteWon(tenant: TenantContext, rfqId: string, idempot
 
   const payload = wonPayload(stored);
   writeIdempotent(tenant.distributor_id, route, idempotency, 200, payload);
+  await persistStore(tenant.distributor_id);
   return payload;
 }
 
@@ -104,9 +106,10 @@ export async function exportWonOrder(
   format: ErpOrderFormat,
   idempotency: string,
 ): Promise<ErpOrderArtifact> {
+  await hydrateStore(tenant.distributor_id);
   const route = `POST /api/rfqs/${rfqId}/export/erp`;
   const cacheKey = idempotencyKey(tenant.distributor_id, `${route}:${format}`, idempotency);
-  const cached = getStore().idempotency.get(cacheKey);
+  const cached = getStore(tenant.distributor_id).idempotency.get(cacheKey);
   if (cached && cached.body && typeof cached.body === "object" && "bytes_base64" in (cached.body as object)) {
     const body = cached.body as {
       format: ErpOrderFormat;
@@ -194,7 +197,7 @@ export async function exportWonOrder(
     sha256: artifact.sha256,
     confirmation,
   };
-  getStore().idempotency.set(cacheKey, {
+  getStore(tenant.distributor_id).idempotency.set(cacheKey, {
     key: idempotency,
     distributor_id: tenant.distributor_id,
     route: `${route}:${format}`,
@@ -209,6 +212,7 @@ export async function exportWonOrder(
     },
     created_at: Date.now(),
   });
+  await persistStore(tenant.distributor_id);
   return result;
 }
 
@@ -275,7 +279,7 @@ export function exportTrafficLight(line: WorkspaceQuoteLine): WorkspaceQuoteLine
 }
 
 function requireTenantQuote(tenant: TenantContext, rfqId: string): StoredRfq {
-  const stored = getStore().rfqs.get(rfqId);
+  const stored = getStore(tenant.distributor_id).rfqs.get(rfqId);
   if (!stored || stored.rfq.distributor_id !== tenant.distributor_id) {
     throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
   }
@@ -295,14 +299,14 @@ function wonPayload(stored: StoredRfq) {
 }
 
 function readIdempotent(distributorId: string, route: string, key: string): unknown | null {
-  const rec = getStore().idempotency.get(idempotencyKey(distributorId, route, key));
+  const rec = getStore(distributorId).idempotency.get(idempotencyKey(distributorId, route, key));
   if (!rec) return null;
   if (Date.now() - rec.created_at > 24 * 3_600_000) return null;
   return rec.body;
 }
 
 function writeIdempotent(distributorId: string, route: string, key: string, status: number, body: unknown) {
-  getStore().idempotency.set(idempotencyKey(distributorId, route, key), {
+  getStore(distributorId).idempotency.set(idempotencyKey(distributorId, route, key), {
     key,
     distributor_id: distributorId,
     route,

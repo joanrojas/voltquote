@@ -2,6 +2,7 @@ import { renderApprovedQuotePdf } from "@/lib/pdf/render-quote-pdf";
 import { requireIdempotencyKey, withTenant } from "@/lib/http";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   return withTenant(request, async (tenant) => {
