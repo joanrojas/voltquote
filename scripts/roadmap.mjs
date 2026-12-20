@@ -228,14 +228,6 @@ function redundantTransitiveDeps(tasksById) {
   return findings;
 }
 
-function htmlEscape(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
 function jsonForScript(value) {
   return JSON.stringify(value).replaceAll("<", "\\u003c").replaceAll(">", "\\u003e");
 }
@@ -300,7 +292,10 @@ export function routeTask(backlog, taskId) {
     if (visiting.has(id)) return;
     visiting.add(id);
     const task = tasksById.get(id);
-    for (const dep of task?.depends_on || []) topo(dep);
+    if (!task) {
+      throw new Error(`unknown dependency: ${id}`);
+    }
+    for (const dep of task.depends_on || []) topo(dep);
     visiting.delete(id);
     visited.add(id);
     ordered.push(task);
@@ -614,9 +609,9 @@ export function renderHtml(backlog) {
         button.type = "button";
         if (task.id === selectedId) button.className = "active";
         const extra = isReady(task) ? " ready" : isGated(task) ? " gated" : "";
-        button.innerHTML = '<span class="pill ' + task.status + extra + '">' + task.status +
+        button.innerHTML = '<span class="pill ' + escapeHtml(task.status) + extra + '">' + escapeHtml(task.status) +
           (isReady(task) ? " · ready" : isGated(task) ? " · gated" : "") +
-          "</span>" + task.id + " · " + task.title;
+          "</span>" + escapeHtml(task.id) + " · " + escapeHtml(task.title);
         button.addEventListener("click", () => {
           selectedId = task.id;
           renderList();
@@ -643,25 +638,25 @@ export function renderHtml(backlog) {
       const depHtml = task.depends_on.length
         ? "<ul>" + task.depends_on.map((id) => {
             const dep = tasksById[id];
-            return '<li><button class="dep" type="button" data-task="' + id + '">' + id + "</button> " +
-              (dep ? "[" + dep.status + "] " + dep.title : "[MISSING]") + "</li>";
+            return '<li><button class="dep" type="button" data-task="' + escapeHtml(id) + '">' + escapeHtml(id) + "</button> " +
+              (dep ? "[" + escapeHtml(dep.status) + "] " + escapeHtml(dep.title) : "[MISSING]") + "</li>";
           }).join("") + "</ul>"
         : '<p class="empty">Ninguna</p>';
       const gateHtml = task.gates.length
         ? "<ul>" + task.gates.map((id) => {
             const gate = gatesById[id];
-            return "<li>" + id + (gate ? " [" + gate.status + "] " + gate.title : " [MISSING]") + "</li>";
+            return "<li>" + escapeHtml(id) + (gate ? " [" + escapeHtml(gate.status) + "] " + escapeHtml(gate.title) : " [MISSING]") + "</li>";
           }).join("") + "</ul>"
         : '<p class="empty">Ninguno</p>';
       const list = (items) => items.length ? "<ul>" + items.map((item) => "<li>" + escapeHtml(item) + "</li>").join("") + "</ul>" : '<p class="empty">Ninguno</p>';
       detailEl.innerHTML =
         "<h2>" + escapeHtml(task.id + " — " + task.title) + "</h2>" +
         '<div class="meta">' +
-          meta("Fase", task.phase + (phase ? " — " + phase.title : "")) +
-          meta("Track", task.track) +
-          meta("Esfuerzo", task.effort) +
-          meta("Estado", task.status) +
-          meta("PR", task.pr_url ? '<a href="' + escapeHtml(task.pr_url) + '">' + escapeHtml(task.pr_url) + "</a>" : "—") +
+          meta("Fase", escapeHtml(task.phase + (phase ? " — " + phase.title : ""))) +
+          meta("Track", escapeHtml(task.track)) +
+          meta("Esfuerzo", escapeHtml(task.effort)) +
+          meta("Estado", escapeHtml(task.status)) +
+          meta("PR", prLinkHtml(task.pr_url)) +
         "</div>" +
         "<section><h3>Contexto</h3><p>" + escapeHtml(task.context) + "</p></section>" +
         "<section><h3>Decision</h3><p>" + escapeHtml(task.decision) + "</p></section>" +
@@ -708,6 +703,16 @@ export function renderHtml(backlog) {
         .replaceAll("<", "&lt;")
         .replaceAll(">", "&gt;")
         .replaceAll('"', "&quot;");
+    }
+    function safeHttpUrl(value) {
+      const raw = String(value || "").trim();
+      const lower = raw.toLowerCase();
+      return lower.startsWith("https://") || lower.startsWith("http://") ? raw : "";
+    }
+    function prLinkHtml(value) {
+      const safe = safeHttpUrl(value);
+      if (!safe) return value ? escapeHtml(value) : "—";
+      return '<a href="' + escapeHtml(safe) + '" rel="noopener noreferrer">' + escapeHtml(safe) + "</a>";
     }
 
     searchEl.addEventListener("input", renderList);

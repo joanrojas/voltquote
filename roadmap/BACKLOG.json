@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote.apps.grok.bot",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-20T18:44:37Z"
+    "updated_at": "2026-12-20T19:10:34Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -383,9 +383,9 @@
       "effort": "L",
       "depends_on": ["W2-SEC"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/7",
-      "context": "PR #7 is open against main to fix live walkthrough stop-ships: RFQ persistence, PDF fallback, Por Cotizar, WhatsApp paste, mount warnings, and tenant store isolation.",
+      "context": "PR #7 shipped live walkthrough stop-ship fixes: RFQ persistence, PDF fallback, Por Cotizar, WhatsApp paste, mount warnings, and tenant store isolation.",
       "decision": "Fix quoting fidelity on the current main without mixing catalog-import or Pedido-export work. Keep zero LLM math and 0% unsafe mount swaps.",
       "acceptance": [
         "Sandbox RFQs persist across requests with deterministic Golden IDs.",
@@ -403,7 +403,10 @@
         "Playwright and eval scorecard from the merge commit"
       ],
       "rollback": "Revert PR #7 and restore the previous workspace store; do not disable RLS to recover persistence.",
-      "evidence": [],
+      "evidence": [
+        "https://github.com/joanrojas/voltquote/pull/7 Fix Tier 1/2 E2E quoting defects and add coverage",
+        "https://github.com/joanrojas/voltquote/commit/8261770b2a15f507951fc1f6bfb2a314548e27b8 Fix Tier 1/2 quoting defects on latest main (#7)"
+      ],
       "blocked_reason": ""
     },
     {
