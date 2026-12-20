@@ -1,4 +1,9 @@
 import { createRfq, listRfqs } from "@/lib/quote-service";
+import {
+  CreateRfqJsonSchema,
+  ListRfqsQuerySchema,
+  spanishZodMessage,
+} from "@/lib/customer-schemas";
 import { json, requireIdempotencyKey, withTenant } from "@/lib/http";
 import { ApiError } from "@/lib/errors";
 import {
@@ -13,11 +18,18 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request) {
   return withTenant(request, async (tenant) => {
     const url = new URL(request.url);
-    const items = await listRfqs(tenant, {
+    const parsed = ListRfqsQuerySchema.safeParse({
       status: url.searchParams.get("status") ?? undefined,
+      quote_status: url.searchParams.get("quote_status") ?? undefined,
       channel: url.searchParams.get("channel") ?? undefined,
       q: url.searchParams.get("q") ?? undefined,
+      customer_id: url.searchParams.get("customer_id") ?? undefined,
+      project: url.searchParams.get("project") ?? undefined,
     });
+    if (!parsed.success) {
+      throw new ApiError(400, "VALIDATION_ERROR", spanishZodMessage(parsed.error, "Filtro de RFQs inválido"));
+    }
+    const items = await listRfqs(tenant, parsed.data);
     return json({ items, sandbox: true });
   });
 }
@@ -40,28 +52,41 @@ export async function POST(request: Request) {
           buffer: Buffer.from(await value.arrayBuffer()),
         });
       }
-      const workspace = await createRfq(
-        tenant,
-        {
-          pasted_text: String(form.get("pasted_text") ?? "") || undefined,
-          customer_erp_id: String(form.get("customer_erp_id") ?? "") || undefined,
-          golden_rfq_id: String(form.get("golden_rfq_id") ?? "") || undefined,
-          files,
-        },
-        idempotency,
-      );
+      const parsed = CreateRfqJsonSchema.safeParse({
+        pasted_text: String(form.get("pasted_text") ?? "") || undefined,
+        customer_erp_id: String(form.get("customer_erp_id") ?? "") || undefined,
+        customer_id: String(form.get("customer_id") ?? "") || undefined,
+        golden_rfq_id: String(form.get("golden_rfq_id") ?? "") || undefined,
+        project_name: String(form.get("project_name") ?? "") || undefined,
+      });
+      if (!parsed.success) {
+        throw new ApiError(
+          400,
+          "VALIDATION_ERROR",
+          spanishZodMessage(parsed.error, "Datos de RFQ inválidos"),
+          parsed.error.flatten(),
+        );
+      }
+      const workspace = await createRfq(tenant, { ...parsed.data, files }, idempotency);
       return json(workspace, 201);
     }
 
-    const body = (await capped.json()) as {
-      golden_rfq_id?: string;
-      pasted_text?: string;
-      customer_erp_id?: string;
-    };
-    if (!body || typeof body !== "object") {
+    let body: unknown;
+    try {
+      body = await capped.json();
+    } catch {
       throw new ApiError(400, "VALIDATION_ERROR", "JSON inválido");
     }
-    const workspace = await createRfq(tenant, body, idempotency);
+    const parsed = CreateRfqJsonSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        spanishZodMessage(parsed.error, "Datos de RFQ inválidos"),
+        parsed.error.flatten(),
+      );
+    }
+    const workspace = await createRfq(tenant, parsed.data, idempotency);
     return json(workspace, 201);
   });
 }

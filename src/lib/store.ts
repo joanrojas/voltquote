@@ -10,25 +10,29 @@ import {
   MAX_STORED_IDEMPOTENCY_KEYS,
   MAX_STORED_SANDBOX_RFQS,
 } from "./upload-limits";
-import type { IdempotencyRecord, StoredRfq } from "./types";
+import type { IdempotencyRecord, StoredCustomer, StoredRfq } from "./types";
 
 export interface MemoryStore {
   rfqs: Map<string, StoredRfq>;
+  customers: Map<string, StoredCustomer>;
   goldenIndex: Map<string, string>;
   audit: AuditEvent[];
   idempotency: Map<string, IdempotencyRecord>;
   folioSeq: number;
   seeded: boolean;
+  customersSeeded: boolean;
   revision: number;
 }
 
 interface SerializedStore {
   rfqs: Array<[string, StoredRfq]>;
+  customers?: Array<[string, StoredCustomer]>;
   goldenIndex: Array<[string, string]>;
   audit: AuditEvent[];
   idempotency: Array<[string, IdempotencyRecord]>;
   folioSeq: number;
   seeded: boolean;
+  customersSeeded?: boolean;
   revision: number;
 }
 
@@ -54,11 +58,13 @@ export function withDistributorStore<T>(distributorId: string, fn: () => T): T {
 function emptyStore(): MemoryStore {
   return {
     rfqs: new Map(),
+    customers: new Map(),
     goldenIndex: new Map(),
     audit: [],
     idempotency: new Map(),
     folioSeq: 1,
     seeded: false,
+    customersSeeded: false,
     revision: 0,
   };
 }
@@ -75,11 +81,13 @@ function storeFilePath(distributorId: string): string {
 function serialize(store: MemoryStore): SerializedStore {
   return {
     rfqs: [...store.rfqs.entries()],
+    customers: [...store.customers.entries()],
     goldenIndex: [...store.goldenIndex.entries()],
     audit: store.audit,
     idempotency: [...store.idempotency.entries()],
     folioSeq: store.folioSeq,
     seeded: store.seeded,
+    customersSeeded: store.customersSeeded,
     revision: store.revision,
   };
 }
@@ -87,11 +95,13 @@ function serialize(store: MemoryStore): SerializedStore {
 function deserialize(raw: SerializedStore): MemoryStore {
   return {
     rfqs: new Map(raw.rfqs ?? []),
+    customers: new Map(raw.customers ?? []),
     goldenIndex: new Map(raw.goldenIndex ?? []),
     audit: raw.audit ?? [],
     idempotency: new Map(raw.idempotency ?? []),
     folioSeq: raw.folioSeq ?? 1,
     seeded: Boolean(raw.seeded),
+    customersSeeded: Boolean(raw.customersSeeded),
     revision: raw.revision ?? 0,
   };
 }

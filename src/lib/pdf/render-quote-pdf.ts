@@ -80,6 +80,7 @@ export async function renderApprovedQuotePdf(
       folio: stored.quote.folio,
       distributorName: catalog.distributor.legal_name,
       customerName: refreshed.customer?.legal_name ?? "Cliente",
+      projectName: refreshed.project_name,
       quote: stored.quote,
       totals: refreshed.totals,
       lines: refreshed.quote_lines,

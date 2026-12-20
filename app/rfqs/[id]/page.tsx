@@ -5,17 +5,20 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, newIdempotencyKey } from "@/lib/api-client";
+import { partitionExceptionReview } from "@/lib/exception-review";
 import { copperTtlLabel, formatConfidence, formatMxn, formatPct } from "@/lib/money";
 import type { ApprovalGateResult, RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
-type Lane = "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR";
+type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR";
 
 export default function ReviewWorkspacePage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const queryClient = useQueryClient();
   const rfqId = params.id;
-  const [lane, setLane] = useState<Lane>("ALL");
+  const [lane, setLane] = useState<Lane>("EXCEPTION");
+  const [showGreens, setShowGreens] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [split, setSplit] = useState(42);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -40,12 +43,16 @@ export default function ReviewWorkspacePage() {
 
   const data = workspace.data;
   const lines = data?.quote_lines ?? [];
+  const partitioned = useMemo(() => partitionExceptionReview(lines), [lines]);
   const visible = useMemo(() => {
     const visibleLines = lines.filter((l) => l.status_override !== "DISCARDED");
+    if (lane === "EXCEPTION") {
+      return showGreens ? [...partitioned.exceptions, ...partitioned.greens] : partitioned.exceptions;
+    }
     if (lane === "ALL") return visibleLines;
     if (lane === "POR_COTIZAR") return visibleLines.filter((l) => l.status_override === "POR_COTIZAR");
     return visibleLines.filter((l) => l.traffic_light === lane && l.status_override !== "POR_COTIZAR");
-  }, [lane, lines]);
+  }, [lane, lines, partitioned.exceptions, partitioned.greens, showGreens]);
 
   const active = lines.find((l) => l.id === activeId) ?? visible[0] ?? null;
 
@@ -164,7 +171,8 @@ export default function ReviewWorkspacePage() {
       } else if (event.key === "1") setLane("RED");
       else if (event.key === "2") setLane("YELLOW");
       else if (event.key === "3") setLane("GREEN");
-      else if (event.key === "0") setLane("ALL");
+      else if (event.key === "0") setLane("EXCEPTION");
+      else if (event.key === "4") setLane("ALL");
       else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
         bulkGreen.mutate();
@@ -204,6 +212,9 @@ export default function ReviewWorkspacePage() {
         </Link>
         <span className="font-mono">{data.quote.folio}</span>
         <span>{data.customer?.legal_name}</span>
+        {data.project_name ? (
+          <span className="rounded bg-slate-100 px-2 py-0.5">Obra: {data.project_name}</span>
+        ) : null}
         <span className="rounded bg-slate-100 px-2 py-0.5">{data.customer?.segment}</span>
         <span className="rounded bg-slate-100 px-2 py-0.5">
           {data.quote.currency} · TC USD ${data.totals.fx_rate_applied}
@@ -236,6 +247,26 @@ export default function ReviewWorkspacePage() {
         <Link className="text-sm underline" href={`/rfqs/${rfqId}/preview`}>
           Vista previa
         </Link>
+        <button
+          className="rounded bg-emerald-700 px-3 py-1 text-white disabled:opacity-40"
+          disabled={!data.whatsapp_summary}
+          onClick={async () => {
+            if (!data.whatsapp_summary) {
+              setToast({ kind: "error", text: "No hay resumen de WhatsApp para copiar" });
+              return;
+            }
+            try {
+              await navigator.clipboard.writeText(data.whatsapp_summary);
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 2500);
+              setToast({ kind: "ok", text: "Resumen copiado. Pégalo en WhatsApp; no se envía automáticamente." });
+            } catch {
+              setToast({ kind: "error", text: "No se pudo copiar el resumen. Copia el texto manualmente." });
+            }
+          }}
+        >
+          {copied ? "Copiado" : "Copiar para WhatsApp"}
+        </button>
       </div>
 
       {blocked.length > 0 ? (
@@ -290,6 +321,7 @@ export default function ReviewWorkspacePage() {
           <div className="flex gap-2 border-b border-slate-200 bg-white px-3 py-2 text-xs">
             {(
               [
+                ["EXCEPTION", `Excepciones (${partitioned.exceptions.length})`],
                 ["ALL", `Todas (${lines.filter((l) => l.status_override !== "DISCARDED").length})`],
                 ["RED", `Rojas (${lines.filter((l) => l.traffic_light === "RED" && l.status_override === "ACTIVE").length})`],
                 ["YELLOW", `Amarillas (${lines.filter((l) => l.traffic_light === "YELLOW" && l.status_override === "ACTIVE").length})`],
@@ -319,6 +351,13 @@ export default function ReviewWorkspacePage() {
               </tr>
             </thead>
             <tbody>
+              {lane === "EXCEPTION" && partitioned.exceptions.length === 0 ? (
+                <tr>
+                  <td className="px-3 py-4 text-slate-600" colSpan={7}>
+                    No hay excepciones. Las líneas verdes están listas.
+                  </td>
+                </tr>
+              ) : null}
               {visible.map((line) => (
                 <tr
                   key={line.id}
@@ -583,6 +622,21 @@ export default function ReviewWorkspacePage() {
               ))}
             </tbody>
           </table>
+          {lane === "EXCEPTION" && partitioned.greens.length > 0 ? (
+            <div className="border-t border-slate-200 bg-white px-3 py-2">
+              <button
+                className="text-sm text-copper-700 underline"
+                aria-expanded={showGreens}
+                onClick={() => setShowGreens((open) => !open)}
+              >
+                {showGreens
+                  ? "Ocultar líneas verdes listas"
+                  : partitioned.greens.length === 1
+                    ? "Ver 1 línea verde lista"
+                    : `Ver ${partitioned.greens.length} líneas verdes listas`}
+              </button>
+            </div>
+          ) : null}
         </section>
       </div>
 
