@@ -2,13 +2,15 @@ import { readFileSync } from "node:fs";
 import ExcelJS from "exceljs";
 
 export function parseCsv(text: string, delimiter = ","): Array<Record<string, string>> {
+  // Microsip tab exports leave inch marks (1/2") unquoted; only honor CSV quotes for comma files.
+  const honorQuotes = delimiter === ",";
   const rows: string[][] = [];
   let current: string[] = [];
   let field = "";
   let inQuotes = false;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
-    if (inQuotes) {
+    if (honorQuotes && inQuotes) {
       if (ch === '"') {
         if (text[i + 1] === '"') {
           field += '"';
@@ -21,7 +23,7 @@ export function parseCsv(text: string, delimiter = ","): Array<Record<string, st
       }
       continue;
     }
-    if (ch === '"') {
+    if (honorQuotes && ch === '"') {
       inQuotes = true;
       continue;
     }

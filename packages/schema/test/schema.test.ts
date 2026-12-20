@@ -68,8 +68,30 @@ describe("canonical Zod validators", () => {
         brand_discounts: { SCHNEIDER: 32.0, SIEMENS: 30.0, VIAKON: 16.0 },
         credit_status: "ACTIVE",
         payment_terms_days: 30,
+        uso_cfdi: "G03",
+        regimen_fiscal: "601",
       }).segment,
     ).toBe("TABLERISTA");
+  });
+
+  it("accepts optional SAT CFDI 4.0 pass-through fields on SKU and customer", () => {
+    const sku = CanonicalSkuRecordSchema.parse({
+      erp_sku_id: "SLX597",
+      erp_code: "VKN-THW12-NG-100",
+      manufacturer_part_number: "SLX597",
+      raw_description: "CAB CU THW-LS CAL 6 NG R/100M VIAKON 600V",
+      brand_raw: "VIAKON",
+      category_raw: "CABLES Y CONDUCTORES",
+      selling_uom: "RLL100",
+      base_uom: "M",
+      pack_conversion_factor: 100.0,
+      is_copper_indexed: true,
+      is_active: true,
+      sat_clave_prod_serv: "26121636",
+      sat_clave_unidad: "MTR",
+      updated_at: "2026-12-20T08:00:00-06:00",
+    });
+    expect(sku.sat_clave_unidad).toBe("MTR");
   });
 
   it("rejects a SKU missing pack_conversion_factor", () => {

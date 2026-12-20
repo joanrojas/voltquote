@@ -10,15 +10,19 @@ export const SELLING_UOMS = [
   "PZA",
   "M",
   "RLL100",
+  "RLL500",
   "CAR1000",
   "CJA10",
+  "CJA25",
   "TRM3M",
   "KG",
   "JGO",
+  "PAR",
+  "LT",
 ] as const;
 export type SellingUom = (typeof SELLING_UOMS)[number] | string;
 
-export const BASE_UOMS = ["PZA", "M", "KG"] as const;
+export const BASE_UOMS = ["PZA", "M", "KG", "LT"] as const;
 export type BaseUom = (typeof BASE_UOMS)[number] | string;
 
 export const SKU_CATEGORIES = [
@@ -41,10 +45,11 @@ export const CUSTOMER_SEGMENTS = [
   "CONTRATISTA",
   "TABLERISTA",
   "INDUSTRIAL_MRO",
+  "OTHER",
 ] as const;
 export type CustomerSegment = (typeof CUSTOMER_SEGMENTS)[number];
 
-export const CREDIT_STATUSES = ["ACTIVE", "HOLD", "OVERDUE", "INACTIVE"] as const;
+export const CREDIT_STATUSES = ["ACTIVE", "HOLD", "OVERDUE", "INACTIVE", "CASH_ONLY"] as const;
 export type CreditStatus = (typeof CREDIT_STATUSES)[number];
 
 export const ERP_TYPES = [
@@ -54,8 +59,31 @@ export const ERP_TYPES = [
   "SAP_B1",
   "ODOO",
   "SANDBOX",
+  "GENERIC",
 ] as const;
 export type ErpType = (typeof ERP_TYPES)[number];
+
+export const INGEST_ENTITY_TYPES = ["SKU", "PRICE", "STOCK", "CUSTOMER"] as const;
+export type IngestEntityType = (typeof INGEST_ENTITY_TYPES)[number];
+
+export const SYNC_MODES = ["DELTA", "FULL"] as const;
+export type SyncMode = (typeof SYNC_MODES)[number];
+
+export const SYNC_RUN_STATUSES = [
+  "OPEN",
+  "STAGING",
+  "COMMITTED",
+  "FAILED",
+  "ABORTED",
+] as const;
+export type SyncRunStatus = (typeof SYNC_RUN_STATUSES)[number];
+
+export const DUPLICATE_SKU_POLICIES = [
+  "REJECT_FILE",
+  "LAST_WINS_WITH_WARNING",
+  "AGGREGATE_BRANCH_STOCK",
+] as const;
+export type DuplicateSkuPolicy = (typeof DUPLICATE_SKU_POLICIES)[number];
 
 export const USER_ROLES = ["OWNER", "SUPERVISOR", "REP", "ADMIN"] as const;
 export type UserRole = (typeof USER_ROLES)[number];
@@ -156,6 +184,8 @@ export interface CanonicalSkuRecord {
   is_copper_indexed: boolean;
   is_active: boolean;
   sat_clave_prod_serv: string;
+  /** SAT c_ClaveUnidad (e.g. H87, MTR) — CFDI 4.0 pass-through metadata only. */
+  sat_clave_unidad?: string | null;
   updated_at: string;
 }
 
@@ -189,6 +219,106 @@ export interface CanonicalCustomerRecord {
   brand_discounts: Record<string, number>;
   credit_status: CreditStatus | string;
   payment_terms_days: number;
+  /** SAT UsoCFDI (e.g. G03) — CFDI 4.0 pass-through metadata only. */
+  uso_cfdi?: string | null;
+  /** SAT Régimen Fiscal (e.g. 601) — CFDI 4.0 pass-through metadata only. */
+  regimen_fiscal?: string | null;
+}
+
+/** Per-branch stock row persisted independently of PriceListSnapshot. */
+export interface SkuStockSnapshot {
+  distributor_id: string;
+  sku_id: string;
+  erp_sku_id: string;
+  branch_code: string;
+  branch_name: string;
+  qty_on_hand: number;
+  qty_committed: number;
+  qty_available: number;
+  snapshot_at: string;
+}
+
+export interface ErpSyncRun {
+  id: string;
+  distributor_id: string;
+  tier: 1 | 2 | 3;
+  erp_type: string;
+  sync_mode: SyncMode;
+  entity_types: IngestEntityType[];
+  status: SyncRunStatus;
+  source_metadata: Record<string, unknown>;
+  inserted: number;
+  updated: number;
+  unchanged: number;
+  deactivated: number;
+  rejected: number;
+  started_at: string;
+  committed_at: string | null;
+}
+
+export interface ChunkReceipt {
+  sync_run_id: string;
+  entity_type: IngestEntityType;
+  chunk_seq: number;
+  idempotency_key: string;
+  accepted: number;
+  rejected: number;
+  received_at: string;
+}
+
+export interface ColumnMapEntry {
+  source: string | number;
+  transforms?: Array<
+    "TRIM" | "UPPER" | "STRIP_CURRENCY" | "CLEAN_MPN" | "PARSE_DECIMAL" | "PARSE_DATE" | "PARSE_BOOL_ES"
+  >;
+  default_value?: unknown;
+}
+
+export interface UomMapEntry {
+  selling_uom: string;
+  base_uom: string;
+  pack_conversion_factor: string;
+}
+
+export interface ColumnMappingProfileConfig {
+  profile_name: string;
+  erp_type: ErpType | string;
+  entity_type: IngestEntityType | "COMBINED_CATALOG";
+  file_options: {
+    encoding?: "AUTO" | "UTF-8" | "CP1252" | "LATIN-1";
+    delimiter?: "AUTO" | "TAB" | "COMMA" | "SEMICOLON" | "PIPE" | "FIXED_WIDTH";
+    sheet_name?: string | null;
+    header_row_index?: number;
+    skip_footer_rows?: number;
+    skip_preamble?: boolean;
+    fixed_width_slices?: Array<[number, number]> | null;
+    decimal_separator?: "." | ",";
+    thousands_separator?: "," | "." | "";
+    date_format?: string;
+  };
+  column_map: Record<string, ColumnMapEntry>;
+  uom_map?: Record<string, UomMapEntry>;
+  currency_map?: Record<string, "MXN" | "USD">;
+  copper_detection_rules?: {
+    category_keywords?: string[];
+    brand_keywords?: string[];
+    description_regex?: string;
+  };
+  duplicate_sku_policy?: DuplicateSkuPolicy;
+  branch_columns?: Record<string, { branch_code: string; branch_name: string }>;
+}
+
+export interface ErpColumnMappingProfile {
+  id: string;
+  distributor_id: string;
+  name: string;
+  erp_type: string;
+  entity_type: string;
+  version: number;
+  is_default: boolean;
+  config: ColumnMappingProfileConfig;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface EnrichedSkuRecord extends CanonicalSkuRecord {
