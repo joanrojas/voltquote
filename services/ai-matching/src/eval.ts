@@ -6,6 +6,7 @@ import type {
   CanonicalPriceRecord,
   CanonicalStockRecord,
   GoldenRfq,
+  StructuredSpecs,
   TrafficLight,
 } from "@voltquote/schema";
 import { DEFAULT_FX_USD_MXN } from "@voltquote/schema";
@@ -13,9 +14,42 @@ import { priceLine, priceQuote } from "@voltquote/pricing";
 import { generateSandbox, type CatalogSku } from "@voltquote/sandbox";
 import { enrichCatalog } from "./enrich.js";
 import { extractExcelBom, extractWhatsAppLines } from "./extract.js";
-import { HybridSkuMatcher } from "./match.js";
+import { HybridSkuMatcher, type MatchCandidate } from "./match.js";
+import { isDuplicateSkuId } from "./normalize.js";
 
 const NOW = new Date("2026-12-20T12:00:00-06:00");
+
+export type MissRootCause = "E1" | "E2" | "E3" | "E4" | "E5" | "E6" | "E7";
+
+export interface DumpCandidate {
+  erp_sku_id: string;
+  score: number;
+  stage_a: number;
+  stage_b: number;
+  stage_c: number;
+  canonical_brand: string;
+  mpn: string;
+  selling_uom: string;
+  is_active: boolean;
+  total_stock: number;
+  traffic_light: TrafficLight | null;
+}
+
+export interface MissDumpRow {
+  rfq_id: string;
+  line_number: number;
+  channel: string;
+  raw_text: string;
+  parsed_qty: number | null;
+  parsed_uom: string | null;
+  parsed_specs: StructuredSpecs;
+  expected_sku_id: string | null;
+  expected_rank: number | null;
+  bucket: "A" | "B";
+  root_cause: MissRootCause;
+  top1_sku_id: string | null;
+  candidates: DumpCandidate[];
+}
 
 export interface EvalScorecard {
   rfq_count: number;
@@ -23,14 +57,24 @@ export interface EvalScorecard {
   line_recall: number;
   top1_accuracy: number;
   top3_accuracy: number;
+  valid_equivalent_rate: number;
+  unsafe_mount_swaps: number;
   uom_error_rate: number;
   pricing_uom_error_rate: number;
   traffic_light_precision: Record<TrafficLight, number>;
   traffic_light_overall_precision: number;
   unmatched_lines: number;
+  top1_hits: number;
+  top3_hits: number;
+  scored_match_lines: number;
+  misses: MissDumpRow[];
 }
 
-export async function runEval(dataDir: string): Promise<EvalScorecard> {
+export interface RunEvalOptions {
+  dumpMisses?: boolean;
+}
+
+export async function runEval(dataDir: string, options: RunEvalOptions = {}): Promise<EvalScorecard> {
   if (!existsSync(join(dataDir, "golden_rfqs.json"))) {
     await generateSandbox({ outDir: dataDir });
   }
@@ -43,9 +87,10 @@ export async function runEval(dataDir: string): Promise<EvalScorecard> {
   const goldens = JSON.parse(readFileSync(join(dataDir, "golden_rfqs.json"), "utf8")) as GoldenRfq[];
 
   const enriched = enrichCatalog(skus);
-  const matcher = new HybridSkuMatcher(enriched, equivalents);
+  const matcher = new HybridSkuMatcher(enriched, equivalents, stock);
   const priceBySku = new Map(prices.map((p) => [p.erp_sku_id, p]));
   const skuById = new Map(skus.map((s) => [s.erp_sku_id, s]));
+  const enrichedById = new Map(enriched.map((s) => [s.erp_sku_id, s]));
   const stockBySku = group(stock);
   const customerById = new Map(customers.map((c) => [c.erp_customer_id, c]));
 
@@ -59,6 +104,10 @@ export async function runEval(dataDir: string): Promise<EvalScorecard> {
   let pricingUomErrors = 0;
   let pricingChecked = 0;
   let unmatched = 0;
+  let equivalentSuggested = 0;
+  let validEquivalent = 0;
+  let unsafeMountSwaps = 0;
+  const misses: MissDumpRow[] = [];
   const lightHits: Record<TrafficLight, { hit: number; pred: number }> = {
     GREEN: { hit: 0, pred: 0 },
     YELLOW: { hit: 0, pred: 0 },
@@ -80,15 +129,68 @@ export async function runEval(dataDir: string): Promise<EvalScorecard> {
     for (const gold of rfq.lines) {
       const extractedLine =
         extracted.find((e) => e.raw_text === gold.raw_text) ?? extracted[gold.line_number - 1];
-      const raw = extractedLine?.raw_text ?? gold.raw_text;
-      const match = matcher.match(raw);
-      const predictedIds = match.candidates.map((c) => c.sku.erp_sku_id);
-      if (match.top) predictedIds.unshift(match.top.sku.erp_sku_id);
+      const raw = gold.raw_text;
+      const match = matcher.match(raw, {
+        uom: extractedLine?.raw_text === gold.raw_text ? extractedLine.parsed_uom : null,
+        qty: extractedLine?.raw_text === gold.raw_text ? extractedLine.parsed_qty : null,
+      });
+      const ranked = uniqueCandidates(match.top, match.candidates);
+      const predictedIds = ranked.map((c) => c.sku.erp_sku_id);
+
+      if (match.match_type === "EQUIVALENT") {
+        equivalentSuggested += 1;
+        const expected = gold.expected_erp_sku_id ? enrichedById.get(gold.expected_erp_sku_id) : null;
+        if (expected && match.top && matcher.isMountCompatible(expected, match.top.sku)) {
+          validEquivalent += 1;
+        }
+      }
+      if (gold.expected_erp_sku_id && match.top) {
+        const expected = enrichedById.get(gold.expected_erp_sku_id);
+        if (
+          expected &&
+          expected.category === "breaker" &&
+          match.top.sku.erp_sku_id !== expected.erp_sku_id &&
+          !matcher.isMountCompatible(expected, match.top.sku)
+        ) {
+          unsafeMountSwaps += 1;
+        }
+      }
 
       if (gold.expected_erp_sku_id) {
         scoredMatchLines += 1;
-        if (match.top?.sku.erp_sku_id === gold.expected_erp_sku_id) top1 += 1;
-        if (predictedIds.slice(0, 3).includes(gold.expected_erp_sku_id)) top3 += 1;
+        const top1Hit = match.top?.sku.erp_sku_id === gold.expected_erp_sku_id;
+        const top3Hit = predictedIds.slice(0, 3).includes(gold.expected_erp_sku_id);
+        if (top1Hit) top1 += 1;
+        if (top3Hit) top3 += 1;
+        if (!top1Hit) {
+          const rankIdx = predictedIds.indexOf(gold.expected_erp_sku_id);
+          const expected_rank = rankIdx >= 0 ? rankIdx + 1 : null;
+          misses.push({
+            rfq_id: rfq.id,
+            line_number: gold.line_number,
+            channel: rfq.channel,
+            raw_text: gold.raw_text,
+            parsed_qty: match.parsed.qty,
+            parsed_uom: match.parsed.uom,
+            parsed_specs: match.parsed.specs,
+            expected_sku_id: gold.expected_erp_sku_id,
+            expected_rank,
+            bucket: expected_rank === 2 || expected_rank === 3 ? "A" : "B",
+            root_cause: classifyMiss({
+              goldRaw: gold.raw_text,
+              expectedId: gold.expected_erp_sku_id,
+              top: match.top,
+              expected: enrichedById.get(gold.expected_erp_sku_id) ?? null,
+              parsedBrand: match.parsed.brand,
+              parsedUom: match.parsed.uom,
+              notes: gold.notes,
+            }),
+            top1_sku_id: match.top?.sku.erp_sku_id ?? null,
+            candidates: ranked.slice(0, 5).map((c) =>
+              dumpCandidate(c, matcher, skuById, priceBySku, stockBySku, customer, gold),
+            ),
+          });
+        }
       } else if (!match.top) {
         top1 += 1;
         top3 += 1;
@@ -99,7 +201,6 @@ export async function runEval(dataDir: string): Promise<EvalScorecard> {
 
       if (!match.top) unmatched += 1;
 
-      // Deterministic pricing on GROUND TRUTH sku — UoM/arithmetic must be 0% error.
       if (gold.expected_erp_sku_id && gold.expected_quoted_qty !== null) {
         const sku = skuById.get(gold.expected_erp_sku_id)!;
         const price = priceBySku.get(gold.expected_erp_sku_id)!;
@@ -126,7 +227,6 @@ export async function runEval(dataDir: string): Promise<EvalScorecard> {
         }
       }
 
-      // Matcher-side UoM: if Top-1 SKU is correct, quoted UoM/qty must match.
       if (match.top && gold.expected_erp_sku_id === match.top.sku.erp_sku_id && gold.expected_quoted_qty !== null) {
         const sku = skuById.get(match.top.sku.erp_sku_id)!;
         const price = priceBySku.get(sku.erp_sku_id)!;
@@ -169,7 +269,6 @@ export async function runEval(dataDir: string): Promise<EvalScorecard> {
       }
     }
 
-    // Quote-level arithmetic check using ground-truth SKUs.
     const gtPriced = rfq.lines
       .filter((l) => l.expected_erp_sku_id)
       .map((l) => {
@@ -203,12 +302,14 @@ export async function runEval(dataDir: string): Promise<EvalScorecard> {
   const precision = (light: TrafficLight) =>
     lightHits[light].pred === 0 ? 1 : lightHits[light].hit / lightHits[light].pred;
 
-  return {
+  const card: EvalScorecard = {
     rfq_count: goldens.length,
     line_count: goldLines,
     line_recall: goldLines === 0 ? 0 : extractedLines / goldLines,
     top1_accuracy: scoredMatchLines === 0 ? 0 : top1 / scoredMatchLines,
     top3_accuracy: scoredMatchLines === 0 ? 0 : top3 / scoredMatchLines,
+    valid_equivalent_rate: equivalentSuggested === 0 ? 1 : validEquivalent / equivalentSuggested,
+    unsafe_mount_swaps: scoredMatchLines === 0 ? 0 : unsafeMountSwaps / scoredMatchLines,
     uom_error_rate: uomChecked === 0 ? 0 : uomErrors / uomChecked,
     pricing_uom_error_rate: pricingChecked === 0 ? 0 : pricingUomErrors / pricingChecked,
     traffic_light_precision: {
@@ -218,7 +319,16 @@ export async function runEval(dataDir: string): Promise<EvalScorecard> {
     },
     traffic_light_overall_precision: lightTotal === 0 ? 0 : lightCorrect / lightTotal,
     unmatched_lines: unmatched,
+    top1_hits: top1,
+    top3_hits: top3,
+    scored_match_lines: scoredMatchLines,
+    misses,
   };
+
+  if (options.dumpMisses) {
+    console.log(formatMissDump(misses));
+  }
+  return card;
 }
 
 export function formatScorecard(card: EvalScorecard): string {
@@ -231,12 +341,125 @@ export function formatScorecard(card: EvalScorecard): string {
     `Line recall:              ${pct(card.line_recall)}`,
     `Top-1 SKU accuracy:       ${pct(card.top1_accuracy)}`,
     `Top-3 SKU accuracy:       ${pct(card.top3_accuracy)}`,
+    `Valid equivalent rate:    ${pct(card.valid_equivalent_rate)}`,
+    `Unsafe mount swaps:       ${pct(card.unsafe_mount_swaps)}`,
     `Matcher UoM error rate:   ${pct(card.uom_error_rate)}`,
     `Pricing UoM/arith errors: ${pct(card.pricing_uom_error_rate)}`,
     `Traffic-light precision:  G ${pct(card.traffic_light_precision.GREEN)} | Y ${pct(card.traffic_light_precision.YELLOW)} | R ${pct(card.traffic_light_precision.RED)}`,
     `Traffic-light overall:    ${pct(card.traffic_light_overall_precision)}`,
     `Unmatched lines:          ${card.unmatched_lines}`,
+    `Top-1 misses:             ${card.misses.length}`,
   ].join("\n");
+}
+
+export function formatMissDump(misses: MissDumpRow[]): string {
+  const counts: Record<MissRootCause, number> = { E1: 0, E2: 0, E3: 0, E4: 0, E5: 0, E6: 0, E7: 0 };
+  for (const miss of misses) counts[miss.root_cause] += 1;
+  return [
+    "",
+    "Top-1 miss dump",
+    "===============",
+    `Misses: ${misses.length}`,
+    `Root causes: E1=${counts.E1} E2=${counts.E2} E3=${counts.E3} E4=${counts.E4} E5=${counts.E5} E6=${counts.E6} E7=${counts.E7}`,
+    JSON.stringify(misses, null, 2),
+  ].join("\n");
+}
+
+function uniqueCandidates(top: MatchCandidate | null, candidates: MatchCandidate[]): MatchCandidate[] {
+  const out: MatchCandidate[] = [];
+  const seen = new Set<string>();
+  for (const c of [...(top ? [top] : []), ...candidates]) {
+    if (seen.has(c.sku.erp_sku_id)) continue;
+    seen.add(c.sku.erp_sku_id);
+    out.push(c);
+  }
+  return out;
+}
+
+function dumpCandidate(
+  candidate: MatchCandidate,
+  matcher: HybridSkuMatcher,
+  skuById: Map<string, CatalogSku>,
+  priceBySku: Map<string, CanonicalPriceRecord>,
+  stockBySku: Map<string, CanonicalStockRecord[]>,
+  customer: CanonicalCustomerRecord,
+  gold: GoldenRfq["lines"][number],
+): DumpCandidate {
+  const sku = skuById.get(candidate.sku.erp_sku_id);
+  const price = priceBySku.get(candidate.sku.erp_sku_id);
+  let traffic: TrafficLight | null = null;
+  if (sku && price) {
+    const priced = priceLine(
+      {
+        sku,
+        price,
+        customer,
+        stock: stockBySku.get(sku.erp_sku_id) ?? [],
+        requested_qty: gold.requested_qty,
+        requested_uom: gold.requested_uom,
+        category: sku.category,
+        match_confidence: candidate.score,
+        match_type: "EXACT",
+      },
+      { fx_usd_mxn: DEFAULT_FX_USD_MXN, now: NOW },
+    );
+    traffic = priced.traffic_light;
+  }
+  return {
+    erp_sku_id: candidate.sku.erp_sku_id,
+    score: Number(candidate.score.toFixed(4)),
+    stage_a: Number(candidate.stage_a.toFixed(4)),
+    stage_b: Number(candidate.stage_b.toFixed(4)),
+    stage_c: Number(candidate.stage_c.toFixed(4)),
+    canonical_brand: candidate.sku.canonical_brand,
+    mpn: candidate.sku.manufacturer_part_number,
+    selling_uom: candidate.sku.selling_uom,
+    is_active: candidate.sku.is_active,
+    total_stock: matcher.totalStock(candidate.sku.erp_sku_id),
+    traffic_light: traffic,
+  };
+}
+
+function classifyMiss(args: {
+  goldRaw: string;
+  expectedId: string;
+  top: MatchCandidate | null;
+  expected: { manufacturer_part_number: string; canonical_brand: string; selling_uom: string; structured_specs: StructuredSpecs; erp_sku_id: string; is_active: boolean } | null;
+  parsedBrand: string | null;
+  parsedUom: string | null;
+  notes?: string;
+}): MissRootCause {
+  const { top, expected } = args;
+  if (!expected || !args.parsedBrand || /marca no especificada/i.test(args.notes ?? "") || /cable 12 rojo THW$/i.test(args.goldRaw)) {
+    if (!args.parsedBrand && expected?.canonical_brand) return "E7";
+  }
+  if (top && expected) {
+    const sameIdentity =
+      top.sku.manufacturer_part_number === expected.manufacturer_part_number &&
+      top.sku.canonical_brand === expected.canonical_brand &&
+      top.sku.selling_uom === expected.selling_uom &&
+      JSON.stringify(top.sku.structured_specs) === JSON.stringify(expected.structured_specs);
+    if (sameIdentity && (isDuplicateSkuId(top.sku.erp_sku_id) || isDuplicateSkuId(expected.erp_sku_id) || top.sku.is_active !== expected.is_active)) {
+      return "E1";
+    }
+    const sameElectrical =
+      top.sku.canonical_brand === expected.canonical_brand &&
+      top.sku.structured_specs.gauge_awg === expected.structured_specs.gauge_awg &&
+      top.sku.structured_specs.color === expected.structured_specs.color &&
+      top.sku.selling_uom !== expected.selling_uom;
+    if (sameElectrical) return "E2";
+  }
+  if (top && expected && args.parsedBrand && top.sku.canonical_brand !== expected.canonical_brand) {
+    return "E6";
+  }
+  if (/QOD[\s\-]?\d/i.test(args.goldRaw) || /QO[\s\-]\d/i.test(args.goldRaw) || /THWLS/i.test(args.goldRaw)) {
+    return "E4";
+  }
+  if (/pastill|centro de carga|poliducto|#\s*\d|SQD|VKN|CDMX|\bCOND\b/i.test(args.goldRaw)) {
+    return "E3";
+  }
+  if (/INTERRUPTOR TERMOMAGNETICO|INT TERM/i.test(args.goldRaw)) return "E5";
+  return "E7";
 }
 
 function readJsonl<T>(path: string): T[] {

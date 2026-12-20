@@ -1,12 +1,30 @@
-import type { BrandEquivalent, EnrichedSkuRecord, QuoteLineFlag } from "@voltquote/schema";
+import type {
+  BrandEquivalent,
+  CanonicalStockRecord,
+  EnrichedSkuRecord,
+  QuoteLineFlag,
+} from "@voltquote/schema";
 import { Bm25Index } from "./bm25.js";
-import { normalizeMpn, trigramSimilarity } from "./normalize.js";
-import { parseMexicanElectricalQuery, type ParsedQuery } from "./slang.js";
+import { catalogIndexText } from "./enrich.js";
+import { isDuplicateSkuId, normalizeMpn, trigramSimilarity } from "./normalize.js";
+import {
+  expandQueryForRetrieval,
+  parseMexicanElectricalQuery,
+  type ParsedQuery,
+} from "./slang.js";
+
+export interface MatchHints {
+  uom?: string | null;
+  qty?: number | null;
+}
 
 export interface MatchCandidate {
   sku: EnrichedSkuRecord;
   score: number;
   reason: string;
+  stage_a: number;
+  stage_b: number;
+  stage_c: number;
 }
 
 export interface MatchResult {
@@ -21,27 +39,39 @@ export class HybridSkuMatcher {
   private readonly byId = new Map<string, EnrichedSkuRecord>();
   private readonly byMpn = new Map<string, EnrichedSkuRecord[]>();
   private readonly bm25 = new Bm25Index();
+  private readonly stockBySku = new Map<string, number>();
 
   constructor(
     private readonly catalog: EnrichedSkuRecord[],
     private readonly equivalents: BrandEquivalent[],
+    stock: CanonicalStockRecord[] = [],
   ) {
+    for (const row of stock) {
+      this.stockBySku.set(row.erp_sku_id, (this.stockBySku.get(row.erp_sku_id) ?? 0) + row.qty_available);
+    }
     for (const sku of catalog) {
       this.byId.set(sku.erp_sku_id, sku);
-      const mpn = normalizeMpn(sku.manufacturer_part_number);
-      const list = this.byMpn.get(mpn) ?? [];
-      list.push(sku);
-      this.byMpn.set(mpn, list);
-      this.bm25.add(
-        sku.erp_sku_id,
-        `${sku.raw_description} ${sku.erp_code} ${sku.manufacturer_part_number} ${sku.canonical_brand} ${sku.brand_raw}`,
-      );
+      const keys = new Set([
+        normalizeMpn(sku.manufacturer_part_number),
+        normalizeMpn(sku.erp_sku_id),
+        normalizeMpn(sku.erp_code),
+      ]);
+      for (const mpn of keys) {
+        if (!mpn) continue;
+        const list = this.byMpn.get(mpn) ?? [];
+        list.push(sku);
+        this.byMpn.set(mpn, list);
+      }
+      this.bm25.add(sku.erp_sku_id, catalogIndexText(sku));
     }
     this.bm25.finalize();
   }
 
-  match(raw: string): MatchResult {
+  match(raw: string, hints: MatchHints = {}): MatchResult {
     const parsed = parseMexicanElectricalQuery(raw);
+    if (hints.uom) parsed.uom = hints.uom;
+    if (hints.qty !== undefined && hints.qty !== null) parsed.qty = hints.qty;
+
     const extra_flags: QuoteLineFlag[] = [];
     if (parsed.poles_unconfirmed) extra_flags.push("POLES_UNCONFIRMED");
     if (parsed.missing_critical_spec) extra_flags.push("MISSING_SPEC");
@@ -51,42 +81,60 @@ export class HybridSkuMatcher {
     }
 
     const scored = new Map<string, MatchCandidate>();
+    const retrievalQuery = expandQueryForRetrieval(raw, parsed);
 
-    const mpnGuess = guessMpn(raw, parsed);
+    const mpnGuess = parsed.mpn_guess ?? guessMpn(raw, parsed);
     if (mpnGuess) {
       for (const sku of this.byMpn.get(normalizeMpn(mpnGuess)) ?? []) {
-        scored.set(sku.erp_sku_id, { sku, score: 1, reason: `MPN exacto ${sku.manufacturer_part_number}` });
-      }
-    }
-
-    for (const hit of this.bm25.search(raw, 40)) {
-      const sku = this.byId.get(hit.id);
-      if (!sku) continue;
-      const prev = scored.get(sku.erp_sku_id);
-      const score = Math.min(0.92, 0.45 + hit.score / 20);
-      if (!prev || score > prev.score) {
-        scored.set(sku.erp_sku_id, { sku, score: Math.max(prev?.score ?? 0, score), reason: "BM25 descripción ERP" });
-      }
-    }
-
-    for (const sku of this.catalog) {
-      const tri = trigramSimilarity(raw, sku.raw_description);
-      if (tri < 0.18) continue;
-      const prev = scored.get(sku.erp_sku_id);
-      const score = Math.min(0.9, tri);
-      if (!prev || score > prev.score) {
         scored.set(sku.erp_sku_id, {
           sku,
-          score: Math.max(prev?.score ?? 0, score),
-          reason: prev?.reason ?? "Trigram descripción",
+          score: 1,
+          stage_a: 1,
+          stage_b: 0,
+          stage_c: 0,
+          reason: `MPN exacto ${sku.manufacturer_part_number}`,
         });
       }
     }
 
+    for (const hit of this.bm25.search(retrievalQuery, 50)) {
+      const sku = this.byId.get(hit.id);
+      if (!sku) continue;
+      const prev = scored.get(sku.erp_sku_id);
+      const stage_b = Math.min(0.92, 0.45 + hit.score / 20);
+      scored.set(sku.erp_sku_id, {
+        sku,
+        score: Math.max(prev?.score ?? 0, stage_b),
+        stage_a: prev?.stage_a ?? 0,
+        stage_b,
+        stage_c: prev?.stage_c ?? 0,
+        reason: prev?.reason ?? "BM25 descripción",
+      });
+    }
+
+    for (const sku of this.catalog) {
+      const tri = trigramSimilarity(retrievalQuery, catalogIndexText(sku));
+      if (tri < 0.16) continue;
+      const prev = scored.get(sku.erp_sku_id);
+      const stage_c = Math.min(0.9, tri);
+      if (!prev || stage_c > (prev.stage_c ?? 0) || stage_c > prev.score) {
+        scored.set(sku.erp_sku_id, {
+          sku,
+          score: Math.max(prev?.score ?? 0, stage_c),
+          stage_a: prev?.stage_a ?? 0,
+          stage_b: prev?.stage_b ?? 0,
+          stage_c,
+          reason: prev?.reason ?? "Trigram descripción",
+        });
+      } else if (prev) {
+        prev.stage_c = stage_c;
+      }
+    }
+
     let candidates = [...scored.values()]
-      .map((c) => ({ ...c, score: c.score + attributeBoost(parsed, c.sku) }))
+      .map((c) => ({ ...c, score: c.score + attributeBoost(parsed, c.sku, this.totalStock(c.sku.erp_sku_id)) }))
       .filter((c) => attributeCompatible(parsed, c.sku))
-      .sort((a, b) => b.score - a.score || preferCanonical(a.sku, b.sku));
+      .sort((a, b) => compareCandidates(a, b, parsed, this));
 
     candidates = candidates.slice(0, 8);
 
@@ -95,23 +143,38 @@ export class HybridSkuMatcher {
     }
 
     let top = candidates[0]!;
-    let match_type: MatchResult["match_type"] = top.score >= 0.9 ? "EXACT" : "EXACT";
+    let match_type: MatchResult["match_type"] = "EXACT";
 
     if (parsed.brand && !brandAgrees(parsed.brand, top.sku)) {
+      const sameBrandInStock = candidates.find(
+        (c) => brandAgrees(parsed.brand!, c.sku) && this.totalStock(c.sku.erp_sku_id) > 0,
+      );
       const sameBrand = candidates.find((c) => brandAgrees(parsed.brand!, c.sku));
-      if (sameBrand) top = sameBrand;
+      if (sameBrandInStock) top = sameBrandInStock;
+      else if (sameBrand) top = sameBrand;
     }
 
-    // Equivalent path: requested brand missing from top hit.
+    // Equivalent path: requested brand missing from top hit. Never auto-swap incompatible mounts.
     if (parsed.brand && !brandAgrees(parsed.brand, top.sku)) {
-      const allowed = this.equivalents.find(
-        (eq) =>
-          normalizeMpn(eq.target_mpn) === normalizeMpn(top.sku.manufacturer_part_number) &&
-          eq.mount_compatible,
+      const requestedInStock = this.catalog.some(
+        (s) =>
+          brandAgrees(parsed.brand!, s) &&
+          attributeCompatible(parsed, s) &&
+          this.totalStock(s.erp_sku_id) > 0 &&
+          s.is_active,
       );
-      if (allowed) {
-        match_type = "EQUIVALENT";
-        extra_flags.push("EQUIVALENT_SUGGESTED");
+      if (!requestedInStock) {
+        const allowed = this.equivalents.find(
+          (eq) =>
+            eq.is_verified &&
+            eq.mount_compatible &&
+            normalizeMpn(eq.target_mpn) === normalizeMpn(top.sku.manufacturer_part_number) &&
+            brandsLooselyEqual(eq.target_brand, top.sku.canonical_brand),
+        );
+        if (allowed && this.isMountCompatibleFamily(parsed, top.sku)) {
+          match_type = "EQUIVALENT";
+          extra_flags.push("EQUIVALENT_SUGGESTED");
+        }
       }
     }
 
@@ -119,19 +182,23 @@ export class HybridSkuMatcher {
       return { parsed, top: null, candidates, match_type: "UNMATCHED", extra_flags };
     }
 
-    if (top.score < 0.9) extra_flags.push("AMBIGUOUS_MATCH");
+    if (top.score < 0.9 || parsed.missing_critical_spec) extra_flags.push("AMBIGUOUS_MATCH");
 
     return {
       parsed,
       top,
-      candidates: candidates.slice(0, 3),
+      candidates: candidates.slice(0, 5),
       match_type,
       extra_flags,
     };
   }
 
+  totalStock(erpSkuId: string): number {
+    return this.stockBySku.get(erpSkuId) ?? 0;
+  }
+
   /**
-   * Hard guardrail: never auto-swap incompatible busbar families (QO vs QP).
+   * Hard guardrail: never auto-swap incompatible busbar families (QO vs QP / BR / DIN).
    */
   isMountCompatible(source: EnrichedSkuRecord, target: EnrichedSkuRecord): boolean {
     if (source.category !== "breaker" || target.category !== "breaker") return true;
@@ -139,6 +206,14 @@ export class HybridSkuMatcher {
     const b = target.structured_specs.busbar_family;
     if (!a || !b) return false;
     return a === b;
+  }
+
+  isMountCompatibleFamily(parsed: ParsedQuery, target: EnrichedSkuRecord): boolean {
+    if (target.category !== "breaker") return true;
+    const requested = parsed.specs.busbar_family;
+    const got = target.structured_specs.busbar_family;
+    if (!requested || !got) return false;
+    return requested === got;
   }
 
   suggestEquivalents(sku: EnrichedSkuRecord, limit = 3): MatchCandidate[] {
@@ -155,6 +230,9 @@ export class HybridSkuMatcher {
       out.push({
         sku: target,
         score: 0.8,
+        stage_a: 0,
+        stage_b: 0,
+        stage_c: 0,
         reason: eq.compatibility_notes,
       });
       if (out.length >= limit) break;
@@ -164,43 +242,80 @@ export class HybridSkuMatcher {
 }
 
 function guessMpn(raw: string, parsed: ParsedQuery): string | null {
-  const text = raw.toUpperCase();
-  const qo = text.match(/\b(QO[B]?\d{3,4})\b/);
-  if (qo) return qo[1]!;
-  if (parsed.specs.series === "QO" && parsed.specs.amps) {
-    const poles = parsed.specs.poles ?? 1;
-    return `QO${poles}${parsed.specs.amps}`;
-  }
-  if ((parsed.brand === "SIEMENS" || parsed.specs.series === "QP") && parsed.specs.amps) {
-    const poles = parsed.specs.poles ?? 1;
-    return `Q${poles}${parsed.specs.amps}`;
-  }
-  const explicit = text.match(/\b([A-Z]{1,5}-?[A-Z0-9]{2,}-?[A-Z0-9-]*)\b/);
-  if (explicit && /\d/.test(explicit[1]!)) return explicit[1]!;
-  return null;
+  return parsed.mpn_guess ?? parseMexicanElectricalQuery(raw).mpn_guess;
 }
 
-function attributeBoost(parsed: ParsedQuery, sku: EnrichedSkuRecord): number {
+function attributeBoost(parsed: ParsedQuery, sku: EnrichedSkuRecord, stock: number): number {
   let boost = 0;
   if (parsed.category && sku.category === parsed.category) boost += 0.12;
-  if (parsed.brand && brandAgrees(parsed.brand, sku)) boost += 0.1;
-  if (parsed.specs.amps && sku.structured_specs.amps === parsed.specs.amps) boost += 0.08;
-  if (parsed.specs.poles && sku.structured_specs.poles === parsed.specs.poles) boost += 0.06;
-  if (parsed.specs.gauge_awg && sku.structured_specs.gauge_awg === parsed.specs.gauge_awg) boost += 0.1;
-  if (parsed.specs.color && sku.structured_specs.color === parsed.specs.color) boost += 0.06;
-  if (parsed.specs.series && sku.structured_specs.series === parsed.specs.series) boost += 0.08;
-  if (parsed.wants_roll && sku.selling_uom === "RLL100") boost += 0.08;
-  else if (parsed.uom && sku.selling_uom === parsed.uom) boost += 0.05;
+  if (parsed.brand && brandAgrees(parsed.brand, sku)) boost += 0.16;
+  if (parsed.specs.amps && sku.structured_specs.amps === parsed.specs.amps) boost += 0.1;
+  if (parsed.specs.poles && sku.structured_specs.poles === parsed.specs.poles) boost += 0.08;
+  if (parsed.specs.gauge_awg && sku.structured_specs.gauge_awg === parsed.specs.gauge_awg) boost += 0.12;
+  if (parsed.specs.color && sku.structured_specs.color === parsed.specs.color) boost += 0.1;
+  if (parsed.specs.series && sku.structured_specs.series === parsed.specs.series) boost += 0.14;
+  if (parsed.specs.spaces && sku.structured_specs.spaces === parsed.specs.spaces) boost += 0.14;
+  if (parsed.specs.kaic && sku.structured_specs.kaic === parsed.specs.kaic) boost += 0.08;
+  if (parsed.specs.voltage_v && sku.structured_specs.voltage_v === parsed.specs.voltage_v) boost += 0.04;
+  if (
+    parsed.specs.flush_mount !== undefined &&
+    sku.structured_specs.flush_mount === parsed.specs.flush_mount
+  ) {
+    boost += 0.1;
+  }
+  if (parsed.specs.mount && sku.structured_specs.mount === parsed.specs.mount) boost += 0.06;
+  if (parsed.specs.busbar_family && sku.structured_specs.busbar_family === parsed.specs.busbar_family) {
+    boost += 0.1;
+  }
+  if (insulationAgrees(parsed.specs.insulation, sku.structured_specs.insulation, parsed.brand)) {
+    boost += 0.08;
+  }
   if (parsed.specs.conduit_inches && sku.structured_specs.conduit_inches === parsed.specs.conduit_inches) {
     boost += 0.08;
   }
-  if (/-DUP\d+$/.test(sku.erp_sku_id)) boost -= 0.04;
+  if (parsed.specs.conduit_type && sku.structured_specs.conduit_type === parsed.specs.conduit_type) {
+    boost += 0.08;
+  }
+
+  const wantedUom = preferredSellingUom(parsed, sku);
+  if (wantedUom && sku.selling_uom === wantedUom) boost += 0.22;
+  else if (wantedUom && sku.selling_uom !== wantedUom && sku.category === "cable") boost -= 0.12;
+
+  if (sku.is_active) boost += 0.03;
+  if (!isDuplicateSkuId(sku.erp_sku_id)) boost += 0.05;
+  if (stock > 0) boost += 0.02;
+  if (isDuplicateSkuId(sku.erp_sku_id)) boost -= 0.06;
   return boost;
+}
+
+function preferredSellingUom(parsed: ParsedQuery, sku: EnrichedSkuRecord): string | null {
+  // Ranking only: a roll mention selects the RLL100 pack even when meters are also present.
+  // Pricing still converts meters → rolls; the matcher never rewrites UoMs.
+  if (parsed.wants_roll) return "RLL100";
+  if (parsed.wants_cut_meter) return "M";
+  if (parsed.uom && parsed.uom !== "PZA") return parsed.uom;
+  if (sku.category === "cable" && !parsed.uom) return "RLL100";
+  if (parsed.uom === "PZA" && sku.category !== "cable") return "PZA";
+  return parsed.uom;
+}
+
+function insulationAgrees(
+  queryIns: string | undefined,
+  skuIns: string | undefined,
+  brand: string | null,
+): boolean {
+  if (!queryIns || !skuIns) return false;
+  if (queryIns === skuIns) return true;
+  const q = queryIns.replace(/-/g, "");
+  const s = skuIns.replace(/-/g, "");
+  if (q === s) return true;
+  if ((q === "THWLS" || q === "THW") && (s === "THWLS" || s === "THW2LS")) return true;
+  if (brand === "VIAKON" && s === "THW2LS" && (q === "THWLS" || q === "THW" || q === "THW2LS")) return true;
+  return false;
 }
 
 function attributeCompatible(parsed: ParsedQuery, sku: EnrichedSkuRecord): boolean {
   if (parsed.category && sku.category !== parsed.category && parsed.category !== "other") {
-    // Canaleta is tagged conduit in catalog.
     if (!(parsed.category === "conduit" && sku.category === "conduit")) return false;
   }
   if (parsed.specs.amps && sku.structured_specs.amps && sku.structured_specs.amps !== parsed.specs.amps) {
@@ -226,18 +341,63 @@ function attributeCompatible(parsed: ParsedQuery, sku: EnrichedSkuRecord): boole
   ) {
     return false;
   }
+  if (parsed.specs.series && sku.structured_specs.series && parsed.category === "load_center") {
+    if (sku.structured_specs.series !== parsed.specs.series) return false;
+  }
+  if (parsed.specs.spaces && sku.structured_specs.spaces && sku.structured_specs.spaces !== parsed.specs.spaces) {
+    return false;
+  }
+  if (
+    parsed.specs.flush_mount !== undefined &&
+    sku.structured_specs.flush_mount !== undefined &&
+    sku.structured_specs.flush_mount !== parsed.specs.flush_mount
+  ) {
+    return false;
+  }
+  if (parsed.specs.series === "POWERPACT" && sku.structured_specs.series && sku.structured_specs.series !== "POWERPACT") {
+    return false;
+  }
   return true;
 }
 
-function brandAgrees(brand: string, sku: EnrichedSkuRecord): boolean {
+export function brandAgrees(brand: string, sku: EnrichedSkuRecord): boolean {
   const blob = `${sku.canonical_brand} ${sku.brand_raw}`.toUpperCase();
   if (brand === "SCHNEIDER") return blob.includes("SCHNEIDER") || blob.includes("SQUARE") || blob.includes("SQD");
   if (brand === "EATON") return blob.includes("EATON") || blob.includes("BUSSMANN");
+  if (brand === "CONDUMEX") return blob.includes("CONDUMEX") || blob.includes("CDMX") || blob.includes("COND");
+  if (brand === "VIAKON") return blob.includes("VIAKON") || blob.includes("VKN");
   return blob.includes(brand);
 }
 
-function preferCanonical(a: EnrichedSkuRecord, b: EnrichedSkuRecord): number {
-  const ad = /-DUP\d+$/.test(a.erp_sku_id) ? 1 : 0;
-  const bd = /-DUP\d+$/.test(b.erp_sku_id) ? 1 : 0;
-  return ad - bd;
+function brandsLooselyEqual(a: string, b: string): boolean {
+  return a.toUpperCase() === b.toUpperCase() || a.toUpperCase().includes(b.toUpperCase()) || b.toUpperCase().includes(a.toUpperCase());
+}
+
+function compareCandidates(
+  a: MatchCandidate,
+  b: MatchCandidate,
+  parsed: ParsedQuery,
+  matcher: HybridSkuMatcher,
+): number {
+  if (b.score !== a.score) return b.score - a.score;
+  if (parsed.brand) {
+    const ab = brandAgrees(parsed.brand, a.sku) ? 1 : 0;
+    const bb = brandAgrees(parsed.brand, b.sku) ? 1 : 0;
+    if (bb !== ab) return bb - ab;
+  }
+  const wanted = parsed.wants_roll ? "RLL100" : parsed.wants_cut_meter ? "M" : parsed.uom && parsed.uom !== "PZA" ? parsed.uom : null;
+  if (wanted) {
+    const au = a.sku.selling_uom === wanted ? 1 : 0;
+    const bu = b.sku.selling_uom === wanted ? 1 : 0;
+    if (bu !== au) return bu - au;
+  }
+  if (a.sku.is_active !== b.sku.is_active) return a.sku.is_active ? -1 : 1;
+  const ad = isDuplicateSkuId(a.sku.erp_sku_id) ? 1 : 0;
+  const bd = isDuplicateSkuId(b.sku.erp_sku_id) ? 1 : 0;
+  if (ad !== bd) return ad - bd;
+  const as = matcher.totalStock(a.sku.erp_sku_id);
+  const bs = matcher.totalStock(b.sku.erp_sku_id);
+  if (bs !== as) return bs - as;
+  if (a.sku.updated_at !== b.sku.updated_at) return a.sku.updated_at < b.sku.updated_at ? 1 : -1;
+  return a.sku.erp_sku_id.localeCompare(b.sku.erp_sku_id);
 }

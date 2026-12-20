@@ -11,13 +11,18 @@ import { normalizeMpn, normalizeText } from "./normalize.js";
 const BRAND_CANON: Record<string, string> = {
   SQD: "Schneider Electric / Square D",
   SCHNEIDER: "Schneider Electric / Square D",
+  SCH: "Schneider Electric / Square D",
+  SCHN: "Schneider Electric / Square D",
   SIEMENS: "Siemens",
+  SIE: "Siemens",
   ABB: "ABB",
   EATON: "Eaton",
   BUSSMANN: "Eaton / Bussmann",
   CONDUMEX: "Condumex",
+  COND: "Condumex",
   CDMX: "Condumex",
   VIAKON: "Viakon",
+  VKN: "Viakon",
   IUSA: "IUSA",
   LEVITON: "Leviton",
   LEGRAND: "Legrand",
@@ -32,12 +37,13 @@ export function enrichSku(
   sku: CanonicalSkuRecord,
   distributorId = SANDBOX_DISTRIBUTOR_ID,
 ): EnrichedSkuRecord {
-  const parsed = parseMexicanElectricalQuery(`${sku.raw_description} ${sku.brand_raw} ${sku.manufacturer_part_number}`);
+  const parsed = parseMexicanElectricalQuery(
+    `${sku.raw_description} ${sku.brand_raw} ${sku.manufacturer_part_number} ${sku.erp_code}`,
+  );
   const brandKey = normalizeText(sku.brand_raw).split(" ")[0] ?? sku.brand_raw;
   const canonical_brand = BRAND_CANON[brandKey] ?? sku.brand_raw;
   const category = parsed.category ?? categoryFromRaw(sku.category_raw);
   const structured_specs: StructuredSpecs = { ...parsed.specs };
-
   if (sku.selling_uom === "RLL100") structured_specs.pack_meters = sku.pack_conversion_factor;
   if (sku.base_uom === "M") structured_specs.pack_meters = sku.pack_conversion_factor;
 
@@ -65,12 +71,40 @@ export function enrichCatalog(
   return skus.map((s) => enrichSku(s, distributorId));
 }
 
+export function catalogIndexText(sku: EnrichedSkuRecord): string {
+  const specs = sku.structured_specs;
+  return [
+    sku.raw_description,
+    sku.erp_code,
+    sku.erp_sku_id,
+    sku.manufacturer_part_number,
+    normalizeMpn(sku.manufacturer_part_number),
+    sku.canonical_brand,
+    sku.brand_raw,
+    specs.color,
+    specs.series,
+    specs.insulation,
+    specs.insulation ? normalizeMpn(specs.insulation) : "",
+    specs.gauge_awg ? `CAL ${specs.gauge_awg}` : "",
+    specs.amps ? `${specs.amps}A` : "",
+    specs.poles ? `${specs.poles}P` : "",
+    specs.spaces ? `${specs.spaces}P` : "",
+    sku.selling_uom,
+    sku.selling_uom === "RLL100" ? "R/100M" : "",
+    sku.selling_uom === "M" ? "XM" : "",
+    specs.flush_mount === true ? "EMPOTRAR" : "",
+    specs.flush_mount === false ? "SOBREPONER" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 function categoryFromRaw(raw: string): SkuCategory {
   const t = normalizeText(raw);
   if (t.includes("CABLE")) return "cable";
   if (t.includes("INTERRUPTOR")) return "breaker";
   if (t.includes("CENTRO")) return "load_center";
-  if (t.includes("CONTACT")) return "contactor";
+  if (t.includes("CONTACTORES") || t.includes("CONTACTOR")) return "contactor";
   if (t.includes("FUSIBLE")) return "fuse";
   if (t.includes("GABINETE")) return "enclosure";
   if (t.includes("ILUMIN")) return "lighting";
