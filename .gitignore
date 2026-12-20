@@ -8,3 +8,6 @@ data/sandbox/
 .env.*
 *.log
 .vite/
+agents/windows-sync-agent/voltquote-sync.exe
+agents/windows-sync-agent/state.db
+

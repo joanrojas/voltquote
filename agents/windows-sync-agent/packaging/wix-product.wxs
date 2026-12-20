@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Scaffold WiX spec for voltquote-sync.msi. Sign with Authenticode before distribution. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="VoltQuote Sync Agent" Language="1033" Version="0.2.0" Manufacturer="VoltQuote MX" UpgradeCode="8f3c2a10-6b7e-4d21-9c44-1a2b3c4d5e6f">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" />
+    <MediaTemplate EmbedCab="yes" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramFilesFolder">
+        <Directory Id="INSTALLDIR" Name="VoltQuoteSync" />
+      </Directory>
+      <Directory Id="CommonAppDataFolder">
+        <Directory Id="DATADIR" Name="VoltQuoteSync" />
+      </Directory>
+    </Directory>
+    <Feature Id="Main" Title="VoltQuote Sync Agent" Level="1">
+      <ComponentRef Id="SyncExe" />
+    </Feature>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="SyncExe" Guid="2c9d1e70-4a55-4b18-8f01-9a8b7c6d5e4f">
+        <File Id="VoltQuoteSyncExe" Source="voltquote-sync.exe" KeyPath="yes" />
+        <ServiceInstall Id="VoltQuoteSyncService" Name="VoltQuoteSyncService" DisplayName="VoltQuote Sync Agent" Type="ownProcess" Start="auto" ErrorControl="normal" Account="NT SERVICE\VoltQuoteSyncService" />
+        <ServiceControl Id="StartSync" Name="VoltQuoteSyncService" Start="install" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+    </DirectoryRef>
+  </Product>
+</Wix>

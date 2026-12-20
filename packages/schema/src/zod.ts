@@ -72,6 +72,7 @@ export const CanonicalSkuRecordSchema = z.object({
   is_copper_indexed: z.boolean(),
   is_active: z.boolean(),
   sat_clave_prod_serv: z.string().min(1),
+  sat_clave_unidad: z.string().nullable().optional(),
   updated_at: isoDateTime,
 });
 
@@ -105,6 +106,70 @@ export const CanonicalCustomerRecordSchema = z.object({
   brand_discounts: z.record(z.number()),
   credit_status: z.string().min(1),
   payment_terms_days: z.number().int().nonnegative(),
+  uso_cfdi: z.string().nullable().optional(),
+  regimen_fiscal: z.string().nullable().optional(),
+});
+
+export const SkuStockSnapshotSchema = z.object({
+  distributor_id: z.string().min(1),
+  sku_id: z.string().min(1),
+  erp_sku_id: z.string().min(1),
+  branch_code: z.string().min(1),
+  branch_name: z.string().min(1),
+  qty_on_hand: z.number().finite(),
+  qty_committed: z.number().finite(),
+  qty_available: z.number().finite(),
+  snapshot_at: isoDateTime,
+});
+
+export const ColumnMapEntrySchema = z.object({
+  source: z.union([z.string(), z.number().int().nonnegative()]),
+  transforms: z
+    .array(
+      z.enum(["TRIM", "UPPER", "STRIP_CURRENCY", "CLEAN_MPN", "PARSE_DECIMAL", "PARSE_DATE", "PARSE_BOOL_ES"]),
+    )
+    .optional(),
+  default_value: z.unknown().optional(),
+});
+
+export const ColumnMappingProfileConfigSchema = z.object({
+  profile_name: z.string().min(1),
+  erp_type: z.string().min(1),
+  entity_type: z.enum(["SKU", "PRICE", "STOCK", "CUSTOMER", "COMBINED_CATALOG"]),
+  file_options: z.object({
+    encoding: z.enum(["AUTO", "UTF-8", "CP1252", "LATIN-1"]).optional(),
+    delimiter: z.enum(["AUTO", "TAB", "COMMA", "SEMICOLON", "PIPE", "FIXED_WIDTH"]).optional(),
+    sheet_name: z.string().nullable().optional(),
+    header_row_index: z.number().int().nonnegative().optional(),
+    skip_footer_rows: z.number().int().nonnegative().optional(),
+    skip_preamble: z.boolean().optional(),
+    fixed_width_slices: z.array(z.tuple([z.number().int(), z.number().int()])).nullable().optional(),
+    decimal_separator: z.enum([".", ","]).optional(),
+    thousands_separator: z.enum([",", ".", ""]).optional(),
+    date_format: z.string().optional(),
+  }),
+  column_map: z.record(ColumnMapEntrySchema),
+  uom_map: z
+    .record(
+      z.object({
+        selling_uom: z.string().min(1),
+        base_uom: z.string().min(1),
+        pack_conversion_factor: z.string().min(1),
+      }),
+    )
+    .optional(),
+  currency_map: z.record(z.enum(["MXN", "USD"])).optional(),
+  copper_detection_rules: z
+    .object({
+      category_keywords: z.array(z.string()).optional(),
+      brand_keywords: z.array(z.string()).optional(),
+      description_regex: z.string().optional(),
+    })
+    .optional(),
+  duplicate_sku_policy: z.enum(["REJECT_FILE", "LAST_WINS_WITH_WARNING", "AGGREGATE_BRANCH_STOCK"]).optional(),
+  branch_columns: z
+    .record(z.object({ branch_code: z.string().min(1), branch_name: z.string().min(1) }))
+    .optional(),
 });
 
 export const EnrichedSkuRecordSchema = CanonicalSkuRecordSchema.extend({
