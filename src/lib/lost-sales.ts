@@ -11,12 +11,13 @@ import { ensureSeededInbox } from "./quote-service";
 import { loadSandboxCatalog } from "./sandbox-data";
 import {
   appendAudit,
+  cloneStore,
+  commitLostSaleStore,
   getStore,
   hydrateStore,
   idempotencyKey,
   persistStore,
-  postgresStoreEnabled,
-  withAppClient,
+  readLostSaleEvents,
 } from "./store";
 import type { TenantContext } from "./tenant";
 import type { StoredRfq, WorkspaceQuoteLine } from "./types";
@@ -74,7 +75,11 @@ export function snapshotPesosToCentavos(amount: number | string): number {
   if (!centavos.isInteger() || centavos.isNegative()) {
     throw new ApiError(500, "PRICING_SNAPSHOT_INVALID", "El snapshot de precios no está en centavos exactos");
   }
-  return centavos.toNumber();
+  const value = centavos.toNumber();
+  if (!Number.isSafeInteger(value)) {
+    throw new ApiError(400, "VALIDATION_ERROR", "El monto en centavos excede el máximo seguro");
+  }
+  return value;
 }
 
 export function parseCompetitorPriceCentavos(input: {
@@ -82,8 +87,12 @@ export function parseCompetitorPriceCentavos(input: {
   competitor_price_mxn?: string;
 }): number | null {
   if (input.competitor_price_centavos != null) {
-    if (!Number.isInteger(input.competitor_price_centavos) || input.competitor_price_centavos < 0) {
-      throw new ApiError(400, "VALIDATION_ERROR", "competitor_price_centavos debe ser un entero no negativo");
+    if (
+      !Number.isInteger(input.competitor_price_centavos) ||
+      input.competitor_price_centavos < 0 ||
+      !Number.isSafeInteger(input.competitor_price_centavos)
+    ) {
+      throw new ApiError(400, "VALIDATION_ERROR", "competitor_price_centavos debe ser un entero no negativo seguro");
     }
     return input.competitor_price_centavos;
   }
@@ -271,17 +280,20 @@ export async function recordLostSale(
     });
   }
 
-  const stored = requireTenantQuote(tenant, rfqId);
+  const live = requireTenantQuote(tenant, rfqId);
   const body = parsed.data;
   const competitor = parseCompetitorPriceCentavos(body);
   const note = body.note?.trim() ? body.note.trim() : null;
-  const buyer = await buyerFromStored(stored);
+  const buyer = await buyerFromStored(live);
+  const next = cloneStore(getStore(tenant.distributor_id));
+  const stored = next.rfqs.get(rfqId);
+  if (!stored) {
+    throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
+  }
 
   if (body.scope === "QUOTE") {
     if (stored.quote.status === "LOST") {
-      const existing = getStore(tenant.distributor_id).lostSaleEvents.find(
-        (event) => event.rfq_id === rfqId && event.scope === "QUOTE",
-      );
+      const existing = next.lostSaleEvents.find((event) => event.rfq_id === rfqId && event.scope === "QUOTE");
       if (existing) {
         const payload = lostPayload(existing, stored, `Cotización ${stored.quote.folio} ya estaba marcada como perdida.`);
         writeIdempotent(tenant.distributor_id, route, idempotency, 200, payload);
@@ -314,29 +326,43 @@ export async function recordLostSale(
       version: stored.quote.version + 1,
     };
     stored.rfq = { ...stored.rfq, status: "LOST" };
-    await persistEvent(tenant, event);
-    appendAudit({
-      id: newId(),
-      distributor_id: tenant.distributor_id,
-      user_id: tenant.user.id,
-      actor_id: tenant.actor_id,
-      entity_type: "quote",
-      entity_id: stored.quote.id,
-      action: "MARK_LOST",
-      payload: {
-        folio: stored.quote.folio,
-        previous_status: "SENT",
-        status: "LOST",
-        reason: body.reason,
-        lost_amount_centavos: event.lost_amount_centavos,
+    next.lostSaleEvents.push(Object.freeze({ ...event }));
+    next.audit.push(
+      Object.freeze({
+        id: newId(),
+        distributor_id: tenant.distributor_id,
+        user_id: tenant.user.id,
         actor_id: tenant.actor_id,
-        viewer_mode: tenant.viewer_mode,
-      },
-      created_at: event.recorded_at,
-    });
+        entity_type: "quote",
+        entity_id: stored.quote.id,
+        action: "MARK_LOST",
+        payload: {
+          folio: stored.quote.folio,
+          previous_status: "SENT",
+          status: "LOST",
+          reason: body.reason,
+          lost_amount_centavos: event.lost_amount_centavos,
+          actor_id: tenant.actor_id,
+          viewer_mode: tenant.viewer_mode,
+        },
+        created_at: event.recorded_at,
+      }),
+    );
     const payload = lostPayload(event, stored, `Cotización ${stored.quote.folio} marcada como perdida.`);
-    writeIdempotent(tenant.distributor_id, route, idempotency, 200, payload);
-    await persistStore(tenant.distributor_id);
+    next.idempotency.set(idempotencyKey(tenant.distributor_id, route, idempotency), {
+      key: idempotency,
+      distributor_id: tenant.distributor_id,
+      route,
+      status: 200,
+      body: payload,
+      created_at: Date.now(),
+    });
+    try {
+      await commitLostSaleStore(tenant.distributor_id, next, event);
+    } catch (error) {
+      await hydrateStore(tenant.distributor_id);
+      throw error;
+    }
     return payload;
   }
 
@@ -354,9 +380,7 @@ export async function recordLostSale(
   if (line.status_override === "DISCARDED" || line.status_override === "POR_COTIZAR") {
     throw new ApiError(422, "LINE_NOT_PRICED", "Solo una línea cotizada activa puede marcarse como perdida");
   }
-  const already = getStore(tenant.distributor_id).lostSaleEvents.find(
-    (event) => event.rfq_id === rfqId && event.line_id === line.id,
-  );
+  const already = next.lostSaleEvents.find((event) => event.rfq_id === rfqId && event.line_id === line.id);
   if (already) {
     throw new ApiError(422, "LINE_ALREADY_LOST", "Esta línea ya tiene una pérdida registrada");
   }
@@ -372,33 +396,47 @@ export async function recordLostSale(
     buyer,
     lostAmountCentavos: snapshotPesosToCentavos(line.line_total),
   });
-  await persistEvent(tenant, event);
-  appendAudit({
-    id: newId(),
-    distributor_id: tenant.distributor_id,
-    user_id: tenant.user.id,
-    actor_id: tenant.actor_id,
-    entity_type: "quote_line",
-    entity_id: line.id,
-    action: "RECORD_LINE_LOSS",
-    payload: {
-      folio: stored.quote.folio,
-      quote_status: stored.quote.status,
-      reason: body.reason,
-      sku_code: event.sku_code,
-      lost_amount_centavos: event.lost_amount_centavos,
+  next.lostSaleEvents.push(Object.freeze({ ...event }));
+  next.audit.push(
+    Object.freeze({
+      id: newId(),
+      distributor_id: tenant.distributor_id,
+      user_id: tenant.user.id,
       actor_id: tenant.actor_id,
-      viewer_mode: tenant.viewer_mode,
-    },
-    created_at: event.recorded_at,
-  });
+      entity_type: "quote_line",
+      entity_id: line.id,
+      action: "RECORD_LINE_LOSS",
+      payload: {
+        folio: stored.quote.folio,
+        quote_status: stored.quote.status,
+        reason: body.reason,
+        sku_code: event.sku_code,
+        lost_amount_centavos: event.lost_amount_centavos,
+        actor_id: tenant.actor_id,
+        viewer_mode: tenant.viewer_mode,
+      },
+      created_at: event.recorded_at,
+    }),
+  );
   const payload = lostPayload(
     event,
     stored,
     `Línea ${line.line_number} registrada como perdida. La cotización permanece ${stored.quote.status}.`,
   );
-  writeIdempotent(tenant.distributor_id, route, idempotency, 200, payload);
-  await persistStore(tenant.distributor_id);
+  next.idempotency.set(idempotencyKey(tenant.distributor_id, route, idempotency), {
+    key: idempotency,
+    distributor_id: tenant.distributor_id,
+    route,
+    status: 200,
+    body: payload,
+    created_at: Date.now(),
+  });
+  try {
+    await commitLostSaleStore(tenant.distributor_id, next, event);
+  } catch (error) {
+    await hydrateStore(tenant.distributor_id);
+    throw error;
+  }
   return payload;
 }
 
@@ -406,7 +444,9 @@ export async function getLostSalesSummary(tenant: TenantContext): Promise<LostSa
   await hydrateStore(tenant.distributor_id);
   await ensureSeededInbox(tenant);
   const store = getStore(tenant.distributor_id);
-  const events = store.lostSaleEvents.filter((event) => event.distributor_id === tenant.distributor_id);
+  const events = (await readLostSaleEvents(tenant.distributor_id)).filter(
+    (event) => event.distributor_id === tenant.distributor_id,
+  );
   const quotes = [];
   for (const stored of store.rfqs.values()) {
     if (stored.rfq.distributor_id !== tenant.distributor_id) continue;
@@ -463,41 +503,6 @@ function dominantPricedLine(stored: StoredRfq): WorkspaceQuoteLine | null {
     (line) => line.status_override !== "DISCARDED" && line.status_override !== "POR_COTIZAR" && line.line_total > 0,
   );
   return priced.sort((a, b) => b.line_total - a.line_total)[0] ?? null;
-}
-
-async function persistEvent(tenant: TenantContext, event: LostSaleEvent): Promise<void> {
-  getStore(tenant.distributor_id).lostSaleEvents.push(Object.freeze({ ...event }));
-  if (!postgresStoreEnabled()) return;
-  await withAppClient(tenant.distributor_id, async (client) => {
-    await client.query(
-      `INSERT INTO lost_sale_events (
-         id, distributor_id, rfq_id, quote_id, line_id, sku_code, reason,
-         competitor_price_centavos, note, lost_amount_centavos, actor_id, recorded_at,
-         scope, brand, family, buyer_key, buyer_name
-       ) VALUES (
-         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17
-       )`,
-      [
-        event.id,
-        event.distributor_id,
-        event.rfq_id,
-        event.quote_id,
-        event.line_id,
-        event.sku_code,
-        event.reason,
-        event.competitor_price_centavos,
-        event.note,
-        event.lost_amount_centavos,
-        event.actor_id,
-        event.recorded_at,
-        event.scope,
-        event.brand,
-        event.family,
-        event.buyer_key,
-        event.buyer_name,
-      ],
-    );
-  });
 }
 
 async function buyerFromStored(stored: StoredRfq): Promise<{ buyer_key: string; buyer_name: string }> {

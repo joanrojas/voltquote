@@ -22,7 +22,8 @@ export default defineConfig({
   webServer: process.env.VOLTQUOTE_E2E_URL
     ? undefined
     : {
-        command: "npm run build && npm start",
+        command:
+          "rm -rf /tmp/voltquote-e2e-store && mkdir -p /tmp/voltquote-e2e-store && npm run build && npm start",
         url: baseURL,
         reuseExistingServer: !process.env.CI,
         timeout: 180_000,
@@ -30,6 +31,8 @@ export default defineConfig({
           ...process.env,
           PORT: "3000",
           VOLTQUOTE_SUPERVISOR_PIN: e2ePin,
+          VOLTQUOTE_STORE: "file",
+          VOLTQUOTE_STORE_DIR: "/tmp/voltquote-e2e-store",
         },
       },
 });

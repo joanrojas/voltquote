@@ -252,5 +252,12 @@ describe("canonical Zod validators", () => {
         competitor_price_mxn: "1850.50",
       }).reason,
     ).toBe("PRECIO");
+    expect(() =>
+      RecordLostSaleRequestSchema.parse({
+        scope: "QUOTE",
+        reason: "PRECIO",
+        competitor_price_centavos: Number.MAX_SAFE_INTEGER + 1,
+      }),
+    ).toThrow();
   });
 });

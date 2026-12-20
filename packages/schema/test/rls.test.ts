@@ -228,5 +228,29 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
 
     const stillB = asApp("00000000-0000-4000-8000-00000000000b", "SELECT count(*) FROM lost_sale_events;");
     expect(stillB).toBe("1");
+
+    asApp(
+      "00000000-0000-4000-8000-000000000001",
+      `INSERT INTO lost_sale_events (
+         distributor_id, rfq_id, quote_id, sku_code, reason,
+         lost_amount_centavos, actor_id, scope, buyer_key, buyer_name
+       ) VALUES (
+         '00000000-0000-4000-8000-000000000001',
+         '00000000-0000-4000-8000-0000000000d1',
+         '00000000-0000-4000-8000-0000000000d2',
+         'SQD-QO120',
+         'PRECIO',
+         48462,
+         'local-dev',
+         'QUOTE',
+         'CLI-0482',
+         'Demo'
+       );`,
+    );
+    const sandboxVisible = asApp(
+      "00000000-0000-4000-8000-000000000001",
+      "SELECT count(*) FROM lost_sale_events;",
+    );
+    expect(sandboxVisible).toBe("1");
   });
 });

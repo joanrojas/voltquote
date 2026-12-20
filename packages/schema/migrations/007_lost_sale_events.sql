@@ -4,7 +4,9 @@
 
 CREATE TABLE lost_sale_events (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-  distributor_id UUID NOT NULL REFERENCES distributor(id),
+  -- No FK to distributor: workspace_snapshot also omits it because db:migrate + seed
+  -- never insert SANDBOX_DISTRIBUTOR_ID into Postgres. RLS still isolates tenants.
+  distributor_id UUID NOT NULL,
   rfq_id UUID NOT NULL,
   quote_id UUID NOT NULL,
   line_id UUID,

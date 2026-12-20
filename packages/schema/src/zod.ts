@@ -21,6 +21,7 @@ import {
 const isoDateTime = z.string().min(1);
 const money = z.number().finite();
 const pct = z.number().finite();
+const safeCentavos = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 
 export const CurrencySchema = z.enum(CURRENCIES);
 export const SkuCategorySchema = z.enum(SKU_CATEGORIES);
@@ -297,9 +298,9 @@ export const LostSaleEventSchema = z.object({
   line_id: z.string().min(1).nullable(),
   sku_code: z.string(),
   reason: LostSaleReasonSchema,
-  competitor_price_centavos: z.number().int().nonnegative().nullable(),
+  competitor_price_centavos: safeCentavos.nullable(),
   note: z.string().max(280).nullable(),
-  lost_amount_centavos: z.number().int().nonnegative(),
+  lost_amount_centavos: safeCentavos,
   actor_id: z.string().min(1),
   recorded_at: isoDateTime,
   scope: LostSaleScopeSchema,
@@ -314,10 +315,15 @@ export const RecordLostSaleRequestSchema = z
     scope: LostSaleScopeSchema,
     line_id: z.string().min(1).optional(),
     reason: LostSaleReasonSchema,
-    competitor_price_centavos: z.number().int().nonnegative().optional(),
+    competitor_price_centavos: safeCentavos.optional(),
     competitor_price_mxn: z
       .string()
       .regex(/^\d+(\.\d{1,2})?$/, "competitor_price_mxn debe ser un monto MXN con hasta 2 decimales")
+      .refine((value) => {
+        const [pesos, cents = ""] = value.split(".");
+        const centavos = BigInt(pesos ?? "0") * 100n + BigInt((cents + "00").slice(0, 2));
+        return centavos <= BigInt(Number.MAX_SAFE_INTEGER);
+      }, "competitor_price_mxn excede el máximo seguro en centavos")
       .optional(),
     note: z.string().max(280).optional(),
   })

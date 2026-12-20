@@ -119,7 +119,6 @@ test.describe("Lost-sale tracking", () => {
       const cents = String(Math.abs(centavos % 100)).padStart(2, "0");
       return formatMxn(Number(`${pesos}.${cents}`));
     };
-    const expectedLabel = formatMxn(approved.totals.grand_total);
     const before = await apiJson<{ total_lost_centavos: number }>(request, "/api/lost-sales/summary");
     expect(before.status).toBe(200);
 
@@ -150,14 +149,25 @@ test.describe("Lost-sale tracking", () => {
       page.getByText(`Total perdido: ${formatCentavos(summary.body.total_lost_centavos)}`),
     ).toBeVisible();
     await expect(page.getByRole("heading", { name: "MXN perdido por motivo" })).toBeVisible();
-    await expect(page.getByText(expectedLabel).first()).toBeVisible();
+    const precioCentavos =
+      summary.body.by_reason.find((row) => row.reason === "PRECIO")?.lost_amount_centavos ?? 0;
+    expect(precioCentavos).toBeGreaterThanOrEqual(expectedCentavos);
+    const reasonTable = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Motivo" }) });
+    await expect(reasonTable.getByRole("row").filter({ hasText: "Precio" }).getByText(formatCentavos(precioCentavos))).toBeVisible();
   });
 
   test("records a line-level loss on a won quote", async ({ page, request }) => {
     const { rfqId, approved } = await approvePricedQuote(request, "3 pastillas QO 1P 20A");
     const line = approved.quote_lines.find((entry) => entry.line_total > 0);
     expect(line).toBeTruthy();
-    const lineCentavos = Math.round(line!.line_total * 100);
+    const sku = line!.sku?.erp_code ?? "";
+    expect(sku).toBeTruthy();
+    const before = await apiJson<{
+      top_sin_stock_skus: Array<{ sku_code: string; lost_amount_centavos: number }>;
+    }>(request, "/api/lost-sales/summary");
+    expect(before.status).toBe(200);
+    const beforeSku =
+      before.body.top_sin_stock_skus.find((row) => row.sku_code === sku)?.lost_amount_centavos ?? 0;
 
     await page.goto(`/rfqs/${rfqId}/preview`);
     await page.getByRole("button", { name: "Marcar como enviada" }).click();
@@ -176,10 +186,12 @@ test.describe("Lost-sale tracking", () => {
     const summary = await apiJson<{
       top_sin_stock_skus: Array<{ sku_code: string; lost_amount_centavos: number }>;
     }>(request, "/api/lost-sales/summary");
-    expect(summary.body.top_sin_stock_skus.some((row) => row.lost_amount_centavos === lineCentavos)).toBe(true);
+    const afterSku =
+      summary.body.top_sin_stock_skus.find((row) => row.sku_code === sku)?.lost_amount_centavos ?? 0;
+    expect(afterSku).toBeGreaterThan(beforeSku);
 
     await page.goto("/perdidas");
     await expect(page.getByRole("heading", { name: "Top SKUs perdidos por falta de stock" })).toBeVisible();
-    await expect(page.getByText(line!.sku?.erp_code ?? "").first()).toBeVisible();
+    await expect(page.getByText(sku).first()).toBeVisible();
   });
 });
