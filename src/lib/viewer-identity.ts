@@ -1,0 +1,75 @@
+import { getIdentity } from "@cursor/identity";
+import { ApiError } from "./errors";
+
+export type ViewerMode = "hosted" | "local_dev";
+
+export interface VerifiedViewer {
+  verified: true;
+  sub: string;
+  email: string;
+  name: string;
+  kind: "person" | "key";
+  simulated: boolean;
+}
+
+export interface ViewerActor {
+  actor_id: string;
+  email: string;
+  full_name: string;
+  viewer_mode: ViewerMode;
+  simulated: boolean;
+}
+
+export const LOCAL_DEV_ACTOR_ID = "local-dev";
+export const LOCAL_DEV_DISPLAY_NAME = "Local Dev (sandbox)";
+
+export function isHostedViewerMode(): boolean {
+  return Boolean(process.env.CURSOR_APP_ID?.trim() || process.env.VERCEL);
+}
+
+function asIdentityRequest(input: Request | Headers): Request {
+  if (input instanceof Request) return input;
+  return new Request("http://voltquote.local/identity", { headers: input });
+}
+
+export function displayNameForIdentity(identity: VerifiedViewer): string {
+  const raw =
+    identity.name?.trim() ||
+    identity.email?.trim() ||
+    (identity.kind === "key" ? "API key" : "Viewer");
+  if (identity.simulated || !isHostedViewerMode()) {
+    return raw.endsWith("(local/dev)") ? raw : `${raw} (local/dev)`;
+  }
+  return raw;
+}
+
+export function actorFromIdentity(identity: VerifiedViewer): ViewerActor {
+  return {
+    actor_id: identity.sub,
+    email: identity.email?.trim() || `${identity.kind}@viewer.invalid`,
+    full_name: displayNameForIdentity(identity),
+    viewer_mode: identity.simulated || !isHostedViewerMode() ? "local_dev" : "hosted",
+    simulated: identity.simulated,
+  };
+}
+
+export function localDevActor(): ViewerActor {
+  return {
+    actor_id: LOCAL_DEV_ACTOR_ID,
+    email: "local-dev@sandbox.invalid",
+    full_name: LOCAL_DEV_DISPLAY_NAME,
+    viewer_mode: "local_dev",
+    simulated: true,
+  };
+}
+
+export async function resolveViewerActor(request: Request | Headers): Promise<ViewerActor> {
+  const identity = await getIdentity(asIdentityRequest(request));
+  if (identity.verified) {
+    return actorFromIdentity(identity as VerifiedViewer);
+  }
+  if (!isHostedViewerMode()) {
+    return localDevActor();
+  }
+  throw new ApiError(401, "UNAUTHENTICATED", "Se requiere identidad del viewer autenticado");
+}

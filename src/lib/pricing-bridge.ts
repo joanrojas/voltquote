@@ -9,6 +9,7 @@ import type {
 import { DEFAULT_COPPER_TTL_HOURS, IVA_RATE } from "@voltquote/schema";
 import {
   applyDiscount,
+  assertDiscountWithinCeiling,
   computeIva,
   copperAgeHours,
   marginPct,
@@ -47,6 +48,7 @@ export interface BridgePriceInput {
   match_type?: MatchType;
   extra_flags?: QuoteLineFlag[];
   discount_pct?: number;
+  extra_discount_override_pct?: number;
 }
 
 /**
@@ -75,7 +77,12 @@ export function priceMatchedLine(input: BridgePriceInput, ctx: PricingContext): 
     return priced;
   }
 
-  const unitNet = applyDiscount(priced.unit_list_price_mxn, input.discount_pct);
+  const allowedDiscount = assertDiscountWithinCeiling({
+    customer: input.customer,
+    requested_pct: input.discount_pct,
+    extra_override_pct: input.extra_discount_override_pct ?? 0,
+  });
+  const unitNet = applyDiscount(priced.unit_list_price_mxn, allowedDiscount);
   const lineSubtotal = unitNet.mul(priced.quoted_qty);
   const lineMargin = marginPct(unitNet, priced.unit_cost_mxn);
   const iva = computeIva(lineSubtotal, ctx.iva_rate ?? IVA_RATE);
@@ -86,7 +93,7 @@ export function priceMatchedLine(input: BridgePriceInput, ctx: PricingContext): 
 
   return {
     ...priced,
-    discount_pct: input.discount_pct,
+    discount_pct: allowedDiscount,
     unit_net_price: unitNet.toNumber(),
     line_subtotal: toNumber(money2(lineSubtotal)),
     line_iva: iva.iva_amount.toNumber(),
