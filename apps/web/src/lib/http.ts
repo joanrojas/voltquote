@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireIdentity } from "../../../../cursor/identity.js";
+import { requireIdentity } from "@cursor/identity";
 import { ApiError, errorEnvelope } from "./errors";
 import { resolveTenant, type TenantContext } from "./tenant";
 

@@ -12,8 +12,8 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "npm run build -w @voltquote/schema && npm run build -w @voltquote/pricing && npm run build -w @voltquote/sandbox && npm run build -w @voltquote/ai-matching && npm run build -w @voltquote/erp-connectors && npm run build -w @voltquote/web",
-    "start": "npm run start -w @voltquote/web",
+    "build": "npm run build -w @voltquote/schema && npm run build -w @voltquote/pricing && npm run build -w @voltquote/sandbox && npm run build -w @voltquote/ai-matching && npm run build -w @voltquote/erp-connectors && next build",
+    "start": "next start --hostname 0.0.0.0 --port ${PORT:-3000}",
     "typecheck": "npm run build -w @voltquote/schema && npm run build -w @voltquote/pricing && npm run build -w @voltquote/sandbox && npm run build -w @voltquote/ai-matching && npm run build -w @voltquote/erp-connectors && npm run typecheck --workspaces --if-present",
     "test": "npm run build -w @voltquote/schema && npm run build -w @voltquote/pricing && npm run build -w @voltquote/sandbox && npm run build -w @voltquote/ai-matching && npm run build -w @voltquote/erp-connectors && npm run test --workspaces --if-present && npm run test:go",
     "test:go": "cd agents/windows-sync-agent && go test ./... && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/voltquote-sync.exe ./cmd/voltquote-sync",
@@ -24,5 +24,10 @@
     "db:down": "docker compose down",
     "db:migrate": "bash scripts/db-migrate.sh",
     "dev:bootstrap": "bash scripts/dev-bootstrap.sh"
+  },
+  "dependencies": {
+    "next": "^15.2.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
   }
 }
