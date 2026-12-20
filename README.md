@@ -25,9 +25,20 @@ data/sandbox             Generated artifacts (`npm run seed`)
 ## Setup
 
 ```bash
-npm install
-npm run build
+cp .env.example .env
+npm ci
+npm run dev:bootstrap
 ```
+
+`dev:bootstrap` starts Postgres 16 + pgvector (`voltquote` / `voltquote` on port 5432), applies migrations `001`–`004`, and runs `npm run seed`.
+
+```bash
+npm run db:up        # start Postgres
+npm run db:migrate   # apply packages/schema/migrations in order
+npm run db:down      # stop Postgres
+```
+
+`DATABASE_URL` defaults to `postgresql://voltquote:voltquote@localhost:5432/voltquote`. RLS tests use that URL when it is set.
 
 ## Tests, seed, eval
 
@@ -59,7 +70,7 @@ npm run test:go
 - `data/sandbox/golden_rfqs.json` + `data/sandbox/golden_rfqs/*.xlsx`
 - `data/sandbox/erp_exports/` — CSV and Excel files for the Tier 1 connector
 
-The eval scorecard reports line recall, Top-1 / Top-3 SKU accuracy, UoM error rate, traffic-light precision, and **fails if the deterministic pricing engine UoM/arithmetic error rate is not 0%**.
+The eval scorecard reports line recall, Top-1 / Top-3 SKU accuracy, UoM error rate, traffic-light precision, and **fails CI** unless line recall ≥ 98.5%, Top-1 ≥ 85.0%, Top-3 ≥ 95.0%, matcher UoM errors = 0.0%, pricing UoM/arithmetic errors = 0.0%, unsafe mount swaps = 0.0%, and traffic-light precision = 100%.
 
 ## Canonical contracts
 
@@ -68,6 +79,9 @@ See `packages/schema/src/types.ts`. SQL lives in `packages/schema/migrations/`:
 1. `001_extensions.sql` — `pgcrypto`, `pg_trgm`, `vector`
 2. `002_canonical_tables.sql` — tenant tables, FTS/trigram/vector indexes
 3. `003_rls.sql` — Row-Level Security by `distributor_id` (`SET app.distributor_id`)
+4. `004_wave2_connectors.sql` — ingest staging, ERP connection tables, and Wave 2 RLS
+
+Agent and PR guardrails live in `AGENTS.md` and `.github/PULL_REQUEST_TEMPLATE.md`.
 
 ## Pricing engine guarantees
 
