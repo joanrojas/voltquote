@@ -7,6 +7,7 @@ import { useState } from "react";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { formatMxn, importeConLetra } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
+import { ErpOrderPanel } from "@/components/erp-order-panel";
 
 export default function QuotePreviewPage() {
   const params = useParams<{ id: string }>();
@@ -22,7 +23,8 @@ export default function QuotePreviewPage() {
   const data = workspace.data;
   if (!data) return <main className="p-6">Cargando vista previa…</main>;
 
-  const approved = data.quote.status === "APPROVED" || data.quote.status === "SENT";
+  const approved =
+    data.quote.status === "APPROVED" || data.quote.status === "SENT" || data.quote.status === "WON";
 
   async function downloadPdf() {
     setPdfError(null);
@@ -81,6 +83,8 @@ export default function QuotePreviewPage() {
         </p>
       ) : null}
       {pdfError ? <p className="text-sm text-rose-700">{pdfError}</p> : null}
+
+      <ErpOrderPanel rfqId={rfqId} workspace={data} onChanged={() => workspace.refetch()} />
 
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <p className="text-xs uppercase tracking-wide text-slate-500">{data.distributor.legal_name}</p>

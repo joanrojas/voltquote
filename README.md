@@ -104,6 +104,11 @@ Open `http://localhost:3000`. The BFF uses an in-memory sandbox repository (no P
 
 Guardrails enforced in this slice: zero LLM/client financial math, human Traffic-Light approval before export, NOM-001-SEDE non-guarantee on equivalents, CFDI 4.0 stays in the ERP, official WhatsApp Cloud API only (copy-ready summary in MVP).
 
+Onboarding and close-the-loop flows:
+
+- `/catalog/import` — guided CSV / `.xlsx` / Microsip `.txt` catalog upload (5 MB cap) with column-mapping preview, then canonical one-hop ingest. Imported SKUs become searchable and matchable immediately. `price_updated_at` is preserved.
+- `/rfqs/[id]/preview` — after approval, mark the quote **Ganada** and download a Pedido de Venta for Microsip, CONTPAQi Comercial, or Aspel SAE. Unpriced / Por Cotizar lines are omitted. VoltQuote never writes ERP tables or timbra CFDI 4.0.
+
 ## Wave 2 connectors
 
 - Read-only canonical ingestion (`POST /v1/ingest/runs`, `/v1/ingest/snapshots`, `/commit`) with tenant isolation, idempotent chunks, 48h copper TTL (`price_updated_at` is never overwritten by `synced_at`), and atomic `SkuStockSnapshot` → `stock_by_branch` refresh.

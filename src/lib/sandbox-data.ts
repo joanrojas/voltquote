@@ -25,6 +25,7 @@ import {
   type AppUser,
 } from "./types";
 import type { Distributor } from "@voltquote/schema";
+import { applyCatalogOverlay } from "./catalog-overlay";
 
 export interface SandboxCatalog {
   dataDir: string;
@@ -47,6 +48,7 @@ export interface SandboxCatalog {
 }
 
 let cached: SandboxCatalog | null = null;
+let baseCached: SandboxCatalog | null = null;
 
 function canWriteDir(dir: string): boolean {
   try {
@@ -93,6 +95,17 @@ function groupStock(stock: CanonicalStockRecord[]): Map<string, CanonicalStockRe
 
 export async function loadSandboxCatalog(): Promise<SandboxCatalog> {
   if (cached) return cached;
+  const base = await loadBaseSandboxCatalog();
+  cached = applyCatalogOverlay(base);
+  return cached;
+}
+
+export function invalidateMergedCatalog(): void {
+  cached = null;
+}
+
+async function loadBaseSandboxCatalog(): Promise<SandboxCatalog> {
+  if (baseCached) return baseCached;
   const dataDir = sandboxDataDir();
   if (!existsSync(join(dataDir, "golden_rfqs.json"))) {
     await generateSandbox({ outDir: dataDir });
@@ -147,7 +160,7 @@ export async function loadSandboxCatalog(): Promise<SandboxCatalog> {
     },
   ];
 
-  cached = {
+  baseCached = {
     dataDir,
     distributor,
     tenantB,
@@ -166,9 +179,10 @@ export async function loadSandboxCatalog(): Promise<SandboxCatalog> {
     stockBySku: groupStock(stock),
     customerByErpId: new Map(customers.map((c) => [c.erp_customer_id, c])),
   };
-  return cached;
+  return baseCached;
 }
 
 export function resetSandboxCatalogCache() {
   cached = null;
+  baseCached = null;
 }
