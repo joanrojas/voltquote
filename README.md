@@ -1,6 +1,6 @@
-# VoltQuote MX — Wave 1 Foundation
+# VoltQuote MX — Wave 1 Foundation + Wave 2 vertical slice
 
-AI-native B2B quoting copilot for Mexican electrical distributors (*casas de material eléctrico*). This repository is the **Wave 1 backend / data / eval foundation**. The Next.js review workspace ships in Wave 2.
+AI-native B2B quoting copilot for Mexican electrical distributors (*casas de material eléctrico*). Wave 1 remains the backend / data / eval foundation. Wave 2 adds the Next.js review workspace in `apps/web`.
 
 Working tenant for demos and evals: **Distribuidora Eléctrica del Norte — Demo**.
 
@@ -18,6 +18,7 @@ packages/pricing         Deterministic decimal pricing, UoM, copper TTL, stock, 
 packages/sandbox         Seed generator: 2,500 SKUs, equivalents, 50+ Golden RFQs, ERP CSV/Excel fixtures
 services/ai-matching     One-hop enrichment, slang dictionary, BM25/trigram hybrid matcher, eval harness
 services/erp-connectors  Canonical ErpConnector interface + Tier 1 CSV/Excel mapper with saved profiles
+apps/web                 Next.js App Router: intake queue, Traffic-Light workspace, BFF, es-MX PDF
 data/sandbox             Generated artifacts (`npm run seed`)
 ```
 
@@ -74,6 +75,17 @@ Covered by unit tests:
 - **Margin floor:** lines below `min_margin_pct` lock Red (`BELOW_MARGIN_FLOOR`)
 - USD→MXN FX, brand discount tiers, 16% IVA, quote send-gate (no Red lines, requires approver)
 
+## Wave 2 vertical slice (`apps/web`)
+
+```bash
+npm run seed
+npm run dev -w @voltquote/web
+```
+
+Open `http://localhost:3000`. The BFF uses an in-memory sandbox repository (no Postgres credentials required). Supervisor PIN for margin-floor overrides in sandbox: `2468`.
+
+Guardrails enforced in this slice: zero LLM/client financial math, human Traffic-Light approval before export, NOM-001-SEDE non-guarantee on equivalents, CFDI 4.0 stays in the ERP, official WhatsApp Cloud API only (copy-ready summary in MVP).
+
 ## Out of scope for Wave 1
 
-Next.js UI, WhatsApp Cloud API, PDF quotes, Tier 2 Go Windows sync agent, Tier 3 SAP B1/Odoo adapters, and live LLM extraction. Do not publish this repo as a web app yet.
+WhatsApp Cloud API send, Tier 2 Go Windows sync agent, Tier 3 SAP B1/Odoo adapters, and live LLM extraction.

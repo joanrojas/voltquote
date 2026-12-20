@@ -1,0 +1,189 @@
+import { describe, expect, it } from "vitest";
+import type { Distributor, Quote } from "@voltquote/schema";
+import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
+import { evaluateApprovalGates, gatesAreClear } from "../src/lib/approval-gates";
+import type { AppUser, WorkspaceQuoteLine } from "../src/lib/types";
+
+const distributor: Distributor = {
+  id: SANDBOX_DISTRIBUTOR_ID,
+  slug: "demo",
+  legal_name: "Demo",
+  rfc: "DEN010101DN1",
+  erp_type: "SANDBOX",
+  fx_usd_mxn: 20.45,
+  copper_ttl_hours: 48,
+  whatsapp_phone_id: null,
+  inbound_email: null,
+  created_at: "2026-01-01T00:00:00Z",
+};
+
+const user: AppUser = {
+  id: "rep",
+  distributor_id: SANDBOX_DISTRIBUTOR_ID,
+  email: "rep@demo",
+  full_name: "Rep",
+  role: "REP",
+  max_discount_override_pct: 3,
+};
+
+function quote(overrides: Partial<Quote> = {}): Quote {
+  return {
+    id: "q1",
+    distributor_id: SANDBOX_DISTRIBUTOR_ID,
+    rfq_id: "r1",
+    folio: "COT-2026-0001",
+    version: 1,
+    currency: "MXN",
+    fx_rate_applied: 20.45,
+    subtotal: 100,
+    iva_amount: 16,
+    grand_total: 116,
+    overall_margin_pct: 20,
+    valid_until: "2026-12-27",
+    status: "DRAFT",
+    approved_by_user_id: null,
+    approved_at: null,
+    pdf_url: null,
+    erp_export_url: null,
+    loss_reason: null,
+    ...overrides,
+  };
+}
+
+function line(overrides: Partial<WorkspaceQuoteLine> = {}): WorkspaceQuoteLine {
+  return {
+    id: "l1",
+    quote_id: "q1",
+    rfq_line_id: "rl1",
+    matched_sku_id: "QO120",
+    match_type: "EXACT",
+    traffic_light: "GREEN",
+    flags: [],
+    quoted_qty: 1,
+    quoted_uom: "PZA",
+    conversion_formula: null,
+    unit_list_price: 10,
+    discount_pct: 0,
+    unit_net_price: 10,
+    unit_cost: 7,
+    line_total: 10,
+    line_margin_pct: 30,
+    match_confidence: 0.95,
+    candidate_alternatives: [],
+    line_number: 1,
+    raw_text: "pastilla",
+    requested_qty: 1,
+    requested_uom: "PZA",
+    status_override: "ACTIVE",
+    uom_confirmed_by_user_id: null,
+    equivalent_confirmed_by_user_id: null,
+    copper_price_confirmed_at: null,
+    copper_confirm_note: null,
+    margin_override_reason: null,
+    margin_override_note: null,
+    margin_approved_by_user_id: null,
+    green_confirmed_by_user_id: null,
+    ai_original_sku_id: "QO120",
+    min_margin_pct: 12,
+    copper_age_hours: null,
+    is_copper_indexed: false,
+    stock_by_branch: [],
+    qty_available_total: 10,
+    sku: null,
+    equivalence_type: null,
+    mount_compatible: null,
+    compatibility_notes: null,
+    lock_reason: null,
+    line_subtotal: 10,
+    ...overrides,
+  };
+}
+
+describe("evaluateApprovalGates", () => {
+  it("clears a fully confirmed green quote", () => {
+    const gates = evaluateApprovalGates(quote(), [line()], distributor, user);
+    expect(gatesAreClear(gates)).toBe(true);
+  });
+
+  it("blocks unresolved red lines", () => {
+    const gates = evaluateApprovalGates(
+      quote(),
+      [line({ traffic_light: "RED", match_type: "UNMATCHED", matched_sku_id: null })],
+      distributor,
+      user,
+    );
+    expect(gates.find((g) => g.code === "UNRESOLVED_RED_LINES")?.blocked).toBe(true);
+  });
+
+  it("unblocks red lines marked POR_COTIZAR", () => {
+    const gates = evaluateApprovalGates(
+      quote(),
+      [line({ traffic_light: "RED", match_type: "UNMATCHED", status_override: "POR_COTIZAR" })],
+      distributor,
+      user,
+    );
+    expect(gates.find((g) => g.code === "UNRESOLVED_RED_LINES")?.blocked).toBe(false);
+  });
+
+  it("blocks unacknowledged UoM conversion", () => {
+    const gates = evaluateApprovalGates(
+      quote(),
+      [line({ traffic_light: "YELLOW", flags: ["UOM_CONVERTED"] })],
+      distributor,
+      user,
+    );
+    expect(gates.find((g) => g.code === "UNACKNOWLEDGED_UOM")?.blocked).toBe(true);
+  });
+
+  it("blocks unconfirmed equivalents", () => {
+    const gates = evaluateApprovalGates(
+      quote(),
+      [line({ traffic_light: "YELLOW", match_type: "EQUIVALENT", flags: ["EQUIVALENT_SUGGESTED"] })],
+      distributor,
+      user,
+    );
+    expect(gates.find((g) => g.code === "UNCONFIRMED_EQUIVALENT")?.blocked).toBe(true);
+  });
+
+  it("blocks stale copper without confirmation", () => {
+    const gates = evaluateApprovalGates(
+      quote(),
+      [
+        line({
+          traffic_light: "YELLOW",
+          flags: ["STALE_COPPER"],
+          is_copper_indexed: true,
+        }),
+      ],
+      distributor,
+      user,
+    );
+    expect(gates.find((g) => g.code === "EXPIRED_COPPER_TTL")?.blocked).toBe(true);
+  });
+
+  it("blocks below-margin lines until supervisor override", () => {
+    const blocked = evaluateApprovalGates(
+      quote(),
+      [line({ traffic_light: "RED", flags: ["BELOW_MARGIN_FLOOR"] })],
+      distributor,
+      user,
+    );
+    expect(blocked.find((g) => g.code === "BELOW_MARGIN_FLOOR")?.blocked).toBe(true);
+
+    const cleared = evaluateApprovalGates(
+      quote(),
+      [
+        line({
+          traffic_light: "RED",
+          flags: ["BELOW_MARGIN_FLOOR"],
+          margin_override_reason: "COMPETITOR_MATCH",
+          margin_approved_by_user_id: "sup",
+        }),
+      ],
+      distributor,
+      user,
+    );
+    expect(cleared.find((g) => g.code === "BELOW_MARGIN_FLOOR")?.blocked).toBe(false);
+    expect(cleared.find((g) => g.code === "UNRESOLVED_RED_LINES")?.blocked).toBe(false);
+  });
+});

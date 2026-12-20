@@ -1,0 +1,128 @@
+import type { Distributor, Quote } from "@voltquote/schema";
+import type { AppUser, ApprovalGateResult, WorkspaceQuoteLine } from "./types";
+
+function activeLines(lines: WorkspaceQuoteLine[]): WorkspaceQuoteLine[] {
+  return lines.filter((line) => line.status_override !== "POR_COTIZAR");
+}
+
+function redResolved(line: WorkspaceQuoteLine): boolean {
+  if (line.status_override === "POR_COTIZAR") return true;
+  if (line.traffic_light !== "RED") return true;
+  const onlyMargin =
+    line.flags.includes("BELOW_MARGIN_FLOOR") &&
+    !line.flags.includes("ZERO_STOCK") &&
+    !line.flags.includes("LINE_VALUE_OUTLIER") &&
+    line.match_type !== "UNMATCHED" &&
+    Boolean(line.margin_override_reason) &&
+    Boolean(line.margin_approved_by_user_id);
+  return onlyMargin;
+}
+
+export function evaluateApprovalGates(
+  quote: Quote,
+  lines: WorkspaceQuoteLine[],
+  distributor: Distributor,
+  _user: AppUser,
+): ApprovalGateResult[] {
+  const live = activeLines(lines);
+
+  const redIds = live.filter((line) => !redResolved(line)).map((line) => line.id);
+  const uomIds = live
+    .filter((line) => line.flags.includes("UOM_CONVERTED") && !line.uom_confirmed_by_user_id)
+    .map((line) => line.id);
+  const eqIds = live
+    .filter((line) => line.match_type === "EQUIVALENT" && !line.equivalent_confirmed_by_user_id)
+    .map((line) => line.id);
+  const copperIds = live
+    .filter(
+      (line) =>
+        line.is_copper_indexed &&
+        line.flags.includes("STALE_COPPER") &&
+        !line.copper_price_confirmed_at,
+    )
+    .map((line) => line.id);
+  const marginIds = live
+    .filter(
+      (line) =>
+        line.flags.includes("BELOW_MARGIN_FLOOR") &&
+        !(line.margin_override_reason && line.margin_approved_by_user_id),
+    )
+    .map((line) => line.id);
+
+  const headerBlocked =
+    !quote.currency ||
+    !quote.fx_rate_applied ||
+    quote.fx_rate_applied <= 0 ||
+    !quote.valid_until ||
+    !distributor.id;
+
+  return [
+    {
+      code: "UNRESOLVED_RED_LINES",
+      blocked: redIds.length > 0,
+      message:
+        redIds.length > 0
+          ? `${redIds.length} línea(s) en Rojo requieren acción o marcarse Por Cotizar`
+          : "Sin líneas Rojas pendientes",
+      line_ids: redIds,
+    },
+    {
+      code: "UNACKNOWLEDGED_UOM",
+      blocked: uomIds.length > 0,
+      message:
+        uomIds.length > 0
+          ? `${uomIds.length} conversión(es) de UoM sin confirmar`
+          : "Conversiones de UoM confirmadas",
+      line_ids: uomIds,
+    },
+    {
+      code: "UNCONFIRMED_EQUIVALENT",
+      blocked: eqIds.length > 0,
+      message:
+        eqIds.length > 0
+          ? `${eqIds.length} equivalente(s) sin confirmar el aviso NOM-001-SEDE`
+          : "Equivalentes confirmados",
+      line_ids: eqIds,
+    },
+    {
+      code: "EXPIRED_COPPER_TTL",
+      blocked: copperIds.length > 0,
+      message:
+        copperIds.length > 0
+          ? `${copperIds.length} precio(s) de cobre superan ${distributor.copper_ttl_hours}h`
+          : "Precios de cobre vigentes o confirmados",
+      line_ids: copperIds,
+    },
+    {
+      code: "BELOW_MARGIN_FLOOR",
+      blocked: marginIds.length > 0,
+      message:
+        marginIds.length > 0
+          ? `${marginIds.length} línea(s) bajo piso de margen — requieren PIN de supervisor`
+          : "Márgenes dentro de piso o autorizados",
+      line_ids: marginIds,
+    },
+    {
+      code: "INCOMPLETE_QUOTE_HEADER",
+      blocked: headerBlocked || !lines.length,
+      message:
+        headerBlocked || !lines.length
+          ? "Falta cliente, moneda, tipo de cambio, vigencia o partidas"
+          : "Encabezado completo",
+      line_ids: [],
+    },
+  ];
+}
+
+export function gatesAreClear(gates: ApprovalGateResult[]): boolean {
+  return gates.every((gate) => !gate.blocked);
+}
+
+export const NOM_EQUIVALENT_DISCLAIMER =
+  "Las partidas marcadas como Equivalente son referencias comerciales sugeridas; no se garantiza cumplimiento NOM-001-SEDE / UVIE ni compatibilidad física de montaje sin validación previa del ingeniero responsable de obra.";
+
+export const COPPER_VALIDITY_DISCLAIMER =
+  "Los precios de cables y conductores de cobre están sujetos a variación diaria del metal y tipo de cambio; vigencia máxima de 24 a 48 horas.";
+
+export const CFDI_NOTICE =
+  "Documento informativo de cotización. La facturación electrónica CFDI 4.0 se emitirá desde el ERP al confirmar orden de compra.";

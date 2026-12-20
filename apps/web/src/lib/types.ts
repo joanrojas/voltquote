@@ -1,0 +1,188 @@
+import type {
+  AuditEvent,
+  CanonicalCustomerRecord,
+  Currency,
+  Distributor,
+  EquivalenceType,
+  MatchType,
+  Quote,
+  QuoteLine,
+  QuoteLineFlag,
+  Rfq,
+  RfqLine,
+  TrafficLight,
+  UserRole,
+} from "@voltquote/schema";
+import type { BranchStockView } from "@voltquote/pricing";
+
+export const SANDBOX_NOW_ISO = "2026-12-20T12:00:00-06:00";
+export const SANDBOX_REP_ID = "00000000-0000-4000-8000-000000000101";
+export const SANDBOX_SUPERVISOR_ID = "00000000-0000-4000-8000-000000000102";
+export const SANDBOX_SUPERVISOR_PIN = "2468";
+export const TENANT_B_ID = "00000000-0000-4000-8000-000000000099";
+
+export type LineStatusOverride = "ACTIVE" | "POR_COTIZAR";
+
+export type MarginReasonCode =
+  | "COMPETITOR_MATCH"
+  | "STRATEGIC_ACCOUNT"
+  | "VOLUME_BUNDLE"
+  | "CLEARANCE";
+
+export interface AppUser {
+  id: string;
+  distributor_id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  max_discount_override_pct: number;
+  supervisor_pin?: string;
+}
+
+export interface SkuView {
+  erp_sku_id: string;
+  erp_code: string;
+  manufacturer_part_number: string;
+  raw_description: string;
+  canonical_brand: string;
+  brand_raw: string;
+  selling_uom: string;
+  is_copper_indexed: boolean;
+  category: string;
+  busbar_family?: string;
+  mount?: string;
+}
+
+export interface WorkspaceQuoteLine extends QuoteLine {
+  line_number: number;
+  raw_text: string;
+  requested_qty: number;
+  requested_uom: string;
+  status_override: LineStatusOverride;
+  uom_confirmed_by_user_id: string | null;
+  equivalent_confirmed_by_user_id: string | null;
+  copper_price_confirmed_at: string | null;
+  copper_confirm_note: string | null;
+  margin_override_reason: MarginReasonCode | null;
+  margin_override_note: string | null;
+  margin_approved_by_user_id: string | null;
+  green_confirmed_by_user_id: string | null;
+  ai_original_sku_id: string | null;
+  min_margin_pct: number;
+  copper_age_hours: number | null;
+  is_copper_indexed: boolean;
+  stock_by_branch: BranchStockView[];
+  qty_available_total: number;
+  sku: SkuView | null;
+  equivalence_type: EquivalenceType | null;
+  mount_compatible: boolean | null;
+  compatibility_notes: string | null;
+  lock_reason: string | null;
+  line_subtotal: number;
+}
+
+export interface ApprovalGateResult {
+  code:
+    | "UNRESOLVED_RED_LINES"
+    | "UNACKNOWLEDGED_UOM"
+    | "UNCONFIRMED_EQUIVALENT"
+    | "EXPIRED_COPPER_TTL"
+    | "BELOW_MARGIN_FLOOR"
+    | "INCOMPLETE_QUOTE_HEADER";
+  blocked: boolean;
+  message: string;
+  line_ids: string[];
+}
+
+export interface QuoteTotalsView {
+  currency: Currency;
+  fx_rate_applied: string;
+  subtotal: number;
+  iva_rate: "0.16";
+  iva_amount: number;
+  grand_total: number;
+  overall_margin_pct: string;
+  subtotal_centavos: number;
+  iva_amount_centavos: number;
+  grand_total_centavos: number;
+  has_copper_indexed_lines: boolean;
+  has_equivalent_lines: boolean;
+  recommended_valid_until: string;
+}
+
+export interface SourcePreview {
+  kind: "EXCEL" | "CSV" | "TEXT" | "DOCUMENT";
+  sheet?: string;
+  headers?: string[];
+  rows?: Array<{ row: number; cells: string[] }>;
+  text?: string;
+  file_name?: string;
+}
+
+export interface RfqListItem {
+  rfq: Rfq;
+  folio: string | null;
+  customer_name: string | null;
+  line_count: number;
+  estimated_total_mxn: number | null;
+  traffic: { red: number; yellow: number; green: number };
+  assigned_user_name: string | null;
+  golden_rfq_id: string | null;
+  title: string | null;
+}
+
+export interface RfqWorkspaceResponse {
+  rfq: Rfq;
+  rfq_lines: RfqLine[];
+  quote: Quote;
+  quote_lines: WorkspaceQuoteLine[];
+  customer: CanonicalCustomerRecord | null;
+  distributor: Distributor;
+  actor: AppUser;
+  approval_gates: ApprovalGateResult[];
+  totals: QuoteTotalsView;
+  source_preview: SourcePreview;
+  title: string | null;
+  golden_rfq_id: string | null;
+  whatsapp_summary: string | null;
+}
+
+export interface PatchQuoteLineRequest {
+  expected_quote_version: number;
+  matched_sku_id?: string | null;
+  match_type?: MatchType;
+  status_override?: LineStatusOverride;
+  quoted_qty?: number;
+  quoted_uom?: string;
+  discount_pct?: number;
+  confirm_uom?: boolean;
+  confirm_equivalent_nom_disclaimer?: boolean;
+  confirm_stale_copper?: boolean;
+  copper_confirm_note?: string;
+  margin_override?: {
+    reason_code: MarginReasonCode;
+    note?: string;
+    supervisor_pin?: string;
+  };
+}
+
+export interface StoredRfq {
+  rfq: Rfq;
+  rfq_lines: RfqLine[];
+  quote: Quote;
+  quote_lines: WorkspaceQuoteLine[];
+  title: string | null;
+  golden_rfq_id: string | null;
+  source_preview: SourcePreview;
+}
+
+export interface IdempotencyRecord {
+  key: string;
+  distributor_id: string;
+  route: string;
+  status: number;
+  body: unknown;
+  created_at: number;
+}
+
+export type { AuditEvent, TrafficLight, QuoteLineFlag };

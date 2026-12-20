@@ -8,3 +8,6 @@ data/sandbox/
 .env.*
 *.log
 .vite/
+.next/
+apps/web/.next/
+
