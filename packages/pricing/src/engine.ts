@@ -138,6 +138,11 @@ export function resolveDiscountPct(
   return customer.default_discount_pct;
 }
 
+/** Contracted customer/brand discount is the ceiling a rep may apply without supervisor override. */
+export function discountCeilingPct(customer: CanonicalCustomerRecord, brandRaw: string): number {
+  return resolveDiscountPct(customer, brandRaw);
+}
+
 export function copperAgeHours(priceUpdatedAt: string, now: Date): number {
   const then = new Date(priceUpdatedAt).getTime();
   return (now.getTime() - then) / 3_600_000;

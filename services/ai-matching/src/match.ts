@@ -250,7 +250,13 @@ function attributeBoost(parsed: ParsedQuery, sku: EnrichedSkuRecord, stock: numb
   if (parsed.category && sku.category === parsed.category) boost += 0.12;
   if (parsed.brand && brandAgrees(parsed.brand, sku)) boost += 0.16;
   if (parsed.specs.amps && sku.structured_specs.amps === parsed.specs.amps) boost += 0.1;
-  if (parsed.specs.poles && sku.structured_specs.poles === parsed.specs.poles) boost += 0.08;
+  if (parsed.specs.poles && sku.structured_specs.poles === parsed.specs.poles) boost += 0.16;
+  if (parsed.specs.poles && sku.structured_specs.poles && sku.structured_specs.poles !== parsed.specs.poles) {
+    boost -= 0.45;
+  }
+  if (!parsed.specs.poles && parsed.category === "breaker" && sku.structured_specs.poles && sku.structured_specs.poles !== 1) {
+    boost -= 0.35;
+  }
   if (parsed.specs.gauge_awg && sku.structured_specs.gauge_awg === parsed.specs.gauge_awg) boost += 0.12;
   if (parsed.specs.color && sku.structured_specs.color === parsed.specs.color) boost += 0.1;
   if (parsed.specs.series && sku.structured_specs.series === parsed.specs.series) boost += 0.14;
@@ -280,6 +286,20 @@ function attributeBoost(parsed: ParsedQuery, sku: EnrichedSkuRecord, stock: numb
   const wantedUom = preferredSellingUom(parsed, sku);
   if (wantedUom && sku.selling_uom === wantedUom) boost += 0.22;
   else if (wantedUom && sku.selling_uom !== wantedUom && sku.category === "cable") boost -= 0.12;
+
+  const desc = `${sku.raw_description} ${sku.erp_sku_id}`.toUpperCase();
+  const query = parsed.raw.toUpperCase();
+  if (/\bTUBOS?\b/.test(query) && !/\b(CODO|COPLE|CONECTOR|MONITOR)\b/.test(query)) {
+    if (/\bTUBO\b/.test(desc)) boost += 0.28;
+    if (/\b(CODO|COPLE|CONECTOR|MONITOR)\b/.test(desc)) boost -= 0.4;
+    if (/\bDELGADA\b/.test(query) && /\bDELGADA\b/.test(desc)) boost += 0.16;
+    if (/\bDELGADA\b/.test(query) && /\bGRUESA\b/.test(desc)) boost -= 0.2;
+  }
+  if ((/\bCONTACTOS?\b/.test(query) || /\bDUPLEX\b/.test(query)) && !/\bAPAGADOR/.test(query)) {
+    if (/\b(CONTACTO|DUPLEX)\b/.test(desc)) boost += 0.28;
+    if (/\bAPAGADOR/.test(desc)) boost -= 0.45;
+  }
+  if (/\bDUPLEX\b/.test(query) && /\bDUPLEX\b/.test(desc)) boost += 0.12;
 
   if (sku.is_active) boost += 0.03;
   if (!isDuplicateSkuId(sku.erp_sku_id)) boost += 0.05;

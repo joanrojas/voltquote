@@ -68,7 +68,7 @@ describe("Tier 3 security hardening", () => {
 
   it("locks supervisor PIN attempts after 5 failures with 429 and Retry-After", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { golden_rfq_id: "GOLD-WA-01" }, "idem-pin-lock");
+    const created = await createRfq(tenant, { golden_rfq_id: "GOLD-TRAP-16" }, "idem-pin-lock");
     const floorLine = created.quote_lines.find((line) => line.flags.includes("BELOW_MARGIN_FLOOR"));
     expect(floorLine).toBeTruthy();
 
@@ -121,7 +121,7 @@ describe("Tier 3 security hardening", () => {
 
   it("keeps the supervisor PIN lockout across newly created RFQs", async () => {
     const tenant = await sandboxTenant();
-    const first = await createRfq(tenant, { golden_rfq_id: "GOLD-WA-01" }, "idem-pin-rfq-1");
+    const first = await createRfq(tenant, { golden_rfq_id: "GOLD-TRAP-16" }, "idem-pin-rfq-1");
     const firstFloor = first.quote_lines.find((line) => line.flags.includes("BELOW_MARGIN_FLOOR"));
     expect(firstFloor).toBeTruthy();
 
@@ -136,7 +136,7 @@ describe("Tier 3 security hardening", () => {
       });
     }
 
-    const second = await createRfq(tenant, { golden_rfq_id: "GOLD-WA-01" }, "idem-pin-rfq-2");
+    const second = await createRfq(tenant, { golden_rfq_id: "GOLD-TRAP-16" }, "idem-pin-rfq-2");
     const secondFloor = second.quote_lines.find((line) => line.flags.includes("BELOW_MARGIN_FLOOR"));
     expect(secondFloor).toBeTruthy();
     await expect(

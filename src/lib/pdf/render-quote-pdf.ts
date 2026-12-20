@@ -4,17 +4,20 @@ import { loadSandboxCatalog } from "../sandbox-data";
 import type { TenantContext } from "../tenant";
 import { getWorkspace, requireApprovedQuote } from "../quote-service";
 import { QuotePdfDocument, type QuotePdfModel } from "./quote-document";
+import { renderSimpleQuotePdf } from "./simple-pdf";
 import { ApiError } from "../errors";
-import { appendAudit, getStore, idempotencyKey } from "../store";
+import { appendAudit, getStore, hydrateStore, persistStore, idempotencyKey } from "../store";
 import { newId } from "../ids";
+import { buildWhatsAppSummary } from "../whatsapp-summary";
 
 export async function renderApprovedQuotePdf(
   tenant: TenantContext,
   rfqId: string,
   idempotency: string,
 ): Promise<{ buffer: Buffer; filename: string; whatsapp_summary: string }> {
+  await hydrateStore(tenant.distributor_id);
   const cacheKey = idempotencyKey(tenant.distributor_id, `POST /api/rfqs/${rfqId}/export/pdf`, idempotency);
-  const cached = getStore().idempotency.get(cacheKey);
+  const cached = getStore(tenant.distributor_id).idempotency.get(cacheKey);
   if (cached && cached.body && typeof cached.body === "object" && "pdf_base64" in (cached.body as object)) {
     const body = cached.body as { pdf_base64: string; filename: string; whatsapp_summary: string };
     return {
@@ -24,27 +27,41 @@ export async function renderApprovedQuotePdf(
     };
   }
 
-  const stored = await requireApprovedQuote(tenant, rfqId);
+  await requireApprovedQuote(tenant, rfqId);
   const workspace = await getWorkspace(tenant, rfqId);
+  const stored = getStore(tenant.distributor_id).rfqs.get(rfqId);
+  if (!stored) {
+    throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
+  }
   const catalog = await loadSandboxCatalog();
   const model: QuotePdfModel = {
     distributor: catalog.distributor,
     customer: workspace.customer,
     quote: stored.quote,
     totals: workspace.totals,
-    lines: workspace.quote_lines,
+    lines: workspace.quote_lines.filter((line) => line.status_override !== "DISCARDED"),
     issuedAt: new Date().toLocaleString("es-MX", { timeZone: "America/Mexico_City" }),
   };
 
-  const buffer = await renderToBuffer(
-    createElement(QuotePdfDocument, { model }) as ReactElement<DocumentProps>,
-  );
+  let buffer: Buffer;
+  try {
+    const rendered = await renderToBuffer(
+      createElement(QuotePdfDocument, { model }) as ReactElement<DocumentProps>,
+    );
+    buffer = Buffer.from(rendered);
+  } catch {
+    buffer = renderSimpleQuotePdf(model);
+  }
+  if (!buffer || buffer.byteLength < 100 || buffer.subarray(0, 4).toString() !== "%PDF") {
+    buffer = renderSimpleQuotePdf(model);
+  }
   if (!buffer || buffer.byteLength < 100) {
     throw new ApiError(500, "PDF_RENDER_FAILED", "No se pudo generar el PDF");
   }
 
   const filename = `${stored.quote.folio}.pdf`;
   stored.quote = { ...stored.quote, pdf_url: `memory://${filename}` };
+  await persistStore(tenant.distributor_id);
   appendAudit({
     id: newId(),
     distributor_id: tenant.distributor_id,
@@ -56,8 +73,19 @@ export async function renderApprovedQuotePdf(
     created_at: new Date().toISOString(),
   });
 
-  const whatsapp_summary = workspace.whatsapp_summary ?? "";
-  getStore().idempotency.set(cacheKey, {
+  const refreshed = await getWorkspace(tenant, rfqId);
+  const whatsapp_summary =
+    refreshed.whatsapp_summary ??
+    buildWhatsAppSummary({
+      folio: stored.quote.folio,
+      distributorName: catalog.distributor.legal_name,
+      customerName: refreshed.customer?.legal_name ?? "Cliente",
+      quote: stored.quote,
+      totals: refreshed.totals,
+      lines: refreshed.quote_lines,
+      pdfAttached: true,
+    });
+  getStore(tenant.distributor_id).idempotency.set(cacheKey, {
     key: idempotency,
     distributor_id: tenant.distributor_id,
     route: `POST /api/rfqs/${rfqId}/export/pdf`,
@@ -69,6 +97,7 @@ export async function renderApprovedQuotePdf(
     },
     created_at: Date.now(),
   });
+  await persistStore(tenant.distributor_id);
 
   return { buffer: Buffer.from(buffer), filename, whatsapp_summary };
 }

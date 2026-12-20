@@ -142,10 +142,14 @@ describe("Won quotes and ERP Pedido export", () => {
       });
       version = patched.quote_version;
     }
-    const approved = await approveQuote(tenant, created.rfq.id, version, "approve-zero");
-    await expect(exportWonOrder(tenant, approved.rfq.id, "MICROSIP", "exp-zero")).rejects.toMatchObject({
+    await expect(approveQuote(tenant, created.rfq.id, version, "approve-zero")).rejects.toMatchObject({
       status: 422,
-      code: "NO_PRICED_LINES",
+      code: "APPROVAL_GATE_BLOCKED",
+    });
+    const workspace = await getWorkspace(tenant, created.rfq.id);
+    expect(workspace.approval_gates.find((gate) => gate.code === "NO_PRICED_LINES")?.blocked).toBe(true);
+    await expect(exportWonOrder(tenant, created.rfq.id, "MICROSIP", "exp-zero")).rejects.toMatchObject({
+      status: 422,
     });
   });
 

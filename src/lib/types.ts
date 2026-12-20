@@ -20,7 +20,7 @@ export const SANDBOX_REP_ID = "00000000-0000-4000-8000-000000000101";
 export const SANDBOX_SUPERVISOR_ID = "00000000-0000-4000-8000-000000000102";
 export const TENANT_B_ID = "00000000-0000-4000-8000-000000000099";
 
-export type LineStatusOverride = "ACTIVE" | "POR_COTIZAR";
+export type LineStatusOverride = "ACTIVE" | "POR_COTIZAR" | "DISCARDED";
 
 export type MarginReasonCode =
   | "COMPETITOR_MATCH"
@@ -51,7 +51,21 @@ export interface SkuView {
   mount?: string;
 }
 
-export interface WorkspaceQuoteLine extends QuoteLine {
+export interface CandidateAlternativeView {
+  erp_sku_id: string;
+  score: number;
+  reason: string;
+  erp_code?: string;
+  raw_description?: string;
+  canonical_brand?: string;
+  unit_net_price?: number;
+  qty_available_total?: number;
+  line_margin_pct?: number;
+  selling_uom?: string;
+}
+
+export interface WorkspaceQuoteLine extends Omit<QuoteLine, "candidate_alternatives"> {
+  candidate_alternatives: CandidateAlternativeView[];
   line_number: number;
   raw_text: string;
   requested_qty: number;
@@ -77,6 +91,9 @@ export interface WorkspaceQuoteLine extends QuoteLine {
   compatibility_notes: string | null;
   lock_reason: string | null;
   line_subtotal: number;
+  mount_warning: string | null;
+  discount_ceiling_pct: number;
+  allowed_uoms: string[];
 }
 
 export interface ApprovalGateResult {
@@ -86,7 +103,9 @@ export interface ApprovalGateResult {
     | "UNCONFIRMED_EQUIVALENT"
     | "EXPIRED_COPPER_TTL"
     | "BELOW_MARGIN_FLOOR"
-    | "INCOMPLETE_QUOTE_HEADER";
+    | "INCOMPLETE_QUOTE_HEADER"
+    | "NO_PRICED_LINES"
+    | "DISCOUNT_CEILING";
   blocked: boolean;
   message: string;
   line_ids: string[];
@@ -152,7 +171,10 @@ export interface PatchQuoteLineRequest {
   status_override?: LineStatusOverride;
   quoted_qty?: number;
   quoted_uom?: string;
+  requested_qty?: number;
+  requested_uom?: string;
   discount_pct?: number;
+  discard_line?: boolean;
   confirm_uom?: boolean;
   confirm_equivalent_nom_disclaimer?: boolean;
   confirm_stale_copper?: boolean;

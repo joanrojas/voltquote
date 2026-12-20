@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireIdentity } from "@cursor/identity";
 import { ApiError, errorEnvelope } from "./errors";
 import { resolveTenant, type TenantContext } from "./tenant";
+import { withDistributorStore } from "./store";
 import { actorFromIdentity, isHostedViewerMode, localDevActor } from "./viewer-identity";
 
 export async function withTenant(
@@ -13,12 +14,12 @@ export async function withTenant(
     if (identity instanceof Response) {
       if (!isHostedViewerMode()) {
         const ctx = await resolveTenant(localDevActor());
-        return await handler(ctx);
+        return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
       }
       return identity;
     }
     const ctx = await resolveTenant(actorFromIdentity(identity));
-    return await handler(ctx);
+    return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
   } catch (error) {
     return toErrorResponse(error);
   }

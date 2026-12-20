@@ -1,35 +1,49 @@
 import type { CanonicalCustomerRecord } from "@voltquote/schema";
 
+/**
+ * Sandbox discounts are calibrated against catalog cost ratios so clean lines
+ * stay above the margin floor (Green), while a dedicated trap customer still
+ * produces below-floor Red lines for supervisor PIN workflows.
+ *
+ * Cable cost ≈ 80% of list, min margin 12% → discount must stay ≤ ~9%.
+ * Breaker cost ≈ 72% of list, min margin 18% → discount must stay ≤ ~12%.
+ */
 export const CUSTOMER_TIERS = [
   {
     price_list_code: "TIER_MOSTRADOR",
     segment: "MOSTRADOR",
-    default_discount_pct: 5,
-    brand_discounts: { SCHNEIDER: 8, SIEMENS: 8, VIAKON: 4, CONDUMEX: 4 },
+    default_discount_pct: 4,
+    brand_discounts: { SCHNEIDER: 6, SIEMENS: 6, VIAKON: 3, CONDUMEX: 3 },
   },
   {
     price_list_code: "TIER_ELECTRICISTA",
     segment: "ELECTRICISTA",
-    default_discount_pct: 12,
-    brand_discounts: { SCHNEIDER: 18, SIEMENS: 16, VIAKON: 10, CONDUMEX: 10 },
+    default_discount_pct: 6,
+    brand_discounts: { SCHNEIDER: 8, SIEMENS: 8, VIAKON: 5, CONDUMEX: 5 },
   },
   {
     price_list_code: "TIER_CONTRATISTA",
     segment: "CONTRATISTA",
-    default_discount_pct: 18,
-    brand_discounts: { SCHNEIDER: 25, SIEMENS: 24, VIAKON: 14, CONDUMEX: 14 },
+    default_discount_pct: 8,
+    brand_discounts: { SCHNEIDER: 10, SIEMENS: 10, VIAKON: 6, CONDUMEX: 6 },
   },
   {
     price_list_code: "TIER_TABLERISTA_A",
     segment: "TABLERISTA",
-    default_discount_pct: 22,
-    brand_discounts: { SCHNEIDER: 32, SIEMENS: 30, ABB: 28, VIAKON: 16, CONDUMEX: 16 },
+    default_discount_pct: 8,
+    brand_discounts: { SCHNEIDER: 10, SIEMENS: 10, ABB: 10, VIAKON: 7, CONDUMEX: 7 },
   },
   {
     price_list_code: "TIER_INDUSTRIAL_MRO",
     segment: "INDUSTRIAL_MRO",
-    default_discount_pct: 20,
-    brand_discounts: { SCHNEIDER: 28, SIEMENS: 27, EATON: 22, VIAKON: 15, CONDUMEX: 15 },
+    default_discount_pct: 8,
+    brand_discounts: { SCHNEIDER: 10, SIEMENS: 10, EATON: 9, VIAKON: 6, CONDUMEX: 6 },
+  },
+  {
+    price_list_code: "TIER_TRAP_MARGIN",
+    segment: "TABLERISTA",
+    default_discount_pct: 28,
+    brand_discounts: { SCHNEIDER: 32, SIEMENS: 30, ABB: 28, VIAKON: 18, CONDUMEX: 18 },
   },
 ] as const;
 
@@ -42,6 +56,7 @@ const NAMES = [
   ["CLI-0612", "CONT880101GH4", "Contratistas MEP del Bajío", 2],
   ["CLI-0708", "TABL920404IJ5", "Tableros y Controles Regios", 3],
   ["CLI-0815", "ELEC770707KL6", "Instalaciones Eléctricas Vallejo", 1],
+  ["CLI-0900", "TRAP010101MN4", "Cuenta Precio Especial — trampa de margen", 5],
 ] as const;
 
 export function generateCustomers(): CanonicalCustomerRecord[] {

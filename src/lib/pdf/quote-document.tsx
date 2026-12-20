@@ -86,7 +86,9 @@ export function QuotePdfDocument({ model }: { model: QuotePdfModel }) {
           <Text style={{ width: "14%" }}>P. Neto</Text>
           <Text style={{ width: "18%" }}>Importe</Text>
         </View>
-        {model.lines.map((line) => (
+        {model.lines
+          .filter((line) => line.status_override !== "DISCARDED")
+          .map((line) => (
           <View key={line.id} style={styles.row} wrap={false}>
             <Text style={{ width: "6%" }}>{line.line_number}</Text>
             <Text style={{ width: "16%" }}>{line.sku?.erp_code ?? "—"}</Text>

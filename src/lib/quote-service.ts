@@ -14,10 +14,10 @@ import type {
 } from "@voltquote/schema";
 import { IVA_RATE, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { extractExcelBom, extractWhatsAppLines } from "@voltquote/ai-matching";
-import { canSendQuote, DiscountCeilingError, assertDiscountWithinCeiling } from "@voltquote/pricing";
+import { canSendQuote, DiscountCeilingError, assertDiscountWithinCeiling, discountCeilingPct } from "@voltquote/pricing";
 import { evaluateApprovalGates, gatesAreClear } from "./approval-gates";
 import { ApiError } from "./errors";
-import { newId } from "./ids";
+import { goldenLineId, goldenQuoteId, goldenRfqId, newId } from "./ids";
 import { pesosToCentavos } from "./money";
 import {
   aggregateActiveLines,
@@ -38,9 +38,11 @@ import {
   boundIdempotencyRecords,
   boundStoredQuotes,
   getStore,
+  hydrateStore,
   idempotencyKey,
   listAudit,
   nextFolio,
+  persistStore,
 } from "./store";
 import { assertUploadBuffersWithinCap } from "./upload-limits";
 import type { TenantContext } from "./tenant";
@@ -81,6 +83,83 @@ function pinsMatch(provided: string | undefined, expected: string): boolean {
   const right = Buffer.from(expected);
   if (left.length !== right.length) return false;
   return timingSafeEqual(left, right);
+}
+
+function isLiveLine(line: WorkspaceQuoteLine): boolean {
+  return line.status_override !== "POR_COTIZAR" && line.status_override !== "DISCARDED";
+}
+
+function allowedUomsForSku(sku: { selling_uom: string; base_uom?: string } | null): string[] {
+  if (!sku) return ["PZA", "M", "RLL100", "CAR1000", "CJA10", "TRM3M"];
+  const set = new Set<string>([sku.selling_uom]);
+  if (sku.base_uom) set.add(sku.base_uom);
+  if (sku.selling_uom === "RLL100" || sku.base_uom === "M") {
+    set.add("M");
+    set.add("RLL100");
+  }
+  return [...set];
+}
+
+export function detectMountWarning(raw: string): string | null {
+  const text = raw.toUpperCase();
+  const families: string[] = [];
+  if (/\bQO\b/.test(text) || /SQUARE\s*D/.test(text) || /\bQOD\b/.test(text)) families.push("QO");
+  if (/\bQP\b/.test(text) || (/\bSIEMENS\b/.test(text) && /\b(QP|PASTILLA|INT)/.test(text))) families.push("QP");
+  if (/\bSH200\b/.test(text) || (/\bABB\b/.test(text) && /\b(PASTILLA|BREAKER|INT)/.test(text))) families.push("DIN");
+  if (/\bBR\b/.test(text) && /\bEATON\b/.test(text)) families.push("BR");
+  const unique = [...new Set(families)];
+  if (unique.includes("QO") && unique.includes("QP")) return "Incompatibilidad de montaje: QO ≠ QP";
+  if (unique.includes("QO") && unique.includes("DIN")) return "Incompatibilidad de montaje: QO ≠ SH200";
+  if (unique.includes("QO") && unique.includes("BR")) return "Incompatibilidad de montaje: QO ≠ BR";
+  if (unique.length >= 2) return `Incompatibilidad de montaje: ${unique.join(" ≠ ")}`;
+  return null;
+}
+
+function enrichCandidates(
+  catalog: SandboxCatalog,
+  customer: CanonicalCustomerRecord,
+  candidates: Array<{ erp_sku_id: string; score: number; reason: string }>,
+  requested_qty: number,
+  requested_uom: string,
+): WorkspaceQuoteLine["candidate_alternatives"] {
+  return candidates.map((candidate) => {
+    const sku = catalog.skuById.get(candidate.erp_sku_id);
+    const price = catalog.priceBySku.get(candidate.erp_sku_id);
+    if (!sku || !price) return candidate;
+    try {
+      const priced = priceMatchedLine(
+        {
+          sku,
+          price,
+          customer,
+          stock: catalog.stockBySku.get(candidate.erp_sku_id) ?? [],
+          requested_qty,
+          requested_uom,
+          category: sku.category,
+          match_confidence: candidate.score,
+          match_type: "EXACT",
+        },
+        pricingContext(catalog.distributor.fx_usd_mxn, catalog.distributor.copper_ttl_hours),
+      );
+      return {
+        ...candidate,
+        erp_code: sku.erp_code,
+        raw_description: sku.raw_description,
+        canonical_brand: sku.canonical_brand,
+        unit_net_price: priced.unit_net_price,
+        qty_available_total: priced.qty_available_total,
+        line_margin_pct: priced.line_margin_pct,
+        selling_uom: sku.selling_uom,
+      };
+    } catch {
+      return {
+        ...candidate,
+        erp_code: sku.erp_code,
+        raw_description: sku.raw_description,
+        canonical_brand: sku.canonical_brand,
+      };
+    }
+  });
 }
 
 function customerIdFor(erpId: string): string {
@@ -197,6 +276,9 @@ function unmatchedLine(args: {
     compatibility_notes: null,
     lock_reason: "SKU no identificado",
     line_subtotal: 0,
+    mount_warning: detectMountWarning(args.rfqLine.raw_text),
+    discount_ceiling_pct: 0,
+    allowed_uoms: allowedUomsForSku(null),
   };
 }
 
@@ -280,7 +362,13 @@ function priceRfqLine(args: {
     line_total: priced.line_subtotal,
     line_margin_pct: priced.line_margin_pct,
     match_confidence: args.match_confidence ?? 0.95,
-    candidate_alternatives: args.candidates ?? preserve.candidate_alternatives ?? [],
+    candidate_alternatives: enrichCandidates(
+      catalog,
+      customer,
+      args.candidates ?? preserve.candidate_alternatives ?? [],
+      args.requested_qty,
+      args.requested_uom,
+    ),
     line_number: rfqLine.line_number,
     raw_text: rfqLine.raw_text,
     requested_qty: args.requested_qty,
@@ -306,12 +394,15 @@ function priceRfqLine(args: {
     compatibility_notes: args.match_type === "EQUIVALENT" ? eq.compatibility_notes : null,
     lock_reason: priced.lock_reason,
     line_subtotal: priced.line_subtotal,
+    mount_warning: detectMountWarning(rfqLine.raw_text),
+    discount_ceiling_pct: discountCeilingPct(customer, sku.brand_raw),
+    allowed_uoms: allowedUomsForSku(sku),
   };
 }
 
 function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
   const ctx = pricingContext(catalog.distributor.fx_usd_mxn, catalog.distributor.copper_ttl_hours);
-  const active = stored.quote_lines.filter((line) => line.status_override !== "POR_COTIZAR" && line.matched_sku_id);
+  const active = stored.quote_lines.filter((line) => isLiveLine(line) && line.matched_sku_id);
   const pricedLike = active.map((line) => ({
     erp_sku_id: line.matched_sku_id!,
     currency_original: "MXN" as const,
@@ -339,7 +430,7 @@ function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
     uom_error: null,
   }));
   const totals = aggregateActiveLines(pricedLike, ctx);
-  const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "POR_COTIZAR");
+  const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "DISCARDED");
   stored.quote = {
     ...stored.quote,
     subtotal: totals.subtotal,
@@ -353,8 +444,8 @@ function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
 }
 
 function totalsView(stored: StoredRfq): QuoteTotalsView {
-  const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "POR_COTIZAR");
-  const hasEq = stored.quote_lines.some((l) => l.match_type === "EQUIVALENT" && l.status_override !== "POR_COTIZAR");
+  const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "DISCARDED");
+  const hasEq = stored.quote_lines.some((l) => l.match_type === "EQUIVALENT" && isLiveLine(l));
   return {
     currency: stored.quote.currency,
     fx_rate_applied: stored.quote.fx_rate_applied.toFixed(4),
@@ -373,10 +464,11 @@ function totalsView(stored: StoredRfq): QuoteTotalsView {
 }
 
 function trafficCounts(lines: WorkspaceQuoteLine[]) {
+  const live = lines.filter(isLiveLine);
   return {
-    red: lines.filter((l) => l.traffic_light === "RED" && l.status_override !== "POR_COTIZAR").length,
-    yellow: lines.filter((l) => l.traffic_light === "YELLOW").length,
-    green: lines.filter((l) => l.traffic_light === "GREEN").length,
+    red: live.filter((l) => l.traffic_light === "RED").length,
+    yellow: live.filter((l) => l.traffic_light === "YELLOW").length,
+    green: live.filter((l) => l.traffic_light === "GREEN").length,
   };
 }
 
@@ -438,13 +530,14 @@ function matchAndPriceLines(args: {
     parsed_qty: number | null;
     parsed_uom: string | null;
   }>;
+  golden_rfq_id?: string | null;
 }): { rfq_lines: RfqLine[]; quote_lines: WorkspaceQuoteLine[] } {
   const rfq_lines: RfqLine[] = [];
   const quote_lines: WorkspaceQuoteLine[] = [];
 
   for (const item of args.extracted) {
     const rfqLine: RfqLine = {
-      id: newId(),
+      id: args.golden_rfq_id ? goldenLineId(args.golden_rfq_id, item.line_number, "rfq") : newId(),
       rfq_id: args.rfqId,
       line_number: item.line_number,
       raw_text: item.raw_text,
@@ -461,11 +554,17 @@ function matchAndPriceLines(args: {
     });
     const qty = item.parsed_qty ?? match.parsed.qty ?? 1;
     const uom = item.parsed_uom ?? match.parsed.uom ?? match.top?.sku.selling_uom ?? "PZA";
-    const candidates = match.candidates.map((c) => ({
-      erp_sku_id: c.sku.erp_sku_id,
-      score: Math.max(0, Math.min(1, c.score)),
-      reason: c.reason,
-    }));
+    const candidates = enrichCandidates(
+      args.catalog,
+      args.customer,
+      match.candidates.map((c) => ({
+        erp_sku_id: c.sku.erp_sku_id,
+        score: Math.max(0, Math.min(1, c.score)),
+        reason: c.reason,
+      })),
+      qty,
+      uom,
+    );
 
     if (!match.top || match.match_type === "UNMATCHED") {
       const unmatched = unmatchedLine({
@@ -475,26 +574,27 @@ function matchAndPriceLines(args: {
         requested_uom: uom,
       });
       unmatched.candidate_alternatives = candidates;
+      if (args.golden_rfq_id) unmatched.id = goldenLineId(args.golden_rfq_id, item.line_number, "quote");
       quote_lines.push(unmatched);
       continue;
     }
 
-    quote_lines.push(
-      priceRfqLine({
-        catalog: args.catalog,
-        customer: args.customer,
-        quoteId: args.quoteId,
-        rfqLine,
-        requested_qty: qty,
-        requested_uom: uom,
-        matched_sku_id: match.top.sku.erp_sku_id,
-        match_type: match.match_type,
-        match_confidence: Math.max(0, Math.min(1, match.top.score)),
-        extra_flags: match.extra_flags,
-        candidates,
-        ai_original_sku_id: match.top.sku.erp_sku_id,
-      }),
-    );
+    const priced = priceRfqLine({
+      catalog: args.catalog,
+      customer: args.customer,
+      quoteId: args.quoteId,
+      rfqLine,
+      requested_qty: qty,
+      requested_uom: uom,
+      matched_sku_id: match.top.sku.erp_sku_id,
+      match_type: match.match_type,
+      match_confidence: Math.max(0, Math.min(1, match.top.score)),
+      extra_flags: match.extra_flags,
+      candidates,
+      ai_original_sku_id: match.top.sku.erp_sku_id,
+    });
+    if (args.golden_rfq_id) priced.id = goldenLineId(args.golden_rfq_id, item.line_number, "quote");
+    quote_lines.push(priced);
   }
 
   return { rfq_lines, quote_lines };
@@ -517,15 +617,19 @@ async function persistNewRfq(args: {
   source_preview: SourcePreview;
   title: string | null;
   golden_rfq_id: string | null;
+  rfq_id?: string;
+  quote_id?: string;
+  folio?: string;
 }): Promise<StoredRfq> {
-  const rfqId = newId();
-  const quoteId = newId();
+  const rfqId = args.rfq_id ?? (args.golden_rfq_id ? goldenRfqId(args.golden_rfq_id) : newId());
+  const quoteId = args.quote_id ?? (args.golden_rfq_id ? goldenQuoteId(args.golden_rfq_id) : newId());
   const { rfq_lines, quote_lines } = matchAndPriceLines({
     catalog: args.catalog,
     customer: args.customer,
     rfqId,
     quoteId,
     extracted: args.extracted,
+    golden_rfq_id: args.golden_rfq_id,
   });
 
   const rfq: Rfq = {
@@ -544,7 +648,7 @@ async function persistNewRfq(args: {
     id: quoteId,
     distributor_id: args.tenant.distributor_id,
     rfq_id: rfqId,
-    folio: nextFolio(),
+    folio: args.folio ?? nextFolio(),
     version: 1,
     currency: "MXN",
     fx_rate_applied: args.catalog.distributor.fx_usd_mxn,
@@ -571,20 +675,28 @@ async function persistNewRfq(args: {
     source_preview: args.source_preview,
   };
   recomputeQuote(stored, args.catalog);
-  getStore().rfqs.set(rfqId, stored);
-  if (args.golden_rfq_id) getStore().goldenIndex.set(args.golden_rfq_id, rfqId);
-  boundStoredQuotes();
+  getStore(args.tenant.distributor_id).rfqs.set(rfqId, stored);
+  if (args.golden_rfq_id) getStore(args.tenant.distributor_id).goldenIndex.set(args.golden_rfq_id, rfqId);
+  boundStoredQuotes(args.tenant.distributor_id);
+  await persistStore(args.tenant.distributor_id);
   return stored;
 }
 
 export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
+  await hydrateStore(tenant.distributor_id);
   if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return;
-  const store = getStore();
-  if (store.seeded) return;
+  const store = getStore(tenant.distributor_id);
+  if (store.seeded && store.rfqs.size > 0) return;
   const catalog = await loadSandboxCatalog();
   const customer = catalog.customerByErpId.get("CLI-0482")!;
+  let folioIndex = 0;
   for (const golden of catalog.goldens) {
-    if (store.goldenIndex.has(golden.id)) continue;
+    folioIndex += 1;
+    const deterministicId = goldenRfqId(golden.id);
+    if (store.rfqs.has(deterministicId) || store.goldenIndex.has(golden.id)) {
+      store.goldenIndex.set(golden.id, deterministicId);
+      continue;
+    }
     const extracted =
       golden.source_kind === "EXCEL" && golden.excel_path
         ? await extractExcelBom(resolveInside(catalog.dataDir, golden.excel_path))
@@ -612,9 +724,14 @@ export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
       source_preview: preview,
       title: golden.title,
       golden_rfq_id: golden.id,
+      rfq_id: deterministicId,
+      quote_id: goldenQuoteId(golden.id),
+      folio: `COT-2026-${String(folioIndex).padStart(4, "0")}`,
     });
   }
+  store.folioSeq = Math.max(store.folioSeq, catalog.goldens.length + 1);
   store.seeded = true;
+  await persistStore(tenant.distributor_id);
 }
 
 export async function listRfqs(
@@ -624,7 +741,7 @@ export async function listRfqs(
   await ensureSeededInbox(tenant);
   const catalog = await loadSandboxCatalog();
   const items: RfqListItem[] = [];
-  for (const stored of getStore().rfqs.values()) {
+  for (const stored of getStore(tenant.distributor_id).rfqs.values()) {
     if (stored.rfq.distributor_id !== tenant.distributor_id) continue;
     if (query.status && stored.rfq.status !== query.status) continue;
     if (query.channel && stored.rfq.channel !== query.channel) continue;
@@ -649,7 +766,7 @@ export async function listRfqs(
 
 export async function getWorkspace(tenant: TenantContext, rfqId: string): Promise<RfqWorkspaceResponse> {
   await ensureSeededInbox(tenant);
-  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   const catalog = await loadSandboxCatalog();
   const customer = resolveCustomer(catalog, stored.rfq.customer_id);
   const gates = evaluateApprovalGates(stored.quote, stored.quote_lines, catalog.distributor, tenant.user);
@@ -663,6 +780,7 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
           quote: stored.quote,
           totals,
           lines: stored.quote_lines,
+          pdfAttached: Boolean(stored.quote.pdf_url),
         })
       : null;
 
@@ -725,6 +843,7 @@ export async function createRfq(
   },
   idempotency: string,
 ): Promise<RfqWorkspaceResponse> {
+  await hydrateStore(tenant.distributor_id);
   const cached = readIdempotent(tenant.distributor_id, "POST /api/rfqs", idempotency);
   if (cached) return cached as RfqWorkspaceResponse;
 
@@ -736,10 +855,10 @@ export async function createRfq(
   await ensureSeededInbox(tenant);
 
   if (input.golden_rfq_id) {
-    const existingId = getStore().goldenIndex.get(input.golden_rfq_id);
+    const existingId = getStore(tenant.distributor_id).goldenIndex.get(input.golden_rfq_id);
     if (existingId) {
-      getStore().rfqs.delete(existingId);
-      getStore().goldenIndex.delete(input.golden_rfq_id);
+      getStore(tenant.distributor_id).rfqs.delete(existingId);
+      getStore(tenant.distributor_id).goldenIndex.delete(input.golden_rfq_id);
     }
   }
 
@@ -749,10 +868,21 @@ export async function createRfq(
   if (input.golden_rfq_id) {
     const golden = catalog.goldens.find((g) => g.id === input.golden_rfq_id);
     if (!golden) throw new ApiError(404, "NOT_FOUND", "Golden RFQ no encontrada");
-    const extracted =
+    const extractedRaw =
       golden.source_kind === "EXCEL" && golden.excel_path
         ? await extractExcelBom(resolveInside(catalog.dataDir, golden.excel_path))
         : extractWhatsAppLines(golden.raw_message ?? "");
+    const extracted =
+      extractedRaw.length > 0
+        ? extractedRaw
+        : golden.lines.map((line) => ({
+            line_number: line.line_number,
+            raw_text: line.raw_text,
+            source_ref: { message_line: line.line_number },
+            parsed_qty: line.requested_qty,
+            parsed_uom: line.requested_uom,
+          }));
+    const folioIndex = catalog.goldens.findIndex((g) => g.id === golden.id) + 1;
     const stored = await persistNewRfq({
       catalog,
       tenant,
@@ -764,9 +894,13 @@ export async function createRfq(
       source_preview: await sourcePreviewFromGolden(catalog, golden),
       title: golden.title,
       golden_rfq_id: golden.id,
+      rfq_id: goldenRfqId(golden.id),
+      quote_id: goldenQuoteId(golden.id),
+      folio: `COT-2026-${String(folioIndex).padStart(4, "0")}`,
     });
     const workspace = await getWorkspace(tenant, stored.rfq.id);
     writeIdempotent(tenant.distributor_id, "POST /api/rfqs", idempotency, 201, workspace);
+    await persistStore(tenant.distributor_id);
     return workspace;
   }
 
@@ -854,18 +988,19 @@ export async function createRfq(
   });
   const workspace = await getWorkspace(tenant, stored.rfq.id);
   writeIdempotent(tenant.distributor_id, "POST /api/rfqs", idempotency, 201, workspace);
+  await persistStore(tenant.distributor_id);
   return workspace;
 }
 
 function readIdempotent(distributorId: string, route: string, key: string): unknown | null {
-  const rec = getStore().idempotency.get(idempotencyKey(distributorId, route, key));
+  const rec = getStore(distributorId).idempotency.get(idempotencyKey(distributorId, route, key));
   if (!rec) return null;
   if (Date.now() - rec.created_at > 24 * 3_600_000) return null;
   return rec.body;
 }
 
 function writeIdempotent(distributorId: string, route: string, key: string, status: number, body: unknown) {
-  getStore().idempotency.set(idempotencyKey(distributorId, route, key), {
+  getStore(distributorId).idempotency.set(idempotencyKey(distributorId, route, key), {
     key,
     distributor_id: distributorId,
     route,
@@ -929,7 +1064,9 @@ export async function patchQuoteLine(
   lineId: string,
   body: PatchQuoteLineRequest,
 ) {
-  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  await hydrateStore(tenant.distributor_id);
+  await ensureSeededInbox(tenant);
+  const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   requireDraft(stored);
   assertVersion(stored, body.expected_quote_version);
   const catalog = await loadSandboxCatalog();
@@ -942,7 +1079,8 @@ export async function patchQuoteLine(
   const rfqLine = stored.rfq_lines.find((l) => l.id === current.rfq_line_id)!;
   const before = { ...current };
 
-  if (body.status_override) current.status_override = body.status_override;
+  if (body.discard_line) current.status_override = "DISCARDED";
+  else if (body.status_override) current.status_override = body.status_override;
 
   const nextSku = body.matched_sku_id === undefined ? current.matched_sku_id : body.matched_sku_id;
   const nextMatchType: MatchType =
@@ -968,11 +1106,22 @@ export async function patchQuoteLine(
     }
   }
 
-  const requested_qty = body.quoted_qty ?? current.requested_qty;
-  const requested_uom = body.quoted_uom ?? current.requested_uom;
+  const requested_qty = body.requested_qty ?? body.quoted_qty ?? current.requested_qty;
+  const requested_uom = body.requested_uom ?? body.quoted_uom ?? current.requested_uom;
+  if (!Number.isFinite(requested_qty) || requested_qty <= 0) {
+    throw new ApiError(400, "VALIDATION_ERROR", "La cantidad debe ser un número mayor a cero");
+  }
   const discount = body.discount_pct ?? current.discount_pct;
   if (body.discount_pct !== undefined) {
     assertRequestedDiscount(customer, body.discount_pct, tenant);
+  }
+  if (body.requested_uom || body.quoted_uom) {
+    const skuForUom = nextSku ? catalog.skuById.get(nextSku) : null;
+    const allowed = allowedUomsForSku(skuForUom ?? null);
+    const wanted = (body.requested_uom ?? body.quoted_uom ?? "").toUpperCase();
+    if (wanted && skuForUom && !allowed.includes(wanted) && !allowed.includes(requested_uom)) {
+      throw new ApiError(422, "VALIDATION_ERROR", `UoM ${wanted} no es válida para este SKU`);
+    }
   }
 
   let updated = priceRfqLine({
@@ -1052,32 +1201,39 @@ export async function patchQuoteLine(
   recomputeQuote(stored, catalog);
 
   const gates = evaluateApprovalGates(stored.quote, stored.quote_lines, catalog.distributor, tenant.user);
+  await persistStore(tenant.distributor_id);
   return {
     quote_version: stored.quote.version,
     quote_totals: totalsView(stored),
     updated_line: updated,
     approval_gates: gates,
+    traffic: trafficCounts(stored.quote_lines),
   };
 }
 
 export async function bulkApproveGreen(tenant: TenantContext, rfqId: string, expectedVersion: number) {
-  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  await hydrateStore(tenant.distributor_id);
+  await ensureSeededInbox(tenant);
+  const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   requireDraft(stored);
   assertVersion(stored, expectedVersion);
   const approved: string[] = [];
   for (const line of stored.quote_lines) {
-    if (line.traffic_light === "GREEN" && line.status_override !== "POR_COTIZAR") {
+    if (line.traffic_light === "GREEN" && isLiveLine(line)) {
       line.green_confirmed_by_user_id = tenant.user.id;
       approved.push(line.id);
     }
   }
   bumpVersion(stored);
   audit(tenant, "BULK_APPROVE_GREEN", stored.quote.id, { line_ids: approved, count: approved.length });
+  await persistStore(tenant.distributor_id);
   return getWorkspace(tenant, rfqId);
 }
 
 export async function repriceQuote(tenant: TenantContext, rfqId: string, expectedVersion: number) {
-  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  await hydrateStore(tenant.distributor_id);
+  await ensureSeededInbox(tenant);
+  const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   requireDraft(stored);
   assertVersion(stored, expectedVersion);
   const catalog = await loadSandboxCatalog();
@@ -1106,6 +1262,7 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
   bumpVersion(stored);
   recomputeQuote(stored, catalog);
   audit(tenant, "REPRICE_QUOTE", stored.quote.id, { version: stored.quote.version });
+  await persistStore(tenant.distributor_id);
   return getWorkspace(tenant, rfqId);
 }
 
@@ -1115,10 +1272,12 @@ export async function approveQuote(
   expectedVersion: number,
   idempotency: string,
 ) {
+  await hydrateStore(tenant.distributor_id);
+  await ensureSeededInbox(tenant);
   const cached = readIdempotent(tenant.distributor_id, `POST /api/rfqs/${rfqId}/approve`, idempotency);
   if (cached) return cached;
 
-  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   if (stored.quote.status === "APPROVED") {
     const workspace = await getWorkspace(tenant, rfqId);
     writeIdempotent(tenant.distributor_id, `POST /api/rfqs/${rfqId}/approve`, idempotency, 200, workspace);
@@ -1138,7 +1297,7 @@ export async function approveQuote(
     status: "APPROVED",
     approved_by_user_id: tenant.user.id,
     lines: stored.quote_lines
-      .filter((l) => l.status_override !== "POR_COTIZAR")
+      .filter((l) => isLiveLine(l))
       .map((l) => ({
         traffic_light:
           l.flags.includes("BELOW_MARGIN_FLOOR") && l.margin_approved_by_user_id ? "YELLOW" : l.traffic_light,
@@ -1161,27 +1320,65 @@ export async function approveQuote(
     approved_by_user_id: tenant.user.id,
     grand_total: stored.quote.grand_total,
   });
+  await persistStore(tenant.distributor_id);
   const workspace = await getWorkspace(tenant, rfqId);
   writeIdempotent(tenant.distributor_id, `POST /api/rfqs/${rfqId}/approve`, idempotency, 200, workspace);
+  await persistStore(tenant.distributor_id);
   return workspace;
+}
+
+const SEARCH_ALIASES: Record<string, string[]> = {
+  roj: ["rj", "rojo"],
+  rojo: ["rj", "roj"],
+  rj: ["rojo", "roj"],
+  ng: ["negro"],
+  negro: ["ng"],
+  bl: ["blanco"],
+  blanco: ["bl"],
+  thw: ["thwls", "thw-ls", "thw2ls"],
+  cable: ["cab"],
+  cab: ["cable"],
+};
+
+function searchTokens(q: string): string[] {
+  return q
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .split(/[^a-z0-9/]+/i)
+    .map((t) => t.trim())
+    .filter((t) => t.length > 0);
+}
+
+function tokenHits(blob: string, token: string): boolean {
+  if (blob.includes(token)) return true;
+  return (SEARCH_ALIASES[token] ?? []).some((alias) => blob.includes(alias));
 }
 
 export async function searchCatalog(tenant: TenantContext, q: string) {
   if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return [];
   const catalog = await loadSandboxCatalog();
-  const needle = q.trim().toLowerCase();
+  const tokens = searchTokens(q);
   const hits = catalog.skus
     .filter((sku) => {
-      if (!needle) return true;
-      const blob = `${sku.erp_code} ${sku.manufacturer_part_number} ${sku.raw_description} ${sku.canonical_brand}`.toLowerCase();
-      return blob.includes(needle);
+      if (tokens.length === 0) return true;
+      const blob =
+        `${sku.erp_sku_id} ${sku.erp_code} ${sku.manufacturer_part_number} ${sku.raw_description} ${sku.canonical_brand} ${sku.brand_raw} ${sku.selling_uom} ${JSON.stringify(sku.structured_specs)}`.toLowerCase();
+      return tokens.every((token) => tokenHits(blob, token));
     })
     .slice(0, 20)
-    .map((sku) => ({
-      ...skuView(catalog, sku.erp_sku_id)!,
-      stock: catalog.stockBySku.get(sku.erp_sku_id) ?? [],
-      price: catalog.priceBySku.get(sku.erp_sku_id) ?? null,
-    }));
+    .map((sku) => {
+      const stock = catalog.stockBySku.get(sku.erp_sku_id) ?? [];
+      const price = catalog.priceBySku.get(sku.erp_sku_id) ?? null;
+      return {
+        ...skuView(catalog, sku.erp_sku_id)!,
+        stock,
+        price,
+        qty_available_total: stock.reduce((acc, row) => acc + row.qty_available, 0),
+        list_price: price?.list_price ?? null,
+        currency: price?.currency ?? "MXN",
+      };
+    });
   return hits;
 }
 
@@ -1225,7 +1422,9 @@ function audit(
 }
 
 export async function requireApprovedQuote(tenant: TenantContext, rfqId: string): Promise<StoredRfq> {
-  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  await hydrateStore(tenant.distributor_id);
+  await ensureSeededInbox(tenant);
+  const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   if (stored.quote.status !== "APPROVED" && stored.quote.status !== "SENT" && stored.quote.status !== "WON") {
     throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "Exportar requiere cotización APPROVED");
   }

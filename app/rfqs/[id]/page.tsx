@@ -24,7 +24,14 @@ export default function ReviewWorkspacePage() {
   const [pin, setPin] = useState("");
   const [reason, setReason] = useState("COMPETITOR_MATCH");
   const [busyLine, setBusyLine] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
+  const [debouncedQ, setDebouncedQ] = useState("");
   const dragRef = useRef(false);
+
+  const session = useQuery({
+    queryKey: ["session"],
+    queryFn: () => api<{ sandbox_mode: boolean }>("/api/session"),
+  });
 
   const workspace = useQuery({
     queryKey: ["rfq", rfqId],
@@ -34,9 +41,10 @@ export default function ReviewWorkspacePage() {
   const data = workspace.data;
   const lines = data?.quote_lines ?? [];
   const visible = useMemo(() => {
-    if (lane === "ALL") return lines;
-    if (lane === "POR_COTIZAR") return lines.filter((l) => l.status_override === "POR_COTIZAR");
-    return lines.filter((l) => l.traffic_light === lane && l.status_override !== "POR_COTIZAR");
+    const visibleLines = lines.filter((l) => l.status_override !== "DISCARDED");
+    if (lane === "ALL") return visibleLines;
+    if (lane === "POR_COTIZAR") return visibleLines.filter((l) => l.status_override === "POR_COTIZAR");
+    return visibleLines.filter((l) => l.traffic_light === lane && l.status_override !== "POR_COTIZAR");
   }, [lane, lines]);
 
   const active = lines.find((l) => l.id === activeId) ?? visible[0] ?? null;
@@ -61,11 +69,13 @@ export default function ReviewWorkspacePage() {
       });
     },
     onSuccess: async () => {
+      setToast({ kind: "ok", text: "Línea actualizada" });
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
       setBusyLine(null);
     },
     onError: async (error: Error & { status?: number }) => {
       setBusyLine(null);
+      setToast({ kind: "error", text: error.message || "No se pudo actualizar la línea" });
       if (error.status === 409) await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
     },
   });
@@ -78,7 +88,11 @@ export default function ReviewWorkspacePage() {
         body: JSON.stringify({ expected_quote_version: data.quote.version }),
       });
     },
-    onSuccess: async () => queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] }),
+    onSuccess: async () => {
+      setToast({ kind: "ok", text: "Líneas verdes aprobadas" });
+      await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
+    },
+    onError: (error: Error) => setToast({ kind: "error", text: error.message }),
   });
 
   const approve = useMutation({
@@ -91,16 +105,31 @@ export default function ReviewWorkspacePage() {
       });
     },
     onSuccess: async () => {
+      setToast({ kind: "ok", text: "Cotización aprobada" });
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
       router.push(`/rfqs/${rfqId}/preview`);
     },
+    onError: (error: Error) => setToast({ kind: "error", text: error.message }),
   });
 
+  useEffect(() => {
+    const handle = window.setTimeout(() => setDebouncedQ(catalogQ), 200);
+    return () => window.clearTimeout(handle);
+  }, [catalogQ]);
+
   const catalog = useQuery({
-    queryKey: ["catalog", catalogQ],
-    queryFn: () => api<{ items: Array<{ erp_sku_id: string; raw_description: string; erp_code: string }> }>(
-      `/api/catalog/search?q=${encodeURIComponent(catalogQ)}`,
-    ),
+    queryKey: ["catalog", debouncedQ],
+    queryFn: () =>
+      api<{
+        items: Array<{
+          erp_sku_id: string;
+          raw_description: string;
+          erp_code: string;
+          canonical_brand: string;
+          list_price: number | null;
+          qty_available_total: number;
+        }>;
+      }>(`/api/catalog/search?q=${encodeURIComponent(debouncedQ)}`),
     enabled: drawerOpen && drawerTab === "catalog",
   });
 
@@ -153,8 +182,15 @@ export default function ReviewWorkspacePage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [active, bulkGreen, move, patch]);
 
-  if (workspace.isLoading || !data) {
+  if (workspace.isLoading) {
     return <main className="p-6 text-slate-600">Cargando workspace…</main>;
+  }
+  if (workspace.error || !data) {
+    return (
+      <main className="p-6 text-rose-700">
+        {(workspace.error as Error | undefined)?.message ?? "RFQ no encontrada"}
+      </main>
+    );
   }
 
   const blocked = data.approval_gates.filter((g) => g.blocked);
@@ -173,9 +209,9 @@ export default function ReviewWorkspacePage() {
           {data.quote.currency} · TC USD ${data.totals.fx_rate_applied}
         </span>
         <span>
-          🔴 {data.quote_lines.filter((l) => l.traffic_light === "RED").length} 🟡{" "}
-          {data.quote_lines.filter((l) => l.traffic_light === "YELLOW").length} 🟢{" "}
-          {data.quote_lines.filter((l) => l.traffic_light === "GREEN").length}
+          🔴 {data.quote_lines.filter((l) => l.traffic_light === "RED" && l.status_override === "ACTIVE").length} 🟡{" "}
+          {data.quote_lines.filter((l) => l.traffic_light === "YELLOW" && l.status_override === "ACTIVE").length} 🟢{" "}
+          {data.quote_lines.filter((l) => l.traffic_light === "GREEN" && l.status_override === "ACTIVE").length}
         </span>
         <span className="ml-auto font-medium">
           {formatMxn(data.totals.subtotal)} + IVA {formatMxn(data.totals.iva_amount)} ={" "}
@@ -187,7 +223,7 @@ export default function ReviewWorkspacePage() {
           onClick={() => bulkGreen.mutate()}
           disabled={bulkGreen.isPending || data.quote_lines.every((l) => l.traffic_light !== "GREEN")}
         >
-          Aprobar Verdes (Cmd+Enter)
+          {bulkGreen.isPending ? "Aprobando verdes…" : "Aprobar Verdes (Cmd+Enter)"}
         </button>
         <button
           className="rounded bg-ink-950 px-3 py-1 text-white disabled:opacity-40"
@@ -195,7 +231,7 @@ export default function ReviewWorkspacePage() {
           title={blocked.map((g) => g.message).join(" · ")}
           onClick={() => approve.mutate()}
         >
-          Aprobar y Generar Cotización
+          {approve.isPending ? "Aprobando…" : "Aprobar y Generar Cotización"}
         </button>
         <Link className="text-sm underline" href={`/rfqs/${rfqId}/preview`}>
           Vista previa
@@ -205,6 +241,15 @@ export default function ReviewWorkspacePage() {
       {blocked.length > 0 ? (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-950">
           Bloqueos: {blocked.map((g) => g.message).join(" · ")}
+        </div>
+      ) : null}
+      {toast ? (
+        <div
+          className={`border-b px-4 py-2 text-xs ${
+            toast.kind === "error" ? "border-rose-200 bg-rose-50 text-rose-800" : "border-emerald-200 bg-emerald-50 text-emerald-900"
+          }`}
+        >
+          {toast.text}
         </div>
       ) : null}
       {approve.error ? (
@@ -245,10 +290,10 @@ export default function ReviewWorkspacePage() {
           <div className="flex gap-2 border-b border-slate-200 bg-white px-3 py-2 text-xs">
             {(
               [
-                ["ALL", `Todas (${lines.length})`],
-                ["RED", `Rojas (${lines.filter((l) => l.traffic_light === "RED").length})`],
-                ["YELLOW", `Amarillas (${lines.filter((l) => l.traffic_light === "YELLOW").length})`],
-                ["GREEN", `Verdes (${lines.filter((l) => l.traffic_light === "GREEN").length})`],
+                ["ALL", `Todas (${lines.filter((l) => l.status_override !== "DISCARDED").length})`],
+                ["RED", `Rojas (${lines.filter((l) => l.traffic_light === "RED" && l.status_override === "ACTIVE").length})`],
+                ["YELLOW", `Amarillas (${lines.filter((l) => l.traffic_light === "YELLOW" && l.status_override === "ACTIVE").length})`],
+                ["GREEN", `Verdes (${lines.filter((l) => l.traffic_light === "GREEN" && l.status_override === "ACTIVE").length})`],
                 ["POR_COTIZAR", `Por Cotizar (${lines.filter((l) => l.status_override === "POR_COTIZAR").length})`],
               ] as Array<[Lane, string]>
             ).map(([key, label]) => (
@@ -323,11 +368,48 @@ export default function ReviewWorkspacePage() {
                           : ""}
                       </div>
                     ) : null}
+                    {line.mount_warning ? (
+                      <div className="mt-1 rounded bg-rose-100 px-1 py-0.5 text-[10px] font-medium text-rose-800">
+                        {line.mount_warning}
+                      </div>
+                    ) : null}
                   </td>
                   <td className="px-2 py-2 align-top">
-                    <div>
-                      {line.quoted_qty} {line.quoted_uom}
+                    {line.status_override === "POR_COTIZAR" ? (
+                      <div>—</div>
+                    ) : (
+                    <div className="flex flex-col gap-1" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        className="w-16 rounded border px-1"
+                        type="number"
+                        min={0.01}
+                        step="any"
+                        defaultValue={line.requested_qty}
+                        disabled={data.quote.status !== "DRAFT"}
+                        onBlur={(e) => {
+                          const next = Number(e.target.value);
+                          if (Number.isFinite(next) && next > 0 && next !== line.requested_qty) {
+                            patch.mutate({ lineId: line.id, requested_qty: next });
+                          }
+                        }}
+                      />
+                      <select
+                        className="rounded border px-1"
+                        value={line.requested_uom}
+                        disabled={data.quote.status !== "DRAFT"}
+                        onChange={(e) => patch.mutate({ lineId: line.id, requested_uom: e.target.value })}
+                      >
+                        {(line.allowed_uoms?.length ? line.allowed_uoms : [line.requested_uom, line.quoted_uom]).map((uom) => (
+                          <option key={uom} value={uom}>
+                            {uom}
+                          </option>
+                        ))}
+                      </select>
+                      <div className="text-[10px] text-slate-500">
+                        Cotizado: {line.quoted_qty} {line.quoted_uom}
+                      </div>
                     </div>
+                    )}
                     {line.flags.includes("UOM_CONVERTED") ? (
                       <div className="mt-1 rounded bg-sky-50 px-1 py-0.5 text-[10px] text-sky-900">
                         {line.conversion_formula}
@@ -351,15 +433,44 @@ export default function ReviewWorkspacePage() {
                     {line.stock_by_branch
                       .map((b) => `${b.branch_code.replace("SUC_", "").replace("CEDIS_", "")}: ${b.qty_available}`)
                       .join(" | ") || "—"}
+                    {line.flags.includes("ZERO_STOCK") || line.qty_available_total <= 0 ? (
+                      <div className="mt-1 rounded bg-rose-100 px-1 py-0.5 text-[10px] font-medium text-rose-800">
+                        Sin existencia — confirmar tiempo de entrega
+                      </div>
+                    ) : line.qty_available_total < line.quoted_qty ? (
+                      <div className="mt-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-950">
+                        Stock insuficiente: pedido {line.quoted_qty} / disponible {line.qty_available_total}
+                      </div>
+                    ) : null}
                   </td>
                   <td className="px-2 py-2 align-top">
                     {busyLine === line.id ? (
                       <div className="h-8 animate-pulse rounded bg-slate-200" />
+                    ) : line.status_override === "POR_COTIZAR" ? (
+                      <div>—</div>
                     ) : (
                       <>
                         <div>
-                          {formatMxn(line.unit_net_price)} · Desc. {line.discount_pct}%
+                          {formatMxn(line.unit_net_price)} · Desc.{" "}
+                          <input
+                            className="w-12 rounded border px-1"
+                            type="number"
+                            min={0}
+                            max={line.discount_ceiling_pct}
+                            step="0.1"
+                            defaultValue={line.discount_pct}
+                            disabled={data.quote.status !== "DRAFT"}
+                            onClick={(e) => e.stopPropagation()}
+                            onBlur={(e) => {
+                              const next = Number(e.target.value);
+                              if (Number.isFinite(next) && next !== line.discount_pct) {
+                                patch.mutate({ lineId: line.id, discount_pct: next });
+                              }
+                            }}
+                          />
+                          %
                         </div>
+                        <div className="text-[10px] text-slate-500">Tope {line.discount_ceiling_pct}%</div>
                         <div className="font-medium">{formatMxn(line.line_total)}</div>
                         {line.is_copper_indexed ? (
                           <div
@@ -409,10 +520,17 @@ export default function ReviewWorkspacePage() {
                             <input
                               className="w-full rounded border px-1"
                               placeholder="PIN supervisor"
+                              type="password"
+                              autoComplete="off"
                               value={pin}
                               onChange={(e) => setPin(e.target.value)}
                               onClick={(e) => e.stopPropagation()}
                             />
+                            {session.data?.sandbox_mode ? (
+                              <div className="text-[10px] text-slate-500">
+                                Entorno sandbox: usa el PIN de supervisor configurado
+                              </div>
+                            ) : null}
                             <button
                               className="underline"
                               onClick={(e) => {
@@ -440,6 +558,26 @@ export default function ReviewWorkspacePage() {
                         Marcar Por Cotizar
                       </button>
                     ) : null}
+                    {line.status_override === "POR_COTIZAR" ? (
+                      <button
+                        className="mt-1 block underline"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          patch.mutate({ lineId: line.id, status_override: "ACTIVE" });
+                        }}
+                      >
+                        Restaurar línea
+                      </button>
+                    ) : null}
+                    <button
+                      className="mt-1 block underline text-slate-600"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        patch.mutate({ lineId: line.id, discard_line: true });
+                      }}
+                    >
+                      Descartar línea
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -472,11 +610,24 @@ export default function ReviewWorkspacePage() {
                   Top-1: {active.sku.erp_code} · {active.sku.raw_description}
                 </li>
               ) : null}
+              {active.mount_warning ? (
+                <li className="rounded border border-rose-200 bg-rose-50 p-2 text-xs font-medium text-rose-800">
+                  {active.mount_warning}
+                </li>
+              ) : null}
               {active.candidate_alternatives.map((alt) => (
                 <li key={alt.erp_sku_id} className="rounded border p-2">
-                  <div className="font-medium">{alt.erp_sku_id}</div>
+                  <div className="font-medium">
+                    {alt.erp_code ?? alt.erp_sku_id} · {alt.canonical_brand ?? ""}
+                  </div>
+                  <div className="text-xs text-slate-600">{alt.raw_description}</div>
                   <div className="text-xs text-slate-500">
                     {formatConfidence(alt.score)} · {alt.reason}
+                  </div>
+                  <div className="text-xs text-slate-700">
+                    {alt.unit_net_price != null ? formatMxn(alt.unit_net_price) : "—"} · Stock{" "}
+                    {alt.qty_available_total ?? "—"} · Margen{" "}
+                    {alt.line_margin_pct != null ? formatPct(alt.line_margin_pct) : "—"}
                   </div>
                   <button
                     className="mt-1 text-copper-700 underline"
@@ -505,9 +656,11 @@ export default function ReviewWorkspacePage() {
                 {(catalog.data?.items ?? []).map((item) => (
                   <li key={item.erp_sku_id} className="rounded border p-2">
                     <div className="font-medium">
-                      {item.erp_code} · {item.erp_sku_id}
+                      {item.erp_code} · {item.raw_description} · {item.canonical_brand}
                     </div>
-                    <div className="text-xs text-slate-500">{item.raw_description}</div>
+                    <div className="text-xs text-slate-500">
+                      {item.list_price != null ? formatMxn(item.list_price) : "—"} · Stock {item.qty_available_total}
+                    </div>
                     <button
                       className="mt-1 text-copper-700 underline"
                       onClick={() =>
@@ -538,6 +691,20 @@ export default function ReviewWorkspacePage() {
             onClick={() => patch.mutate({ lineId: active.id, status_override: "POR_COTIZAR" })}
           >
             Marcar como Por Cotizar / Pendiente
+          </button>
+          {active.status_override === "POR_COTIZAR" ? (
+            <button
+              className="mt-2 w-full rounded border px-3 py-2 text-sm"
+              onClick={() => patch.mutate({ lineId: active.id, status_override: "ACTIVE" })}
+            >
+              Restaurar línea
+            </button>
+          ) : null}
+          <button
+            className="mt-2 w-full rounded border px-3 py-2 text-sm"
+            onClick={() => patch.mutate({ lineId: active.id, discard_line: true })}
+          >
+            Descartar línea
           </button>
         </aside>
       ) : null}

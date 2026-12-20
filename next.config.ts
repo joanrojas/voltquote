@@ -12,7 +12,7 @@ const nextConfig: NextConfig = {
     "@voltquote/sandbox",
     "@voltquote/ai-matching",
   ],
-  serverExternalPackages: ["@react-pdf/renderer", "exceljs", "@voltquote/erp-connectors"],
+  serverExternalPackages: ["@react-pdf/renderer", "exceljs", "pg", "@voltquote/erp-connectors"],
   eslint: { ignoreDuringBuilds: true },
 };
 

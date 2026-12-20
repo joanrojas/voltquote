@@ -37,7 +37,7 @@ interface DraftLine {
 export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<GoldenRfq[]> {
   const priceBySku = new Map(input.prices.map((p) => [p.erp_sku_id, p]));
   const stockBySku = groupStock(input.stock);
-  const customer = input.customers.find((c) => c.erp_customer_id === "CLI-0482")!;
+  const defaultCustomer = input.customers.find((c) => c.erp_customer_id === "CLI-0482")!;
   const rfqs: GoldenRfq[] = [];
 
   const qo20 = must(findSku(input.skus, (s) => s.manufacturer_part_number === "QO120"));
@@ -92,6 +92,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     channel: GoldenRfq["channel"];
     lines: DraftLine[];
     message?: string;
+    customer_erp_id?: string;
   }> = [];
 
   // 20 WhatsApp slang RFQs
@@ -234,9 +235,22 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     });
   }
 
+  templates.push({
+    id: "GOLD-TRAP-16",
+    title: "Margen bajo piso — cuenta precio especial",
+    kind: "WHATSAPP_TEXT",
+    channel: "WHATSAPP",
+    customer_erp_id: "CLI-0900",
+    message: "cotízame 3 pastillas QO 1P 20A Square D",
+    lines: [line("3 pastillas QO 1P 20A Square D", 3, "PZA", qo20)],
+  });
+
   for (const tpl of templates) {
     const goldenLines: GoldenRfqLine[] = [];
     const priced: PricedLine[] = [];
+    const customer =
+      input.customers.find((c) => c.erp_customer_id === (tpl.customer_erp_id ?? defaultCustomer.erp_customer_id)) ??
+      defaultCustomer;
     tpl.lines.forEach((draft, idx) => {
       const lineNumber = idx + 1;
       if (!draft.sku) {

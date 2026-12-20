@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { enrichSku } from "../src/enrich.js";
 import { HybridSkuMatcher } from "../src/match.js";
 import { parseMexicanElectricalQuery } from "../src/slang.js";
+import { extractWhatsAppLines } from "../src/extract.js";
 import { priceLine } from "@voltquote/pricing";
 import type {
   BrandEquivalent,
@@ -395,4 +396,19 @@ describe("Wave 1.1 matcher regressions", () => {
     expect(unmatched.top).toBeNull();
     expect(unmatched.match_type).toBe("UNMATCHED");
   });
+
+  it("splits inline WhatsApp RFQs and drops greeting chatter", () => {
+    const lines = extractWhatsAppLines(
+      "Hola inge, me cotizas urgente para obra: 3 rollos cable thw cal 12 rojo condumex, 4 pastillas qod 20a 1 polo square d, 10 tubos conduit pared delgada 3/4 y 2 contactos duplex leviton blanco. Gracias!",
+    );
+    expect(lines.length).toBeGreaterThanOrEqual(4);
+    expect(lines.every((line) => !/^(hola|gracias|echame)/i.test(line.raw_text))).toBe(true);
+  });
+
+  it("parses 1 polo as a confirmed pole count", () => {
+    const parsed = parseMexicanElectricalQuery("pastilla Square D QO 1P 20A");
+    expect(parsed.specs.poles).toBe(1);
+    expect(parsed.specs.amps).toBe(20);
+  });
 });
+

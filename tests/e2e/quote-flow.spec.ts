@@ -56,7 +56,7 @@ test.describe("VoltQuote E2E quote flow", () => {
     }>(request, "/api/rfqs", {
       method: "POST",
       headers: { "Idempotency-Key": `e2e-pin-${Date.now()}`, "content-type": "application/json" },
-      data: { golden_rfq_id: "GOLD-WA-01" },
+      data: { golden_rfq_id: "GOLD-TRAP-16" },
     });
     expect(created.status).toBe(201);
     const floor = created.body.quote_lines.find((line) => line.flags.includes("BELOW_MARGIN_FLOOR"));
@@ -105,28 +105,89 @@ test.describe("VoltQuote E2E quote flow", () => {
     const created = await apiJson<{
       rfq: { id: string };
       quote: { version: number; folio: string | null };
-      quote_lines: Array<{ id: string }>;
+      quote_lines: Array<{
+        id: string;
+        flags: string[];
+        traffic_light: string;
+        match_type: string;
+        matched_sku_id: string | null;
+        line_subtotal: number;
+        status_override: string;
+        uom_confirmed_by_user_id: string | null;
+        equivalent_confirmed_by_user_id: string | null;
+        copper_price_confirmed_at: string | null;
+      }>;
     }>(request, "/api/rfqs", {
       method: "POST",
       headers: { "Idempotency-Key": `e2e-pdf-${Date.now()}`, "content-type": "application/json" },
-      data: { pasted_text: "3 pastillas QO de 20" },
+      data: { pasted_text: "3 pastillas QO 1P 20A" },
     });
     expect(created.status).toBe(201);
 
     let version = created.body.quote.version;
-    for (const line of created.body.quote_lines) {
+    const rfqId = created.body.rfq.id;
+    const patchLine = async (lineId: string, data: Record<string, unknown>) => {
       const patched = await apiJson<{ quote_version: number }>(
         request,
-        `/api/rfqs/${created.body.rfq.id}/lines/${line.id}`,
+        `/api/rfqs/${rfqId}/lines/${lineId}`,
         {
           method: "PATCH",
           headers: { "content-type": "application/json" },
-          data: { expected_quote_version: version, status_override: "POR_COTIZAR" },
+          data: { expected_quote_version: version, ...data },
         },
       );
       expect(patched.status).toBe(200);
       version = patched.body.quote_version;
+    };
+
+    for (const line of created.body.quote_lines) {
+      if (line.flags.includes("UOM_CONVERTED") && !line.uom_confirmed_by_user_id) {
+        await patchLine(line.id, { confirm_uom: true });
+      }
+      if (line.flags.includes("STALE_COPPER") && !line.copper_price_confirmed_at) {
+        await patchLine(line.id, { confirm_stale_copper: true });
+      }
+      if (line.match_type === "EQUIVALENT" && !line.equivalent_confirmed_by_user_id) {
+        await patchLine(line.id, { confirm_equivalent_nom_disclaimer: true });
+      }
     }
+
+    const workspace = await apiJson<{
+      quote: { version: number };
+      quote_lines: Array<{
+        id: string;
+        traffic_light: string;
+        matched_sku_id: string | null;
+        line_subtotal: number;
+        status_override: string;
+      }>;
+    }>(request, `/api/rfqs/${rfqId}`);
+    expect(workspace.status).toBe(200);
+    version = workspace.body.quote.version;
+
+    const pricedActive = workspace.body.quote_lines.filter(
+      (line) =>
+        line.status_override !== "POR_COTIZAR" &&
+        line.status_override !== "DISCARDED" &&
+        Boolean(line.matched_sku_id) &&
+        line.line_subtotal > 0,
+    );
+    expect(pricedActive.length).toBeGreaterThan(0);
+
+    for (const line of workspace.body.quote_lines) {
+      if (line.traffic_light !== "RED") continue;
+      const remainingPriced = pricedActive.filter((candidate) => candidate.id !== line.id);
+      if (remainingPriced.length === 0) continue;
+      await patchLine(line.id, { status_override: "POR_COTIZAR" });
+    }
+
+    const ready = await apiJson<{
+      quote: { version: number };
+      approval_gates: Array<{ code: string; blocked: boolean }>;
+    }>(request, `/api/rfqs/${rfqId}`);
+    expect(ready.status).toBe(200);
+    expect(ready.body.approval_gates.filter((gate) => gate.blocked)).toEqual([]);
+    version = ready.body.quote.version;
 
     const approved = await apiJson<{ quote: { status: string; folio: string | null }; whatsapp_summary: string | null }>(
       request,

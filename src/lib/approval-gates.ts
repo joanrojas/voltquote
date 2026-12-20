@@ -2,11 +2,11 @@ import type { Distributor, Quote } from "@voltquote/schema";
 import type { AppUser, ApprovalGateResult, WorkspaceQuoteLine } from "./types";
 
 function activeLines(lines: WorkspaceQuoteLine[]): WorkspaceQuoteLine[] {
-  return lines.filter((line) => line.status_override !== "POR_COTIZAR");
+  return lines.filter((line) => line.status_override !== "POR_COTIZAR" && line.status_override !== "DISCARDED");
 }
 
 function redResolved(line: WorkspaceQuoteLine): boolean {
-  if (line.status_override === "POR_COTIZAR") return true;
+  if (line.status_override === "POR_COTIZAR" || line.status_override === "DISCARDED") return true;
   if (line.traffic_light !== "RED") return true;
   const onlyMargin =
     line.flags.includes("BELOW_MARGIN_FLOOR") &&
@@ -55,6 +55,7 @@ export function evaluateApprovalGates(
     quote.fx_rate_applied <= 0 ||
     !quote.valid_until ||
     !distributor.id;
+  const pricedLines = live.filter((line) => Boolean(line.matched_sku_id) && line.line_subtotal > 0);
 
   return [
     {
@@ -109,6 +110,15 @@ export function evaluateApprovalGates(
         headerBlocked || !lines.length
           ? "Falta cliente, moneda, tipo de cambio, vigencia o partidas"
           : "Encabezado completo",
+      line_ids: [],
+    },
+    {
+      code: "NO_PRICED_LINES",
+      blocked: pricedLines.length === 0,
+      message:
+        pricedLines.length === 0
+          ? "No se puede aprobar una cotización en $0.00 — cotiza al menos una partida"
+          : "Hay partidas cotizadas",
       line_ids: [],
     },
   ];
