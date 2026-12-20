@@ -22,6 +22,7 @@
 - [ ] `npm run lint:agents` (`node scripts/check-agents-md.mjs`)
 - [ ] `npm run eval` (line recall ≥ 98.5%, Top-1 ≥ 85.0%, Top-3 ≥ 95.0%, matcher UoM errors 0.0%, pricing UoM/arithmetic errors 0.0%, unsafe mount swaps 0.0%, traffic-light precision 100%)
 - [ ] `npm run test:e2e`
+- [ ] `npm run roadmap:check`
 - [ ] If `agents/windows-sync-agent` changed: `go test ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync`
 - [ ] UI/routing checked against `npm run build` + production server (`next start`), not only `next dev`
 
