@@ -22,11 +22,12 @@ export const BRAND_ALIASES: Array<{ brand: string; aliases: string[] }> = [
   { brand: "SIEMENS", aliases: ["SIEMENS", "SIE"] },
   { brand: "ABB", aliases: ["ABB"] },
   { brand: "EATON", aliases: ["EATON", "BUSSMANN"] },
-  { brand: "CONDUMEX", aliases: ["CONDUMEX", "COND", "CDMX", "VINANEL"] },
-  { brand: "VIAKON", aliases: ["VIAKON", "VKN", "VIAK"] },
+  { brand: "CONDUMEX", aliases: ["CONDUMEX", "COND", "CDMX", "VINANEL", "CONDUMX"] },
+  { brand: "VIAKON", aliases: ["VIAKON", "VKN", "VIAK", "VIAKN"] },
   { brand: "IUSA", aliases: ["IUSA"] },
   { brand: "LEVITON", aliases: ["LEVITON", "LEV"] },
   { brand: "LEGRAND", aliases: ["LEGRAND", "LEG"] },
+  { brand: "MERSEN", aliases: ["MERSEN", "FERRAZ", "SHAWMUT", "FERRAZ SHAWMUT"] },
 ];
 
 const COLOR_ALIASES: Record<string, string> = {
@@ -133,14 +134,27 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     specs.busbar_family = specs.busbar_family ?? "QO";
     specs.mount = specs.mount ?? "enchufable";
   }
-  if (/\bQP\b/.test(text) || (brand === "SIEMENS" && category === "breaker")) {
-    specs.series = specs.series ?? "QP";
-    specs.busbar_family = specs.busbar_family ?? "QP";
-  }
-  if (/\bPOWERPACT\b/.test(text) || /\bHDL\b/.test(text)) {
+  if (/\bPOWERPACT\b/.test(text) || /\bHDL\b/.test(text) || /\bHGL\b/.test(text)) {
     specs.series = "POWERPACT";
     specs.busbar_family = "POWERPACT";
     specs.mount = "atornillable";
+  }
+  if (/\b3VA\b/.test(text) || /\bSENTRON\b/.test(text) || /\bVL\d/.test(text)) {
+    specs.series = "3VA";
+    specs.busbar_family = "3VA";
+    specs.mount = "atornillable";
+  }
+  if (/\bTMAX\b/.test(text) || /\bTMAXT\b/.test(text) || /\bXT1\b/.test(text) || /\bXT2\b/.test(text)) {
+    specs.series = "TMAX";
+    specs.busbar_family = "TMAX";
+    specs.mount = "atornillable";
+  }
+  if (
+    (/\bQP\b/.test(text) || (brand === "SIEMENS" && category === "breaker")) &&
+    !["3VA", "POWERPACT", "TMAX"].includes(specs.series ?? "")
+  ) {
+    specs.series = "QP";
+    specs.busbar_family = "QP";
   }
   if (/\bSH200\b/.test(text) || /\bS20[123]\b/.test(text)) {
     specs.series = specs.series ?? "SH200";
@@ -169,11 +183,23 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   if (/\bEMPOTRAR\b/.test(text)) specs.flush_mount = true;
   if (/\bSOBREPONER\b/.test(text)) specs.flush_mount = false;
 
-  if (category === "conduit" || /\bPOLIDUCTO\b/.test(text) || /\bCHAROLA\b/.test(text)) {
+  if (
+    category === "conduit" ||
+    /\bPOLIDUCTO\b/.test(text) ||
+    /\bCHAROLA\b/.test(text) ||
+    /\bTUBOS?\b/.test(text) ||
+    /\b(CODOS?|COPLES?|CONECTORES?)\b/.test(text)
+  ) {
     const size = text.match(/\b(1-1\/4|1-1\/2|1\/2|3\/4|2|1)\b/);
     if (size?.[1]) specs.conduit_inches = size[1];
-    if (/\bPOLIDUCTO\b/.test(text) || /\bNARANJA\b/.test(text)) specs.conduit_type = "POL-NJA";
+    if (/\bPOLIDUCTO\b/.test(text) || /\bNARANJA\b/.test(text)) specs.conduit_type = specs.conduit_type ?? "POL-NJA";
     if (/\bCHAROLA\b/.test(text)) specs.conduit_type = "CHAROLA";
+    if (/\bCOPLES?\b/.test(text)) specs.conduit_type = "COP-PDG";
+    else if (/\bCONECTORES?\b/.test(text) && /\b(PDG|DELGADA|CONDUIT)\b/.test(text)) specs.conduit_type = "CON-PDG";
+    else if (/\bCODOS?\b/.test(text)) specs.conduit_type = "COD-PDG";
+    else if (/\bPARED DELGADA\b/.test(text) || /\bPDG\b/.test(text)) specs.conduit_type = "PDG";
+    else if (/\bPARED GRUESA\b/.test(text) || /\bPGG\b/.test(text)) specs.conduit_type = "PGG";
+    if (/\bPVC\b/.test(text) && /\bPESADO\b/.test(text)) specs.conduit_type = "PVC-PES";
     const tray = text.match(/\b(\d{2})\s*CM\b/);
     if (tray) specs.series = `${tray[1]}CM`;
   }
@@ -181,11 +207,35 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   if (/\bDUPLEX\b/.test(text) || /\bCONTACTOS?\b/.test(text)) {
     if (/\bCOMERCIAL\b/.test(text)) specs.series = "DUP-COM";
     if (/\bINDUSTRIAL\b/.test(text)) specs.series = "DUP-IND";
+    if (/\bGFCI\b/.test(text) || /\bFALLA TIERRA\b/.test(text)) specs.series = "GFCI-20";
+  }
+  if (/\bAPAGADOR(?:ES)?\b/.test(text)) {
+    if (/\b3\s*VIAS?\b/.test(text) || /\bTRES VIAS\b/.test(text)) specs.series = "APAG-3V";
+    else specs.series = specs.series ?? "APAG-SEN";
   }
   if (/\bCANALETA\b/.test(text)) {
     const dim = text.match(/\b(\d{2})\s*[X×]\s*(\d{2})\b/);
     if (dim) specs.series = `CAN-${dim[1]}X${dim[2]}`;
   }
+  if (/\bGABINETE\b/.test(text)) {
+    const size = text.match(/\b(\d{6})\b/) || text.match(/\b(\d{2}\s*[X×]\s*\d{2}\s*[X×]\s*\d{2})\b/);
+    if (size?.[1]) specs.series = size[1].replace(/\s+/g, "").replace(/[X×]/g, "");
+  }
+  if (/\b(LUMINARIA|LAMPARA)S?\b/.test(text) || /\bLED\b/.test(text)) {
+    if (/\bT8\b/.test(text) || /\bTUBO LED\b/.test(text)) specs.series = "LED-T8";
+    if (/\bHIGH\s*BAY\b/.test(text) || /\bHB\b/.test(text) || /\bCAMPANA\b/.test(text)) specs.series = "LED-HB";
+    if (/\bREFLECTORES?\b/.test(text) || /\bREF\b/.test(text)) specs.series = "LED-REF";
+    const watts = text.match(/\b(\d{2})\s*W\b/);
+    if (watts) specs.amps = Number(watts[1]);
+  }
+  if (/\bLC1D\d+/.test(compact) || /\bTESYS\b/.test(text)) specs.series = specs.series ?? "TESYS-D";
+  if (/\b3RT\d+/.test(compact) || /\bSIRIUS\b/.test(text)) specs.series = specs.series ?? "SIRIUS-3RT";
+  if (/\bDILM\d+/.test(compact)) specs.series = specs.series ?? "DILM";
+  if (/\bAF\d+/.test(compact) && (category === "contactor" || /\bCONTACTOR/.test(text))) {
+    specs.series = specs.series ?? "AF";
+  }
+  const fuseClass = text.match(/\b(FRS-?R|LPN-?RK|LPJ|KTN-?R|TRS-?R|A6D)\b/);
+  if (fuseClass) specs.fuse_class = fuseClass[1]!.replace(/FRSR/, "FRS-R").replace(/LPNRK/, "LPN-RK").replace(/KTNR/, "KTN-R").replace(/TRSR/, "TRS-R");
 
   const coil = text.match(/\bBOB(?:INA)?\s*(\d{2,3})\s*V\b/) || text.match(/\b(\d{2,3})\s*V\b/);
   if (category === "contactor" && coil) specs.coil_voltage_v = Number(coil[1]);
@@ -197,6 +247,10 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   if (category === "cable" && !specs.gauge_awg) missing_critical_spec = true;
   if (/INTERRUPTOR PRINCIPAL/.test(text) && !specs.amps) missing_critical_spec = true;
   if (category === "cable" && !brand) missing_critical_spec = true;
+  if (category === "contactor" && (!specs.amps || !specs.coil_voltage_v)) missing_critical_spec = true;
+  if (category === "fuse" && (!specs.amps || !specs.fuse_class)) missing_critical_spec = true;
+  if (category === "load_center" && (!specs.spaces || specs.flush_mount === undefined)) missing_critical_spec = true;
+  if (category === "lighting" && (!specs.series || !specs.amps)) missing_critical_spec = true;
 
   return {
     raw,
@@ -246,21 +300,26 @@ function extractBrand(text: string): string | null {
 }
 
 function extractCategory(text: string): SkuCategory | null {
-  if (/\b(PASTILLA|PASTILLAS|PASTILLITAS|INT TERM|INTERRUPTOR(?:ES)? TERMOMAG(?:NETICO)?S?|BREAKER)\b/.test(text)) {
+  if (/\b(PASTILLA|PASTILLAS|PASTILLITAS|PASTIYA|PASTIAS|INT TERM|INTERRUPTOR(?:ES)? TERMOMAG(?:NETICO)?S?|BREAKER|CAJA MOLDEADA|POWERPACT|TMAX|3VA)\b/.test(text)) {
     return "breaker";
   }
   if (/\b(QO|QP|QOB)\b/.test(text) && !/\bQOD\b/.test(text)) {
     return "breaker";
   }
   if (/\bINTERRUPTOR PRINCIPAL\b/.test(text)) return "breaker";
-  if (/\bCENTROS? DE CARGA\b|\bQOD[\s\-]?\d/.test(text) || /\bQOD\b/.test(text)) return "load_center";
-  if (/\b(CABLE|CABLES|CAB CU|THW|XHHW|CAL)\b/.test(text)) return "cable";
-  if (/\b(POLIDUCTO|CONDUIT|TUBO|CANALETA|CHAROLA|COPLE|CONECTOR|CODO)\b/.test(text)) return "conduit";
-  if (/\bCONTACTOR(?:ES)?\b/.test(text)) return "contactor";
-  if (/\bFUSIBLES?\b/.test(text)) return "fuse";
+  if (/\bCENTROS?(?: DE)? CARGA\b|\bQOD[\s\-]?\d/.test(text) || /\bQOD\b/.test(text) || /\bTABLERO\b/.test(text)) return "load_center";
+  if (/\bCONTACTOR(?:ES)?\b/.test(text) || /\bLC1D\d/.test(text) || /\b3RT\d/.test(text) || /\bDILM\d/.test(text)) {
+    return "contactor";
+  }
+  if (/\bFUSIBLES?\b/.test(text) || /\b(FRS-?R|LPN-?RK|TRS-?R|A6D|KTN-?R)\b/.test(text)) return "fuse";
+  if (/\b(CABLE|CABLES|CAB CU|THW|XHHW)\b/.test(text) || (/\bCAL(?:IBRE)?\b/.test(text) && /\b(AWG|THW|COBRE|CU)\b/.test(text))) {
+    return "cable";
+  }
+  if (/\b(POLIDUCTO|POLIDUTO|CONDUIT|TUBOS?|CANALETA|CHAROLA|COPLES?|CONECTORES?|CODOS?)\b/.test(text)) return "conduit";
   if (/\b(CONTACTOS?|APAGADOR(?:ES)?|PLACAS?|GFCI)\b/.test(text)) return "wiring_device";
   if (/\bGABINETES?\b/.test(text)) return "enclosure";
-  if (/\b(LUMINARIA|LAMPARA)S?\b/.test(text)) return "lighting";
+  if (/\b(LUMINARIA|LAMPARA)S?\b/.test(text) || /\bLED[- ]?(T8|HB|REF)\b/.test(text) || /\bREFLECTORES?\b/.test(text) || /\bHIGH\s*BAY\b/.test(text)) return "lighting";
+  if (/\bCAL\b/.test(text) && /\b(12|10|8|14|6)\b/.test(text)) return "cable";
   return null;
 }
 
@@ -281,7 +340,7 @@ function extractQtyUom(text: string, packUom: string | null): { qty: number | nu
     { re: /\b(\d+(?:\.\d+)?)\s*(?:ROLLOS?|RLL|RLL100)\b/, uom: "RLL100" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:CARRETES?|CAR1000)\b/, uom: "CAR1000" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:TRAMOS?|TRM3M)\b/, uom: "TRM3M" },
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:CAJAS?|CJA10)\b/, uom: "CJA10" },
+    { re: /\b(\d+(?:\.\d+)?)\s*(?:CAJAS|CJA10)\b/, uom: "CJA10" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:PZA|PZAS|PIEZAS?|PZ)\b/, uom: "PZA" },
   ];
   for (const p of patterns) {
@@ -316,16 +375,40 @@ function guessMpnFromText(
     const poles = specs.poles ?? 1;
     return `QO${poles}${specs.amps}`;
   }
-  if ((brand === "SIEMENS" || specs.series === "QP") && specs.amps) {
+  if ((brand === "SIEMENS" || specs.series === "QP") && specs.amps && specs.series !== "3VA") {
     const poles = specs.poles ?? 1;
     return `Q${poles}${specs.amps}`;
   }
+  if (specs.series === "3VA" && specs.amps) return `3VA13${specs.amps}`;
+  if (specs.series === "TMAX" && specs.amps) return `TMAXT3${specs.amps}`;
+  if (specs.series === "POWERPACT" && specs.amps) return `HDL3${specs.amps}`;
   if (specs.series === "QOB" && specs.amps) {
     const poles = specs.poles ?? 1;
     return `QOB${poles}${specs.amps}`;
   }
   const siemens3rt = compact.match(/3RT\d{4,}/);
   if (siemens3rt) return siemens3rt[0]!;
+  const tesys = compact.match(/LC1D\d{2,3}(?:\d{2,3})?/);
+  if (tesys) return tesys[0]!;
+  const dilm = compact.match(/DILM\d{1,3}(?:\d{2,3})?/);
+  if (dilm) return dilm[0]!;
+  const hdl = compact.match(/HDL3\d{3}/);
+  if (hdl) return hdl[0]!;
+  const fuse = text.match(/\b((?:FRS-?R|LPN-?RK|LPJ|KTN-?R|TRS-?R|A6D)\s*-?\s*\d{1,3})\b/);
+  if (fuse) return fuse[1]!.replace(/\s+/g, "");
+  if (specs.series === "QOB" && specs.amps) {
+    const poles = specs.poles ?? 1;
+    return `QOB${poles}${specs.amps}`;
+  }
+  if (specs.series === "BR" && specs.amps) {
+    const poles = specs.poles ?? 1;
+    return `BR${poles}${specs.amps}`;
+  }
+  if (specs.series === "SH200" && specs.amps) {
+    const poles = specs.poles ?? 1;
+    const polesCode = poles === 1 ? "201" : poles === 2 ? "202" : "203";
+    return `S${polesCode}-${specs.amps}`;
+  }
   const explicit = text.match(/\b([A-Z]{1,5}-?[A-Z0-9]{2,}(?:-[A-Z0-9]+)*)\b/);
   if (explicit && /\d/.test(explicit[1]!)) return explicit[1]!;
   return null;

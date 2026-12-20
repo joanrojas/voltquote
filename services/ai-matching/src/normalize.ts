@@ -38,6 +38,19 @@ export function normalizeMpn(value: string): string {
   return normalizeText(value).replace(/[\s\-/]/g, "");
 }
 
-export function isDuplicateSkuId(erpSkuId: string): boolean {
-  return /-DUP\d+$/.test(erpSkuId);
+export function specRichness(specs: Record<string, unknown> | undefined): number {
+  if (!specs) return 0;
+  let n = 0;
+  for (const value of Object.values(specs)) {
+    if (value === undefined || value === null || value === "") continue;
+    n += 1;
+  }
+  return n;
+}
+
+export function hasCleanMpn(mpn: string | null | undefined): boolean {
+  const value = (mpn ?? "").trim();
+  if (!value) return false;
+  if (/^[*?\-_.]+$/.test(value)) return false;
+  return /[A-Z0-9]/i.test(value);
 }

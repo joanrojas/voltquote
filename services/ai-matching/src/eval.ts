@@ -13,9 +13,9 @@ import { DEFAULT_FX_USD_MXN } from "@voltquote/schema";
 import { priceLine, priceQuote } from "@voltquote/pricing";
 import { generateSandbox, type CatalogSku } from "@voltquote/sandbox";
 import { enrichCatalog } from "./enrich.js";
-import { extractExcelBom, extractWhatsAppLines } from "./extract.js";
+import { extractCsvBomFile, extractExcelBom, extractWhatsAppLines, type ExtractedLine } from "./extract.js";
 import { HybridSkuMatcher, type MatchCandidate } from "./match.js";
-import { isDuplicateSkuId } from "./normalize.js";
+import { hasCleanMpn, normalizeText } from "./normalize.js";
 
 const NOW = new Date("2026-12-20T12:00:00-06:00");
 
@@ -67,6 +67,12 @@ export interface EvalScorecard {
   top1_hits: number;
   top3_hits: number;
   scored_match_lines: number;
+  unique_expected_skus: number;
+  categories_covered: string[];
+  latency_p50_ms: number;
+  latency_p95_ms: number;
+  latency_whatsapp_10_p95_ms: number;
+  latency_excel_100_p95_ms: number;
   misses: MissDumpRow[];
 }
 
@@ -95,7 +101,7 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
   const customerById = new Map(customers.map((c) => [c.erp_customer_id, c]));
 
   let goldLines = 0;
-  let extractedLines = 0;
+  let recalledLines = 0;
   let top1 = 0;
   let top3 = 0;
   let scoredMatchLines = 0;
@@ -115,24 +121,29 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
   };
   let lightCorrect = 0;
   let lightTotal = 0;
+  const rfqLatencies: number[] = [];
+  const wa10Latencies: number[] = [];
+  const xl100Latencies: number[] = [];
+  const expectedSkuIds = new Set<string>();
 
   for (const rfq of goldens) {
-    const extracted =
-      rfq.source_kind === "EXCEL" && rfq.excel_path
-        ? await extractExcelBom(resolve(dataDir, rfq.excel_path))
-        : extractWhatsAppLines(rfq.raw_message ?? rfq.lines.map((l) => l.raw_text).join("\n"));
-
-    goldLines += rfq.lines.length;
-    extractedLines += Math.min(extracted.length, rfq.lines.length);
+    const started = performance.now();
+    const extracted = await extractGolden(dataDir, rfq);
+    const aligned = alignExtractedLines(rfq.lines, extracted);
     const customer = customerById.get(rfq.customer_erp_id)!;
+    goldLines += rfq.lines.length;
 
     for (const gold of rfq.lines) {
-      const extractedLine =
-        extracted.find((e) => e.raw_text === gold.raw_text) ?? extracted[gold.line_number - 1];
-      const raw = gold.raw_text;
+      if (gold.expected_erp_sku_id) expectedSkuIds.add(gold.expected_erp_sku_id);
+      const extractedLine = aligned.get(gold.line_number) ?? null;
+      if (extractedLine) recalledLines += 1;
+      const raw = extractedLine?.raw_text ?? gold.raw_text;
       const match = matcher.match(raw, {
-        uom: extractedLine?.raw_text === gold.raw_text ? extractedLine.parsed_uom : null,
-        qty: extractedLine?.raw_text === gold.raw_text ? extractedLine.parsed_qty : null,
+        uom: extractedLine?.parsed_uom ?? null,
+        qty: extractedLine?.parsed_qty ?? null,
+        brand: extractedLine?.parsed_brand ?? null,
+        mpn: extractedLine?.parsed_mpn ?? null,
+        sku: extractedLine?.parsed_sku ?? null,
       });
       const ranked = uniqueCandidates(match.top, match.candidates);
       const predictedIds = ranked.map((c) => c.sku.erp_sku_id);
@@ -169,7 +180,7 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
             rfq_id: rfq.id,
             line_number: gold.line_number,
             channel: rfq.channel,
-            raw_text: gold.raw_text,
+            raw_text: raw,
             parsed_qty: match.parsed.qty,
             parsed_uom: match.parsed.uom,
             parsed_specs: match.parsed.specs,
@@ -269,6 +280,11 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
       }
     }
 
+    const elapsed = performance.now() - started;
+    rfqLatencies.push(elapsed);
+    if (rfq.source_kind === "WHATSAPP_TEXT" && rfq.lines.length >= 10) wa10Latencies.push(elapsed);
+    if (rfq.source_kind === "EXCEL" && rfq.lines.length >= 100) xl100Latencies.push(elapsed);
+
     const gtPriced = rfq.lines
       .filter((l) => l.expected_erp_sku_id)
       .map((l) => {
@@ -302,10 +318,18 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
   const precision = (light: TrafficLight) =>
     lightHits[light].pred === 0 ? 1 : lightHits[light].hit / lightHits[light].pred;
 
+  const categories = [
+    ...new Set(
+      [...expectedSkuIds]
+        .map((id) => skuById.get(id)?.category)
+        .filter((c): c is CatalogSku["category"] => Boolean(c)),
+    ),
+  ].sort();
+
   const card: EvalScorecard = {
     rfq_count: goldens.length,
     line_count: goldLines,
-    line_recall: goldLines === 0 ? 0 : extractedLines / goldLines,
+    line_recall: goldLines === 0 ? 0 : recalledLines / goldLines,
     top1_accuracy: scoredMatchLines === 0 ? 0 : top1 / scoredMatchLines,
     top3_accuracy: scoredMatchLines === 0 ? 0 : top3 / scoredMatchLines,
     valid_equivalent_rate: equivalentSuggested === 0 ? 1 : validEquivalent / equivalentSuggested,
@@ -322,6 +346,12 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
     top1_hits: top1,
     top3_hits: top3,
     scored_match_lines: scoredMatchLines,
+    unique_expected_skus: expectedSkuIds.size,
+    categories_covered: categories,
+    latency_p50_ms: percentile(rfqLatencies, 0.5),
+    latency_p95_ms: percentile(rfqLatencies, 0.95),
+    latency_whatsapp_10_p95_ms: percentile(wa10Latencies.length ? wa10Latencies : rfqLatencies, 0.95),
+    latency_excel_100_p95_ms: percentile(xl100Latencies.length ? xl100Latencies : rfqLatencies, 0.95),
     misses,
   };
 
@@ -335,11 +365,15 @@ export const EVAL_GATES = {
   minLineRecall: 0.985,
   minTop1Accuracy: 0.85,
   minTop3Accuracy: 0.95,
+  minValidEquivalentRate: 0.92,
   maxMatcherUomErrorRate: 0,
   maxPricingUomErrorRate: 0,
   maxUnsafeMountSwaps: 0,
   minTrafficLightPrecision: 1,
-  minGoldenRfqs: 50,
+  minGoldenRfqs: 55,
+  minUniqueSkus: 60,
+  maxWhatsapp10P95Ms: 12_000,
+  maxExcel100P95Ms: 45_000,
 } as const;
 
 export function assertEvalGates(card: EvalScorecard): string[] {
@@ -349,6 +383,15 @@ export function assertEvalGates(card: EvalScorecard): string[] {
   if (card.rfq_count < EVAL_GATES.minGoldenRfqs) {
     failures.push(`expected ${EVAL_GATES.minGoldenRfqs}+ Golden RFQs, got ${card.rfq_count}`);
   }
+  if (card.unique_expected_skus < EVAL_GATES.minUniqueSkus) {
+    failures.push(`unique ground-truth SKUs ${card.unique_expected_skus} < ${EVAL_GATES.minUniqueSkus}`);
+  }
+  const needed = ["breaker", "cable", "conduit", "contactor", "enclosure", "fuse", "lighting", "load_center", "wiring_device"];
+  for (const category of needed) {
+    if (!card.categories_covered.includes(category)) {
+      failures.push(`Golden suite missing category ${category}`);
+    }
+  }
   if (card.line_recall < EVAL_GATES.minLineRecall) {
     failures.push(`line recall ${pct(card.line_recall)} < 98.5%`);
   }
@@ -357,6 +400,9 @@ export function assertEvalGates(card: EvalScorecard): string[] {
   }
   if (card.top3_accuracy < EVAL_GATES.minTop3Accuracy) {
     failures.push(`Top-3 SKU accuracy ${pct(card.top3_accuracy)} < 95.0%`);
+  }
+  if (card.valid_equivalent_rate < EVAL_GATES.minValidEquivalentRate) {
+    failures.push(`valid equivalent rate ${pct(card.valid_equivalent_rate)} < 92.0%`);
   }
   if (card.uom_error_rate > EVAL_GATES.maxMatcherUomErrorRate) {
     failures.push(`matcher UoM error rate ${pct(card.uom_error_rate)} > 0.0%`);
@@ -375,6 +421,12 @@ export function assertEvalGates(card: EvalScorecard): string[] {
       failures.push(`traffic-light ${light} precision ${pct(card.traffic_light_precision[light])} < 100%`);
     }
   }
+  if (card.latency_whatsapp_10_p95_ms > EVAL_GATES.maxWhatsapp10P95Ms) {
+    failures.push(`10-line WhatsApp P95 latency ${card.latency_whatsapp_10_p95_ms.toFixed(0)}ms > 12000ms`);
+  }
+  if (card.latency_excel_100_p95_ms > EVAL_GATES.maxExcel100P95Ms) {
+    failures.push(`100-line Excel P95 latency ${card.latency_excel_100_p95_ms.toFixed(0)}ms > 45000ms`);
+  }
   return failures;
 }
 
@@ -385,6 +437,8 @@ export function formatScorecard(card: EvalScorecard): string {
     "===================================",
     `Golden RFQs:              ${card.rfq_count}`,
     `Gold lines:               ${card.line_count}`,
+    `Unique ground-truth SKUs: ${card.unique_expected_skus}`,
+    `Categories covered:       ${card.categories_covered.join(", ")}`,
     `Line recall:              ${pct(card.line_recall)}`,
     `Top-1 SKU accuracy:       ${pct(card.top1_accuracy)}`,
     `Top-3 SKU accuracy:       ${pct(card.top3_accuracy)}`,
@@ -394,6 +448,9 @@ export function formatScorecard(card: EvalScorecard): string {
     `Pricing UoM/arith errors: ${pct(card.pricing_uom_error_rate)}`,
     `Traffic-light precision:  G ${pct(card.traffic_light_precision.GREEN)} | Y ${pct(card.traffic_light_precision.YELLOW)} | R ${pct(card.traffic_light_precision.RED)}`,
     `Traffic-light overall:    ${pct(card.traffic_light_overall_precision)}`,
+    `Latency P50/P95:          ${card.latency_p50_ms.toFixed(0)}ms / ${card.latency_p95_ms.toFixed(0)}ms`,
+    `WA 10-line P95:           ${card.latency_whatsapp_10_p95_ms.toFixed(0)}ms`,
+    `Excel 100-line P95:       ${card.latency_excel_100_p95_ms.toFixed(0)}ms`,
     `Unmatched lines:          ${card.unmatched_lines}`,
     `Top-1 misses:             ${card.misses.length}`,
   ].join("\n");
@@ -410,6 +467,61 @@ export function formatMissDump(misses: MissDumpRow[]): string {
     `Root causes: E1=${counts.E1} E2=${counts.E2} E3=${counts.E3} E4=${counts.E4} E5=${counts.E5} E6=${counts.E6} E7=${counts.E7}`,
     JSON.stringify(misses, null, 2),
   ].join("\n");
+}
+
+async function extractGolden(dataDir: string, rfq: GoldenRfq): Promise<ExtractedLine[]> {
+  if (rfq.source_kind === "EXCEL" && rfq.excel_path) {
+    return extractExcelBom(resolve(dataDir, rfq.excel_path));
+  }
+  if (rfq.source_kind === "CSV" && rfq.csv_path) {
+    return extractCsvBomFile(resolve(dataDir, rfq.csv_path));
+  }
+  return extractWhatsAppLines(rfq.raw_message ?? rfq.lines.map((l) => l.raw_text).join("\n"));
+}
+
+export function alignExtractedLines(
+  goldLines: GoldenRfq["lines"],
+  extracted: ExtractedLine[],
+): Map<number, ExtractedLine> {
+  const used = new Set<number>();
+  const aligned = new Map<number, ExtractedLine>();
+  const scorePair = (gold: string, got: string): number => {
+    const a = normalizeText(gold);
+    const b = normalizeText(got);
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    if (a.includes(b) || b.includes(a)) return 0.92;
+    const at = new Set(a.split(" ").filter(Boolean));
+    const bt = new Set(b.split(" ").filter(Boolean));
+    let inter = 0;
+    for (const t of at) if (bt.has(t)) inter += 1;
+    return inter / Math.max(at.size, bt.size, 1);
+  };
+
+  for (const gold of goldLines) {
+    let bestIdx = -1;
+    let best = 0;
+    extracted.forEach((line, idx) => {
+      if (used.has(idx)) return;
+      const score = scorePair(gold.raw_text, line.raw_text);
+      if (score > best) {
+        best = score;
+        bestIdx = idx;
+      }
+    });
+    if (bestIdx >= 0 && best >= 0.55) {
+      used.add(bestIdx);
+      aligned.set(gold.line_number, extracted[bestIdx]!);
+    }
+  }
+  return aligned;
+}
+
+function percentile(values: number[], p: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1));
+  return sorted[idx]!;
 }
 
 function uniqueCandidates(top: MatchCandidate | null, candidates: MatchCandidate[]): MatchCandidate[] {
@@ -486,7 +598,11 @@ function classifyMiss(args: {
       top.sku.canonical_brand === expected.canonical_brand &&
       top.sku.selling_uom === expected.selling_uom &&
       JSON.stringify(top.sku.structured_specs) === JSON.stringify(expected.structured_specs);
-    if (sameIdentity && (isDuplicateSkuId(top.sku.erp_sku_id) || isDuplicateSkuId(expected.erp_sku_id) || top.sku.is_active !== expected.is_active)) {
+    if (
+      sameIdentity &&
+      (top.sku.is_active !== expected.is_active ||
+        hasCleanMpn(top.sku.manufacturer_part_number) !== hasCleanMpn(expected.manufacturer_part_number))
+    ) {
       return "E1";
     }
     const sameElectrical =

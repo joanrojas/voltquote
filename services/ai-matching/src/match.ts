@@ -6,7 +6,7 @@ import type {
 } from "@voltquote/schema";
 import { Bm25Index } from "./bm25.js";
 import { catalogIndexText } from "./enrich.js";
-import { isDuplicateSkuId, normalizeMpn, trigramSimilarity } from "./normalize.js";
+import { hasCleanMpn, normalizeMpn, specRichness, trigramSimilarity } from "./normalize.js";
 import {
   expandQueryForRetrieval,
   parseMexicanElectricalQuery,
@@ -16,6 +16,9 @@ import {
 export interface MatchHints {
   uom?: string | null;
   qty?: number | null;
+  brand?: string | null;
+  mpn?: string | null;
+  sku?: string | null;
 }
 
 export interface MatchCandidate {
@@ -68,22 +71,42 @@ export class HybridSkuMatcher {
   }
 
   match(raw: string, hints: MatchHints = {}): MatchResult {
-    const parsed = parseMexicanElectricalQuery(raw);
+    const hintBits = [hints.brand, hints.mpn, hints.sku].filter((v) => Boolean(v && String(v).trim()));
+    const query = hintBits.length > 0 ? `${raw} ${hintBits.join(" ")}` : raw;
+    const parsed = parseMexicanElectricalQuery(query);
+    parsed.raw = raw;
     if (hints.uom) parsed.uom = hints.uom;
     if (hints.qty !== undefined && hints.qty !== null) parsed.qty = hints.qty;
+    if (hints.brand && !parsed.brand) parsed.brand = hints.brand.toUpperCase();
+    if (hints.mpn) parsed.mpn_guess = hints.mpn;
+    if (hints.sku && !parsed.mpn_guess) parsed.mpn_guess = hints.sku;
 
     const extra_flags: QuoteLineFlag[] = [];
     if (parsed.poles_unconfirmed) extra_flags.push("POLES_UNCONFIRMED");
     if (parsed.missing_critical_spec) extra_flags.push("MISSING_SPEC");
 
-    if (parsed.missing_critical_spec && parsed.category === "breaker" && !parsed.specs.amps) {
+    if (shouldLeaveUnmatched(parsed)) {
       return { parsed, top: null, candidates: [], match_type: "UNMATCHED", extra_flags };
     }
 
     const scored = new Map<string, MatchCandidate>();
-    const retrievalQuery = expandQueryForRetrieval(raw, parsed);
+    const retrievalQuery = expandQueryForRetrieval(query, parsed);
 
-    const mpnGuess = parsed.mpn_guess ?? guessMpn(raw, parsed);
+    if (hints.sku) {
+      const direct = this.byId.get(hints.sku) ?? this.catalog.find((s) => s.erp_code === hints.sku);
+      if (direct) {
+        scored.set(direct.erp_sku_id, {
+          sku: direct,
+          score: 1,
+          stage_a: 1,
+          stage_b: 0,
+          stage_c: 0,
+          reason: `Clave ERP ${direct.erp_sku_id}`,
+        });
+      }
+    }
+
+    const mpnGuess = parsed.mpn_guess ?? guessMpn(query, parsed);
     if (mpnGuess) {
       for (const sku of this.byMpn.get(normalizeMpn(mpnGuess)) ?? []) {
         scored.set(sku.erp_sku_id, {
@@ -241,6 +264,19 @@ export class HybridSkuMatcher {
   }
 }
 
+function shouldLeaveUnmatched(parsed: ParsedQuery): boolean {
+  if (parsed.category === "breaker" && !parsed.specs.amps) return true;
+  if (parsed.category === "cable" && !parsed.specs.gauge_awg) return true;
+  if (parsed.category === "lighting" && (!parsed.specs.series || !parsed.specs.amps)) return true;
+  if (parsed.category === "load_center" && (!parsed.specs.spaces || parsed.specs.flush_mount === undefined)) {
+    return true;
+  }
+  if (parsed.category === "contactor" && (!parsed.specs.amps || !parsed.specs.coil_voltage_v)) return true;
+  if (parsed.category === "fuse" && (!parsed.specs.amps || !parsed.specs.fuse_class)) return true;
+  if (/INTERRUPTOR PRINCIPAL/.test(parsed.raw.toUpperCase()) && !parsed.specs.amps) return true;
+  return false;
+}
+
 function guessMpn(raw: string, parsed: ParsedQuery): string | null {
   return parsed.mpn_guess ?? parseMexicanElectricalQuery(raw).mpn_guess;
 }
@@ -282,6 +318,12 @@ function attributeBoost(parsed: ParsedQuery, sku: EnrichedSkuRecord, stock: numb
   if (parsed.specs.conduit_type && sku.structured_specs.conduit_type === parsed.specs.conduit_type) {
     boost += 0.08;
   }
+  if (parsed.specs.coil_voltage_v && sku.structured_specs.coil_voltage_v === parsed.specs.coil_voltage_v) {
+    boost += 0.12;
+  }
+  if (parsed.specs.fuse_class && sku.structured_specs.fuse_class === parsed.specs.fuse_class) {
+    boost += 0.14;
+  }
 
   const wantedUom = preferredSellingUom(parsed, sku);
   if (wantedUom && sku.selling_uom === wantedUom) boost += 0.22;
@@ -302,9 +344,8 @@ function attributeBoost(parsed: ParsedQuery, sku: EnrichedSkuRecord, stock: numb
   if (/\bDUPLEX\b/.test(query) && /\bDUPLEX\b/.test(desc)) boost += 0.12;
 
   if (sku.is_active) boost += 0.03;
-  if (!isDuplicateSkuId(sku.erp_sku_id)) boost += 0.05;
+  if (hasCleanMpn(sku.manufacturer_part_number)) boost += 0.04;
   if (stock > 0) boost += 0.02;
-  if (isDuplicateSkuId(sku.erp_sku_id)) boost -= 0.06;
   return boost;
 }
 
@@ -377,6 +418,28 @@ function attributeCompatible(parsed: ParsedQuery, sku: EnrichedSkuRecord): boole
   if (parsed.specs.series === "POWERPACT" && sku.structured_specs.series && sku.structured_specs.series !== "POWERPACT") {
     return false;
   }
+  if (
+    parsed.specs.coil_voltage_v &&
+    sku.structured_specs.coil_voltage_v &&
+    sku.structured_specs.coil_voltage_v !== parsed.specs.coil_voltage_v
+  ) {
+    return false;
+  }
+  if (
+    parsed.specs.fuse_class &&
+    sku.structured_specs.fuse_class &&
+    sku.structured_specs.fuse_class !== parsed.specs.fuse_class
+  ) {
+    return false;
+  }
+  if (
+    parsed.specs.conduit_type &&
+    sku.structured_specs.conduit_type &&
+    sku.structured_specs.conduit_type !== parsed.specs.conduit_type &&
+    parsed.category === "conduit"
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -412,12 +475,18 @@ function compareCandidates(
     if (bu !== au) return bu - au;
   }
   if (a.sku.is_active !== b.sku.is_active) return a.sku.is_active ? -1 : 1;
-  const ad = isDuplicateSkuId(a.sku.erp_sku_id) ? 1 : 0;
-  const bd = isDuplicateSkuId(b.sku.erp_sku_id) ? 1 : 0;
-  if (ad !== bd) return ad - bd;
   const as = matcher.totalStock(a.sku.erp_sku_id);
   const bs = matcher.totalStock(b.sku.erp_sku_id);
+  const aIn = as > 0 ? 1 : 0;
+  const bIn = bs > 0 ? 1 : 0;
+  if (bIn !== aIn) return bIn - aIn;
   if (bs !== as) return bs - as;
+  const am = hasCleanMpn(a.sku.manufacturer_part_number) ? 1 : 0;
+  const bm = hasCleanMpn(b.sku.manufacturer_part_number) ? 1 : 0;
+  if (bm !== am) return bm - am;
+  const ar = specRichness(a.sku.structured_specs as Record<string, unknown>);
+  const br = specRichness(b.sku.structured_specs as Record<string, unknown>);
+  if (br !== ar) return br - ar;
   if (a.sku.updated_at !== b.sku.updated_at) return a.sku.updated_at < b.sku.updated_at ? 1 : -1;
   return a.sku.erp_sku_id.localeCompare(b.sku.erp_sku_id);
 }

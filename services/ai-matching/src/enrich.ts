@@ -27,6 +27,9 @@ const BRAND_CANON: Record<string, string> = {
   LEVITON: "Leviton",
   LEGRAND: "Legrand",
   GENERICO: "Genérico",
+  MERSEN: "Mersen",
+  FERRAZ: "Mersen",
+  SHAWMUT: "Mersen",
 };
 
 /**
