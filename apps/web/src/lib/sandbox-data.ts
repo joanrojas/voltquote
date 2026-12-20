@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type {
   BrandEquivalent,
@@ -48,6 +49,16 @@ export interface SandboxCatalog {
 
 let cached: SandboxCatalog | null = null;
 
+function canWriteDir(dir: string): boolean {
+  try {
+    mkdirSync(dir, { recursive: true });
+    accessSync(dir, constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function sandboxDataDir(): string {
   if (process.env.VOLTQUOTE_SANDBOX_DIR) return resolve(process.env.VOLTQUOTE_SANDBOX_DIR);
   const candidates = [
@@ -55,7 +66,12 @@ export function sandboxDataDir(): string {
     resolve(process.cwd(), "../../data/sandbox"),
     resolve(process.cwd(), "../data/sandbox"),
   ];
-  return candidates.find((dir) => existsSync(join(dir, "golden_rfqs.json"))) ?? candidates[1]!;
+  const existing = candidates.find((dir) => existsSync(join(dir, "golden_rfqs.json")));
+  if (existing) return existing;
+  const writable = candidates.find((dir) => canWriteDir(dir));
+  if (writable) return writable;
+  // Hosted app folders are read-only; regenerate the sandbox seed in tmp.
+  return resolve(tmpdir(), "voltquote-sandbox");
 }
 
 function readJsonl<T>(path: string): T[] {
