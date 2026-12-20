@@ -1,3 +1,5 @@
+import { D, money2, toNumber } from "@voltquote/pricing";
+
 /**
  * Display-only helpers. These format server-authoritative numbers.
  * They MUST NOT recompute IVA, FX, discounts, UoM, or margins.
@@ -28,6 +30,11 @@ export function clampConfidence(score: number): number {
 
 export function pesosToCentavos(amount: number): number {
   return Math.round(amount * 100);
+}
+
+/** Display a packages/pricing centavos snapshot. Does not recompute tax or totals. */
+export function formatMxnFromCentavos(centavos: number, currency: "MXN" | "USD" = "MXN"): string {
+  return formatMxn(toNumber(money2(D(centavos).div(100))), currency);
 }
 
 const UNITS = [

@@ -104,6 +104,20 @@ export type RfqStatus = (typeof RFQ_STATUSES)[number];
 export const QUOTE_STATUSES = ["DRAFT", "APPROVED", "SENT", "WON", "LOST"] as const;
 export type QuoteStatus = (typeof QUOTE_STATUSES)[number];
 
+export const LOST_SALE_REASONS = [
+  "PRECIO",
+  "SIN_STOCK",
+  "TIEMPO_RESPUESTA",
+  "MARCA_ESPECIFICACION",
+  "CREDITO_CONDICIONES",
+  "PROYECTO_CANCELADO",
+  "OTRO",
+] as const;
+export type LostSaleReason = (typeof LOST_SALE_REASONS)[number];
+
+export const LOST_SALE_SCOPES = ["QUOTE", "LINE"] as const;
+export type LostSaleScope = (typeof LOST_SALE_SCOPES)[number];
+
 export const MATCH_TYPES = ["EXACT", "EQUIVALENT", "MANUAL", "UNMATCHED"] as const;
 export type MatchType = (typeof MATCH_TYPES)[number];
 
@@ -426,6 +440,33 @@ export interface QuoteLine {
     score: number;
     reason: string;
   }>;
+}
+
+/**
+ * Immutable lost-sale snapshot. lost_amount_centavos is copied from the
+ * packages/pricing quote/line snapshot; it is never recomputed by the BFF.
+ * sku_code is a string so leading zeros from the ERP are preserved.
+ */
+export interface LostSaleEvent {
+  id: string;
+  distributor_id: string;
+  rfq_id: string;
+  quote_id: string;
+  /** Null for quote-level LOST; set for partial line-level losses. */
+  line_id: string | null;
+  sku_code: string;
+  reason: LostSaleReason;
+  competitor_price_centavos: number | null;
+  note: string | null;
+  lost_amount_centavos: number;
+  /** Opaque hosted-viewer identity. Separate from the ERP app_user UUID. */
+  actor_id: string;
+  recorded_at: string;
+  scope: LostSaleScope;
+  brand: string | null;
+  family: string | null;
+  buyer_key: string;
+  buyer_name: string;
 }
 
 export interface AuditEvent {

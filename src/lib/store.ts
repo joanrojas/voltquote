@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { AsyncLocalStorage } from "node:async_hooks";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { AuditEvent } from "@voltquote/schema";
+import type { AuditEvent, LostSaleEvent } from "@voltquote/schema";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { ApiError } from "./errors";
 import {
@@ -18,6 +18,7 @@ export interface MemoryStore {
   goldenIndex: Map<string, string>;
   audit: AuditEvent[];
   idempotency: Map<string, IdempotencyRecord>;
+  lostSaleEvents: LostSaleEvent[];
   folioSeq: number;
   seeded: boolean;
   customersSeeded: boolean;
@@ -30,6 +31,7 @@ interface SerializedStore {
   goldenIndex: Array<[string, string]>;
   audit: AuditEvent[];
   idempotency: Array<[string, IdempotencyRecord]>;
+  lostSaleEvents: LostSaleEvent[];
   folioSeq: number;
   seeded: boolean;
   customersSeeded?: boolean;
@@ -62,6 +64,7 @@ function emptyStore(): MemoryStore {
     goldenIndex: new Map(),
     audit: [],
     idempotency: new Map(),
+    lostSaleEvents: [],
     folioSeq: 1,
     seeded: false,
     customersSeeded: false,
@@ -85,6 +88,7 @@ function serialize(store: MemoryStore): SerializedStore {
     goldenIndex: [...store.goldenIndex.entries()],
     audit: store.audit,
     idempotency: [...store.idempotency.entries()],
+    lostSaleEvents: store.lostSaleEvents,
     folioSeq: store.folioSeq,
     seeded: store.seeded,
     customersSeeded: store.customersSeeded,
@@ -99,6 +103,7 @@ function deserialize(raw: SerializedStore): MemoryStore {
     goldenIndex: new Map(raw.goldenIndex ?? []),
     audit: raw.audit ?? [],
     idempotency: new Map(raw.idempotency ?? []),
+    lostSaleEvents: raw.lostSaleEvents ?? [],
     folioSeq: raw.folioSeq ?? 1,
     seeded: Boolean(raw.seeded),
     customersSeeded: Boolean(raw.customersSeeded),
@@ -130,11 +135,15 @@ function writeFileStore(distributorId: string, store: MemoryStore): void {
   renameSync(tmp, path);
 }
 
-function postgresEnabled(): boolean {
+export function postgresStoreEnabled(): boolean {
   return Boolean(process.env.DATABASE_URL?.trim()) && process.env.VOLTQUOTE_STORE !== "file";
 }
 
-async function withAppClient<T>(
+function postgresEnabled(): boolean {
+  return postgresStoreEnabled();
+}
+
+export async function withAppClient<T>(
   distributorId: string,
   fn: (client: import("pg").PoolClient) => Promise<T>,
 ): Promise<T> {

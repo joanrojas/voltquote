@@ -8,6 +8,7 @@ import { api, newIdempotencyKey } from "@/lib/api-client";
 import { partitionExceptionReview } from "@/lib/exception-review";
 import { copperTtlLabel, formatConfidence, formatMxn, formatPct } from "@/lib/money";
 import type { ApprovalGateResult, RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
+import { LostSaleCapture } from "@/components/LostSaleModal";
 
 type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR";
 
@@ -272,6 +273,18 @@ export default function ReviewWorkspacePage() {
       {blocked.length > 0 ? (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-950">
           Bloqueos: {blocked.map((g) => g.message).join(" · ")}
+        </div>
+      ) : null}
+      {data.quote.status === "APPROVED" ||
+      data.quote.status === "SENT" ||
+      data.quote.status === "WON" ||
+      data.quote.status === "LOST" ? (
+        <div className="border-b border-slate-200 bg-white px-4 py-2">
+          <LostSaleCapture
+            rfqId={rfqId}
+            workspace={data}
+            onChanged={() => queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] })}
+          />
         </div>
       ) : null}
       {toast ? (

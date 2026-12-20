@@ -6,6 +6,8 @@ import {
   CUSTOMER_SEGMENTS,
   EQUIVALENCE_TYPES,
   ERP_TYPES,
+  LOST_SALE_REASONS,
+  LOST_SALE_SCOPES,
   MATCH_TYPES,
   QUOTE_LINE_FLAGS,
   QUOTE_STATUSES,
@@ -34,6 +36,8 @@ export const TrafficLightSchema = z.enum(TRAFFIC_LIGHTS);
 export const EquivalenceTypeSchema = z.enum(EQUIVALENCE_TYPES);
 export const AuditActionSchema = z.enum(AUDIT_ACTIONS);
 export const QuoteLineFlagSchema = z.enum(QUOTE_LINE_FLAGS);
+export const LostSaleReasonSchema = z.enum(LOST_SALE_REASONS);
+export const LostSaleScopeSchema = z.enum(LOST_SALE_SCOPES);
 
 export const StructuredSpecsSchema = z
   .object({
@@ -284,6 +288,63 @@ export const QuoteLineSchema = z.object({
     }),
   ),
 });
+
+export const LostSaleEventSchema = z.object({
+  id: z.string().min(1),
+  distributor_id: z.string().min(1),
+  rfq_id: z.string().min(1),
+  quote_id: z.string().min(1),
+  line_id: z.string().min(1).nullable(),
+  sku_code: z.string(),
+  reason: LostSaleReasonSchema,
+  competitor_price_centavos: z.number().int().nonnegative().nullable(),
+  note: z.string().max(280).nullable(),
+  lost_amount_centavos: z.number().int().nonnegative(),
+  actor_id: z.string().min(1),
+  recorded_at: isoDateTime,
+  scope: LostSaleScopeSchema,
+  brand: z.string().nullable(),
+  family: z.string().nullable(),
+  buyer_key: z.string().min(1),
+  buyer_name: z.string().min(1),
+});
+
+export const RecordLostSaleRequestSchema = z
+  .object({
+    scope: LostSaleScopeSchema,
+    line_id: z.string().min(1).optional(),
+    reason: LostSaleReasonSchema,
+    competitor_price_centavos: z.number().int().nonnegative().optional(),
+    competitor_price_mxn: z
+      .string()
+      .regex(/^\d+(\.\d{1,2})?$/, "competitor_price_mxn debe ser un monto MXN con hasta 2 decimales")
+      .optional(),
+    note: z.string().max(280).optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.scope === "LINE" && !value.line_id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "line_id es obligatorio para una pérdida de línea",
+        path: ["line_id"],
+      });
+    }
+    if (value.scope === "QUOTE" && value.line_id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "line_id no aplica al marcar la cotización completa como perdida",
+        path: ["line_id"],
+      });
+    }
+    if (value.competitor_price_centavos != null && value.competitor_price_mxn != null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Envía el precio de competencia en centavos o en MXN, no ambos",
+        path: ["competitor_price_centavos"],
+      });
+    }
+  });
 
 export const AuditEventSchema = z.object({
   id: z.string().min(1),

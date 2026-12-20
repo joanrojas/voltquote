@@ -10,6 +10,9 @@ import {
   RfqLineSchema,
   RfqSchema,
   AuditEventSchema,
+  LostSaleEventSchema,
+  LostSaleReasonSchema,
+  RecordLostSaleRequestSchema,
 } from "../src/index.js";
 
 describe("canonical Zod validators", () => {
@@ -200,5 +203,54 @@ describe("canonical Zod validators", () => {
       payload: { folio: "COT-0001" },
       created_at: "2026-12-20T08:00:00-06:00",
     });
+  });
+
+  it("accepts LostSaleReason values and preserves leading-zero SKU codes", () => {
+    expect(LostSaleReasonSchema.parse("SIN_STOCK")).toBe("SIN_STOCK");
+    expect(() => LostSaleReasonSchema.parse("PRICE")).toThrow();
+    const event = LostSaleEventSchema.parse({
+      id: "lost-1",
+      distributor_id: "d1",
+      rfq_id: "rfq-1",
+      quote_id: "q1",
+      line_id: "ql1",
+      sku_code: "00120",
+      reason: "PRECIO",
+      competitor_price_centavos: 185050,
+      note: "Igualar lista del competidor",
+      lost_amount_centavos: 24000,
+      actor_id: "local-dev",
+      recorded_at: "2026-12-20T08:00:00-06:00",
+      scope: "LINE",
+      brand: "SCHNEIDER",
+      family: "breaker",
+      buyer_key: "CLI-0482",
+      buyer_name: "Tableros Eléctricos Industriales del Norte S.A. de C.V.",
+    });
+    expect(event.sku_code).toBe("00120");
+    expect(event.lost_amount_centavos).toBe(24000);
+  });
+
+  it("rejects lost-sale requests that send client totals or omit a line id", () => {
+    expect(() =>
+      RecordLostSaleRequestSchema.parse({
+        scope: "LINE",
+        reason: "SIN_STOCK",
+      }),
+    ).toThrow();
+    expect(() =>
+      RecordLostSaleRequestSchema.parse({
+        scope: "QUOTE",
+        reason: "PRECIO",
+        lost_amount_centavos: 999,
+      }),
+    ).toThrow();
+    expect(
+      RecordLostSaleRequestSchema.parse({
+        scope: "QUOTE",
+        reason: "PRECIO",
+        competitor_price_mxn: "1850.50",
+      }).reason,
+    ).toBe("PRECIO");
   });
 });

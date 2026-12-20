@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { copperTtlLabel, formatConfidence, importeConLetra, pesosToCentavos } from "../src/lib/money";
+import {
+  copperTtlLabel,
+  formatConfidence,
+  formatMxnFromCentavos,
+  importeConLetra,
+  pesosToCentavos,
+} from "../src/lib/money";
 
 describe("display helpers", () => {
   it("formats Mexican importe con letra from server totals", () => {
@@ -8,6 +14,10 @@ describe("display helpers", () => {
 
   it("converts pesos to centavos without recomputing IVA", () => {
     expect(pesosToCentavos(116.5)).toBe(11650);
+  });
+
+  it("formats a pricing centavos snapshot without recomputing IVA", () => {
+    expect(formatMxnFromCentavos(154075)).toContain("1,540.75");
   });
 
   it("classifies copper TTL labels", () => {
