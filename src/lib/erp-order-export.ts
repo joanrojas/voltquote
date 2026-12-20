@@ -1,4 +1,3 @@
-import type { ViewerIdentity } from "./viewer-audit";
 import {
   exportQuoteErp,
   type ExportFormat,
@@ -11,7 +10,6 @@ import { loadSandboxCatalog } from "./sandbox-data";
 import { appendAudit, getStore, idempotencyKey } from "./store";
 import type { TenantContext } from "./tenant";
 import type { StoredRfq, WorkspaceQuoteLine } from "./types";
-import { viewerAudit } from "./viewer-audit";
 
 export const ERP_ORDER_FORMATS = ["MICROSIP", "CONTPAQI", "ASPEL_SAE"] as const;
 export type ErpOrderFormat = (typeof ERP_ORDER_FORMATS)[number];
@@ -57,12 +55,7 @@ export function isPricedExportLine(line: WorkspaceQuoteLine): boolean {
   return true;
 }
 
-export async function markQuoteWon(
-  tenant: TenantContext,
-  rfqId: string,
-  identity: ViewerIdentity | null,
-  idempotency: string,
-) {
+export async function markQuoteWon(tenant: TenantContext, rfqId: string, idempotency: string) {
   const route = `POST /api/rfqs/${rfqId}/won`;
   const cached = readIdempotent(tenant.distributor_id, route, idempotency);
   if (cached) return cached;
@@ -77,26 +70,24 @@ export async function markQuoteWon(
     throw new ApiError(422, "QUOTE_NOT_APPROVED", "Solo una cotización aprobada o enviada puede marcarse como Ganada");
   }
 
-  const viewer = viewerAudit(tenant, identity);
+  const previousStatus = stored.quote.status;
   stored.quote = { ...stored.quote, status: "WON", version: stored.quote.version + 1 };
   stored.rfq = { ...stored.rfq, status: "WON" };
   appendAudit({
     id: newId(),
     distributor_id: tenant.distributor_id,
-    user_id: viewer.user_id,
+    user_id: tenant.user.id,
     actor_id: tenant.actor_id,
     entity_type: "quote",
     entity_id: stored.quote.id,
     action: "MARK_WON",
     payload: {
       folio: stored.quote.folio,
-      previous_status: "APPROVED",
+      previous_status: previousStatus,
       status: "WON",
       actor_id: tenant.actor_id,
-      viewer_sub: viewer.viewer_sub,
-      viewer_email: viewer.viewer_email,
-      viewer_name: viewer.viewer_name,
-      viewer_simulated: viewer.viewer_simulated,
+      actor_name: tenant.user.full_name,
+      viewer_email: tenant.user.email,
       viewer_mode: tenant.viewer_mode,
     },
     created_at: new Date().toISOString(),
@@ -111,7 +102,6 @@ export async function exportWonOrder(
   tenant: TenantContext,
   rfqId: string,
   format: ErpOrderFormat,
-  identity: ViewerIdentity | null,
   idempotency: string,
 ): Promise<ErpOrderArtifact> {
   const route = `POST /api/rfqs/${rfqId}/export/erp`;
@@ -170,12 +160,11 @@ export async function exportWonOrder(
 
   const filename = pedidoFilename(stored.quote.folio, format);
   const confirmation = `Pedido de Venta ${stored.quote.folio} exportado para ${spec.label}. Impórtalo en tu ERP. VoltQuote no escribe tablas del ERP ni timbra CFDI 4.0.`;
-  const viewer = viewerAudit(tenant, identity);
   stored.quote = { ...stored.quote, erp_export_url: `memory://${filename}` };
   appendAudit({
     id: newId(),
     distributor_id: tenant.distributor_id,
-    user_id: viewer.user_id,
+    user_id: tenant.user.id,
     actor_id: tenant.actor_id,
     entity_type: "quote",
     entity_id: stored.quote.id,
@@ -188,9 +177,8 @@ export async function exportWonOrder(
       file_sha256: artifact.sha256,
       excluded_unpriced_lines: stored.quote_lines.length - priced.length,
       actor_id: tenant.actor_id,
-      viewer_sub: viewer.viewer_sub,
-      viewer_email: viewer.viewer_email,
-      viewer_name: viewer.viewer_name,
+      actor_name: tenant.user.full_name,
+      viewer_email: tenant.user.email,
       viewer_mode: tenant.viewer_mode,
       cfdi_timbrado: false,
       erp_writeback: false,
@@ -238,10 +226,7 @@ async function toExportQuote(stored: StoredRfq, priced: WorkspaceQuoteLine[]): P
       matched_sku_id: line.matched_sku_id,
       erp_code: line.sku?.erp_code ?? "",
       description: line.sku?.raw_description ?? line.raw_text,
-      traffic_light:
-        line.flags.includes("BELOW_MARGIN_FLOOR") && line.margin_approved_by_user_id
-          ? "YELLOW"
-          : line.traffic_light,
+      traffic_light: exportTrafficLight(line),
       quoted_qty: line.quoted_qty,
       quoted_uom: line.quoted_uom,
       unit_list_price: line.unit_list_price,
@@ -276,6 +261,17 @@ async function toExportQuote(stored: StoredRfq, priced: WorkspaceQuoteLine[]): P
     },
     lines,
   };
+}
+
+export function exportTrafficLight(line: WorkspaceQuoteLine): WorkspaceQuoteLine["traffic_light"] {
+  const onlyApprovedMargin =
+    line.traffic_light === "RED" &&
+    line.flags.includes("BELOW_MARGIN_FLOOR") &&
+    !line.flags.includes("ZERO_STOCK") &&
+    !line.flags.includes("LINE_VALUE_OUTLIER") &&
+    line.match_type !== "UNMATCHED" &&
+    Boolean(line.margin_approved_by_user_id);
+  return onlyApprovedMargin ? "YELLOW" : line.traffic_light;
 }
 
 function requireTenantQuote(tenant: TenantContext, rfqId: string): StoredRfq {

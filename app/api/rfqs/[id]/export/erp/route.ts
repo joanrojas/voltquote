@@ -1,12 +1,11 @@
 import { exportWonOrder, parseErpOrderFormat } from "@/lib/erp-order-export";
-import { requireIdempotencyKey } from "@/lib/http";
+import { requireIdempotencyKey, withTenant } from "@/lib/http";
 import { ApiError } from "@/lib/errors";
-import { withViewerTenant } from "@/lib/viewer-http";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
-  return withViewerTenant(request, async (tenant, identity) => {
+  return withTenant(request, async (tenant) => {
     const { id } = await context.params;
     const idempotency = requireIdempotencyKey(request);
     const body = (await request.json().catch(() => null)) as { format?: string } | null;
@@ -14,7 +13,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       throw new ApiError(400, "VALIDATION_ERROR", "JSON inválido");
     }
     const format = parseErpOrderFormat(body.format);
-    const artifact = await exportWonOrder(tenant, id, format, identity, idempotency);
+    const artifact = await exportWonOrder(tenant, id, format, idempotency);
     return new Response(new Uint8Array(artifact.bytes), {
       status: 200,
       headers: {

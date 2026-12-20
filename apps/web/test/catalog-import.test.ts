@@ -9,11 +9,11 @@ import {
   livePriceSnapshot,
   previewCatalogUpload,
 } from "../src/lib/catalog-import";
-import { createRfq, searchCatalog } from "../src/lib/quote-service";
+import { createRfq, getAuditTrail, searchCatalog } from "../src/lib/quote-service";
 import { loadSandboxCatalog } from "../src/lib/sandbox-data";
 import { MAX_CATALOG_UPLOAD_BYTES, withTempDir } from "../src/lib/upload-cap";
 import { TENANT_B_ID } from "../src/lib/types";
-import { resetAll, sandboxTenant } from "./helpers";
+import { resetAll, sandboxTenant, tenantB } from "./helpers";
 
 const IMPORT_CSV = [
   "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio",
@@ -77,7 +77,7 @@ describe("guided catalog import", () => {
     const summary = await commitCatalogUpload(
       tenant,
       { name: "catalogo.csv", bytes: Buffer.from(IMPORT_CSV, "utf8") },
-      null,
+      "commit-unit-1",
     );
     expect(summary.skus_created).toBe(1);
     const live = livePriceSnapshot(tenant, "VQIMP20");
@@ -139,8 +139,38 @@ describe("guided catalog import", () => {
     expect(summary.skus_created).toBeGreaterThan(0);
     expect(summary.message).toMatch(/SKUs creados/);
 
+    const replay = await commitRoute(
+      multipartRequest(
+        "http://voltquote.test/api/catalog/import/commit",
+        "plantilla.csv",
+        Buffer.from(CATALOG_TEMPLATE_CSV, "utf8"),
+        { "Idempotency-Key": "commit-1" },
+      ),
+    );
+    expect(replay.status).toBe(200);
+    const replayBody = (await replay.json()) as { skus_created: number };
+    expect(replayBody.skus_created).toBe(summary.skus_created);
+    const tenant = await sandboxTenant();
+    expect(getAuditTrail(tenant.distributor_id).filter((event) => event.action === "SYNC_CATALOG")).toHaveLength(1);
+
     const template = await templateRoute(new Request("http://voltquote.test/api/catalog/import/template"));
     expect(template.status).toBe(200);
     expect(template.headers.get("content-disposition")).toContain("plantilla-catalogo-voltquote.csv");
+  });
+
+  it("does not use the sandbox catalog to classify another tenant's created vs updated SKUs", async () => {
+    const catalog = await loadSandboxCatalog();
+    const existing = catalog.skus[0]!;
+    const csv = [
+      "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio",
+      `${existing.erp_sku_id},${existing.manufacturer_part_number},SKU TENANT B ${existing.erp_sku_id},GENERICO,PZA,10.00,MXN,7.00,1,CEDIS_MTY,14/12/2026`,
+    ].join("\n");
+    const summary = await commitCatalogUpload(
+      tenantB(),
+      { name: "tenant-b.csv", bytes: Buffer.from(csv, "utf8") },
+      "tenant-b-commit",
+    );
+    expect(summary.skus_created).toBe(1);
+    expect(summary.skus_updated).toBe(0);
   });
 });

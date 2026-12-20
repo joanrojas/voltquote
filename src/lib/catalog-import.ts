@@ -1,7 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
-import type { ViewerIdentity } from "./viewer-audit";
 import type { CanonicalPriceRecord, ColumnMappingProfileConfig } from "@voltquote/schema";
 import { DEFAULT_COPPER_TTL_HOURS, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import {
@@ -13,14 +12,13 @@ import {
   sniffFile,
   type LiveCatalog,
 } from "@voltquote/erp-connectors";
-import { upsertOverlayRecords } from "./catalog-overlay";
+import { getCatalogOverlay, upsertOverlayRecords } from "./catalog-overlay";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
 import { invalidateMergedCatalog, loadSandboxCatalog } from "./sandbox-data";
-import { appendAudit } from "./store";
+import { appendAudit, getStore, idempotencyKey } from "./store";
 import type { TenantContext } from "./tenant";
 import { assertUploadSize, withTempDir } from "./upload-cap";
-import { viewerAudit } from "./viewer-audit";
 
 export const CATALOG_TEMPLATE_FILENAME = "plantilla-catalogo-voltquote.csv";
 export const CATALOG_TEMPLATE_CSV = [
@@ -130,8 +128,14 @@ export async function previewCatalogUpload(
 export async function commitCatalogUpload(
   tenant: TenantContext,
   file: { name: string; bytes: Buffer },
-  identity: ViewerIdentity | null,
+  idempotency: string,
 ): Promise<CatalogImportSummary> {
+  const route = "POST /api/catalog/import/commit";
+  const cached = getStore().idempotency.get(idempotencyKey(tenant.distributor_id, route, idempotency));
+  if (cached && Date.now() - cached.created_at <= 24 * 3_600_000) {
+    return cached.body as CatalogImportSummary;
+  }
+
   const prepared = await prepareUpload(tenant, file);
   const parsed = await parseTier1File({
     bytes: prepared.bytes,
@@ -146,7 +150,7 @@ export async function commitCatalogUpload(
 
   const service = ingestFor(tenant.distributor_id);
   const principal = service.authenticate(`Bearer ${tokenFor(tenant.distributor_id)}`);
-  const before = new Set((await loadSandboxCatalog()).skuById.keys());
+  const before = await existingSkuIds(tenant);
   const run = service.openRun(principal, {
     tier: 1,
     erp_type: String(prepared.profile.erp_type),
@@ -215,11 +219,10 @@ export async function commitCatalogUpload(
     }
   }
 
-  const viewer = viewerAudit(tenant, identity);
   appendAudit({
     id: newId(),
     distributor_id: tenant.distributor_id,
-    user_id: viewer.user_id,
+    user_id: tenant.user.id,
     actor_id: tenant.actor_id,
     entity_type: "ErpSyncRun",
     entity_id: committed.run.id,
@@ -232,15 +235,14 @@ export async function commitCatalogUpload(
       errors_omitted: parsed.errors.length,
       read_only: true,
       actor_id: tenant.actor_id,
-      viewer_sub: viewer.viewer_sub,
-      viewer_email: viewer.viewer_email,
+      actor_name: tenant.user.full_name,
+      viewer_email: tenant.user.email,
       viewer_mode: tenant.viewer_mode,
-      viewer_name: viewer.viewer_name,
     },
     created_at: new Date().toISOString(),
   });
 
-  return {
+  const summary: CatalogImportSummary = {
     skus_created: created,
     skus_updated: updated,
     skus_unchanged: Math.max(0, committed.run.unchanged),
@@ -248,6 +250,23 @@ export async function commitCatalogUpload(
     prices_preserved: pricesPreserved,
     message: `Catálogo importado: ${created} SKUs creados, ${updated} actualizados, ${parsed.errors.length} errores omitidos.`,
   };
+  getStore().idempotency.set(idempotencyKey(tenant.distributor_id, route, idempotency), {
+    key: idempotency,
+    distributor_id: tenant.distributor_id,
+    route,
+    status: 200,
+    body: summary,
+    created_at: Date.now(),
+  });
+  return summary;
+}
+
+async function existingSkuIds(tenant: TenantContext): Promise<Set<string>> {
+  const ids = new Set(getCatalogOverlay(tenant.distributor_id).skus.keys());
+  if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return ids;
+  const catalog = await loadSandboxCatalog();
+  for (const skuId of catalog.skuById.keys()) ids.add(skuId);
+  return ids;
 }
 
 export function livePriceSnapshot(tenant: TenantContext, erpSkuId: string): CanonicalPriceRecord | null {

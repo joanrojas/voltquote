@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { POST as wonRoute } from "../../../app/api/rfqs/[id]/won/route";
 import { POST as exportRoute } from "../../../app/api/rfqs/[id]/export/erp/route";
 import { approveQuote, createRfq, getWorkspace, patchQuoteLine } from "../src/lib/quote-service";
-import { exportWonOrder, markQuoteWon } from "../src/lib/erp-order-export";
+import { exportTrafficLight, exportWonOrder, markQuoteWon } from "../src/lib/erp-order-export";
 import { getAuditTrail } from "../src/lib/quote-service";
 import { TENANT_B_ID } from "../src/lib/types";
 import { resetAll, sandboxTenant } from "./helpers";
@@ -70,24 +70,33 @@ describe("Won quotes and ERP Pedido export", () => {
     process.env.VOLTQUOTE_SUPERVISOR_PIN = TEST_SUPERVISOR_PIN;
   });
 
+  it("downgrades RED to YELLOW only when approved margin is the sole RED cause", () => {
+    const base = {
+      traffic_light: "RED" as const,
+      flags: ["BELOW_MARGIN_FLOOR"] as Array<"BELOW_MARGIN_FLOOR" | "ZERO_STOCK">,
+      match_type: "EXACT" as const,
+      margin_approved_by_user_id: "sup-1",
+    };
+    expect(exportTrafficLight(base as never)).toBe("YELLOW");
+    expect(
+      exportTrafficLight({
+        ...base,
+        flags: ["BELOW_MARGIN_FLOOR", "ZERO_STOCK"],
+      } as never),
+    ).toBe("RED");
+  });
+
   it("marks an approved quote WON and records viewer identity on the AuditEvent", async () => {
     const { tenant, approved } = await approvedPricedQuote();
-    const identity = {
-      verified: true as const,
-      sub: "user:hosted-rep",
-      email: "rep@hosted.demo",
-      name: "Rep Hosted",
-      kind: "person" as const,
-      simulated: false,
-    };
-    const won = await markQuoteWon(tenant, approved.rfq.id, identity, "won-1");
+    const won = await markQuoteWon(tenant, approved.rfq.id, "won-1");
     expect(won).toMatchObject({ status: "WON", rfq_status: "WON" });
     const workspace = await getWorkspace(tenant, approved.rfq.id);
     expect(workspace.quote.status).toBe("WON");
     const event = getAuditTrail(tenant.distributor_id).find((row) => row.action === "MARK_WON");
     expect(event?.user_id).toBe(tenant.user.id);
-    expect(event?.payload.viewer_sub).toBe("user:hosted-rep");
-    expect(event?.payload.viewer_email).toBe("rep@hosted.demo");
+    expect(event?.actor_id).toBe(tenant.actor_id);
+    expect(event?.payload.previous_status).toBe("APPROVED");
+    expect(event?.payload.viewer_email).toBe(tenant.user.email);
   });
 
   it("exports Microsip, CONTPAQi, and Aspel Pedido files and skips Por Cotizar lines", async () => {
@@ -102,20 +111,20 @@ describe("Won quotes and ERP Pedido export", () => {
       version = await clearLineGates(tenant, created.rfq.id, line, version, { markUnmatchedPorCotizar: true });
     }
     const approved = await approveQuote(tenant, created.rfq.id, version, "approve-mixed");
-    await markQuoteWon(tenant, approved.rfq.id, null, "won-mixed");
+    await markQuoteWon(tenant, approved.rfq.id, "won-mixed");
 
-    const microsip = await exportWonOrder(tenant, approved.rfq.id, "MICROSIP", null, "exp-micro");
+    const microsip = await exportWonOrder(tenant, approved.rfq.id, "MICROSIP", "exp-micro");
     expect(microsip.filename).toBe(`pedido-${approved.quote.folio}-microsip.txt`);
     const microsipText = new TextDecoder("windows-1252").decode(microsip.bytes);
     expect(microsipText).toContain("FOLIO\tFECHA\tCLAVE_CLIENTE");
     expect(microsipText).toContain(approved.quote.folio);
     expect(microsipText).not.toMatch(/XYZ-NO-EXISTE|timbr|PAC UUID/i);
 
-    const contpaqi = await exportWonOrder(tenant, approved.rfq.id, "CONTPAQI", null, "exp-contpaqi");
+    const contpaqi = await exportWonOrder(tenant, approved.rfq.id, "CONTPAQI", "exp-contpaqi");
     expect(contpaqi.filename).toBe(`pedido-${approved.quote.folio}-contpaqi.txt`);
     expect(contpaqi.bytes.toString("utf8")).toContain("CCODIGOPRODUCTO");
 
-    const aspel = await exportWonOrder(tenant, approved.rfq.id, "ASPEL_SAE", null, "exp-aspel");
+    const aspel = await exportWonOrder(tenant, approved.rfq.id, "ASPEL_SAE", "exp-aspel");
     expect(aspel.filename).toBe(`pedido-${approved.quote.folio}-aspel.csv`);
     expect(aspel.bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))).toBe(true);
     expect(aspel.bytes.subarray(3).toString("utf8")).toContain("CVE_DOC,CVE_CLPV,FECHA_DOC");
@@ -134,7 +143,7 @@ describe("Won quotes and ERP Pedido export", () => {
       version = patched.quote_version;
     }
     const approved = await approveQuote(tenant, created.rfq.id, version, "approve-zero");
-    await expect(exportWonOrder(tenant, approved.rfq.id, "MICROSIP", null, "exp-zero")).rejects.toMatchObject({
+    await expect(exportWonOrder(tenant, approved.rfq.id, "MICROSIP", "exp-zero")).rejects.toMatchObject({
       status: 422,
       code: "NO_PRICED_LINES",
     });
