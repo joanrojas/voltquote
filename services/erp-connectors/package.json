@@ -14,7 +14,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && mkdir -p dist/tier1/presets && cp src/tier1/presets/*.json dist/tier1/presets/",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:fast": "vitest run"
   },
   "dependencies": {
     "@voltquote/pricing": "*",

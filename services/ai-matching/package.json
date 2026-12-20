@@ -15,6 +15,7 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:fast": "vitest run",
     "eval": "npm run build && node dist/eval-cli.js",
     "eval:dump-misses": "npm run build && node dist/eval-cli.js --dump-misses"
   },

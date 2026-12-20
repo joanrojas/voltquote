@@ -14,8 +14,73 @@ permissions:
   contents: read
 
 jobs:
-  typescript:
-    name: TypeScript & Postgres/RLS
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-latest
+    outputs:
+      postgres_rls: ${{ steps.filter.outputs.postgres_rls }}
+      playwright_e2e: ${{ steps.filter.outputs.playwright_e2e }}
+      windows_sync: ${{ steps.filter.outputs.windows_sync }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Classify changed paths
+        id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            node scripts/ci-path-filter.mjs --event push
+          else
+            node scripts/ci-path-filter.mjs \
+              --base "${{ github.event.pull_request.base.sha }}" \
+              --head "${{ github.event.pull_request.head.sha }}"
+          fi
+
+  fast-checks:
+    name: Fast Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint migrations
+        run: npm run lint:migrations
+
+      - name: Lint AGENTS.md contract
+        run: npm run lint:agents
+
+      - name: Check structured roadmap
+        run: npm run roadmap:check
+
+      - name: Fast unit tests
+        run: npm run test:fast
+
+      - name: Eval
+        run: npm run eval
+
+  postgres-rls:
+    name: Postgres & RLS
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.postgres_rls == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -43,38 +108,19 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.23"
-          cache-dependency-path: agents/windows-sync-agent/go.sum
-
       - name: Install PostgreSQL client
         run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Lint migrations
-        run: npm run lint:migrations
-
-      - name: Lint AGENTS.md contract
-        run: npm run lint:agents
-
-      - name: Check structured roadmap
-        run: npm run roadmap:check
-
-      - name: Test
-        run: npm test
-
-      - name: Eval
-        run: npm run eval
+      - name: Postgres RLS tests
+        run: npm run test:db
 
   playwright-e2e:
     name: Playwright E2E
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.playwright_e2e == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -105,6 +151,8 @@ jobs:
 
   windows-sync-agent:
     name: Go Windows Sync Agent
+    needs: changes
+    if: github.event_name == 'push' || needs.changes.outputs.windows_sync == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -124,3 +172,37 @@ jobs:
 
       - name: Build windows/amd64
         run: GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync
+
+  ci-gate:
+    name: CI Gate
+    if: always()
+    needs: [changes, fast-checks, postgres-rls, playwright-e2e, windows-sync-agent]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require Fast Checks and honor skipped path filters
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          FAST: ${{ needs.fast-checks.result }}
+          POSTGRES: ${{ needs.postgres-rls.result }}
+          PLAYWRIGHT: ${{ needs.playwright-e2e.result }}
+          WINDOWS: ${{ needs.windows-sync-agent.result }}
+        run: |
+          echo "changes=$CHANGES fast-checks=$FAST postgres-rls=$POSTGRES playwright-e2e=$PLAYWRIGHT windows-sync-agent=$WINDOWS"
+          fail=0
+          if [ "$CHANGES" != "success" ]; then
+            echo "Detect Changed Paths must succeed (got $CHANGES)"
+            fail=1
+          fi
+          if [ "$FAST" != "success" ]; then
+            echo "Fast Checks must succeed (got $FAST)"
+            fail=1
+          fi
+          for pair in "Postgres & RLS:$POSTGRES" "Playwright E2E:$PLAYWRIGHT" "Go Windows Sync Agent:$WINDOWS"; do
+            name="${pair%%:*}"
+            result="${pair##*:}"
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "$name must be success or skipped (got $result)"
+              fail=1
+            fi
+          done
+          exit "$fail"

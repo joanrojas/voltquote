@@ -17,7 +17,7 @@ Live app: https://voltquote.apps.grok.bot
 | `app/` | Next.js App Router pages and route handlers (`app/api/**`, `app/rfqs/**`). SSR pages must render; they must never return HTTP 401. |
 | `src/` | Shared web libraries and UI (`src/lib/**`, `src/components/**`): tenant/viewer identity, PIN lockout, upload caps, BFF quote service, PDF, money display helpers. |
 | `apps/web` | Workspace wrapper. `apps/web/app` and `apps/web/src` symlink to the root `app/` and `src/` trees. Vitest lives in `apps/web/test/`. |
-| `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`, `roadmap.mjs`). Prefer scripts over prose-only checks. |
+| `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`, `ci-path-filter.mjs`, `roadmap.mjs`). Prefer scripts over prose-only checks. |
 | `roadmap/` | Structured backlog source of truth (`BACKLOG.json`, `BACKLOG.schema.json`) and the offline viewer `Mapa_VoltQuote.html`. |
 | `tests/` | Playwright E2E (`tests/e2e/`) and roadmap unit tests (`tests/roadmap.test.mjs`). Production-parity runs use `npm run build` + `next start`, not `next dev`. |
 | `.github/workflows/` | CI (`ci.yml`) and QA-approved auto-merge (`auto-merge.yml`). |
@@ -83,9 +83,20 @@ Run and pass:
 
 CI job names that auto-merge requires:
 
-- `TypeScript & Postgres/RLS`
-- `Playwright E2E`
-- `Go Windows Sync Agent`
+- `Fast Checks`
+- `CI Gate`
+
+Path-filtered CI jobs (`Postgres & RLS`, `Playwright E2E`, `Go Windows Sync Agent`) may be skipped on a PR when `scripts/ci-path-filter.mjs` reports they are out of scope. `CI Gate` still fails if any of those jobs fails or is cancelled. Pushes to `main` always run the full suite.
+
+### Draft-first PR & batched QA review protocol
+
+The GitHub QA listener supports `pr-opened` and `pr-comment`. It does not support `ready_for_review` or `labeled` events.
+
+1. Open PRs as Draft while iterating and batching commits.
+2. Once local verification and `CI Gate` are green, mark the PR Ready for review **and** post a PR comment containing `/ready-for-qa` to wake `@VoltQuote QA & Reviewer` once.
+3. If QA applies `changes-requested`, convert back to Draft (or batch all fixes before commenting), wait for `CI Gate` to pass, and post a single `/ready-for-qa` PR comment to trigger one clean re-review round.
+
+Do not drip-feed commits or repeat `/ready-for-qa` while a review round is in flight.
 
 ### Auto-merge flow
 
@@ -103,7 +114,7 @@ These changes require the `needs-human-review` label and are never auto-merged u
 - `AGENTS.md`
 - `.github/workflows/`
 
-The auto-merge workflow skips PRs that touch those boundaries unless the PR has the explicit `allow-auto-merge` label. Path checks cover `AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, `packages/pricing/`, `.cursor/rules/`, `scripts/check-agents-md.mjs`, auth/PIN/session/tenant files (`src/lib/viewer-identity.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/`, `app/api/auth/`, `middleware.ts`, `cursor/identity*`). Authors must still apply `needs-human-review` on the boundaries above. Fork PRs are never auto-merged.
+The auto-merge workflow skips PRs that touch those boundaries unless the PR has the explicit `allow-auto-merge` label. Path checks cover `AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, `packages/pricing/`, `.cursor/rules/`, `scripts/check-agents-md.mjs`, `scripts/ci-path-filter.mjs`, auth/PIN/session/tenant files (`src/lib/viewer-identity.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/`, `app/api/auth/`, `middleware.ts`, `cursor/identity*`). Authors must still apply `needs-human-review` on the boundaries above. Fork PRs are never auto-merged.
 
 ## Structured Roadmap & Gates
 

@@ -15,6 +15,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:fast": "vitest run --exclude test/rls.test.ts",
+    "test:db": "vitest run test/rls.test.ts",
     "lint:migrations": "node --import tsx src/lint-migrations.ts"
   },
   "dependencies": {
