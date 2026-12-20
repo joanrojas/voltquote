@@ -90,7 +90,7 @@ export async function loadSandboxCatalog(): Promise<SandboxCatalog> {
   const equivalents = JSON.parse(readFileSync(join(dataDir, "brand_equivalents.json"), "utf8")) as BrandEquivalent[];
   const goldens = JSON.parse(readFileSync(join(dataDir, "golden_rfqs.json"), "utf8")) as GoldenRfq[];
   const enriched = enrichCatalog(skus, SANDBOX_DISTRIBUTOR_ID);
-  const matcher = new HybridSkuMatcher(enriched, equivalents);
+  const matcher = new HybridSkuMatcher(enriched, equivalents, stock);
 
   const distributor: Distributor = {
     id: SANDBOX_DISTRIBUTOR_ID,

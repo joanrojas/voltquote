@@ -36,6 +36,15 @@ const rlsTables = [
   "quote",
   "quote_line",
   "audit_event",
+  "mapping_template",
+  "erp_sync_run",
+  "erp_column_mapping_profile",
+  "erp_connection",
+  "ingest_stage_sku",
+  "ingest_stage_price",
+  "ingest_stage_stock",
+  "ingest_stage_customer",
+  "ingest_chunk_receipt",
 ];
 
 for (const table of rlsTables) {

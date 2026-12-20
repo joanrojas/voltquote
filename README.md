@@ -1,6 +1,6 @@
 # VoltQuote MX — Wave 1 Foundation + Wave 2 vertical slice
 
-AI-native B2B quoting copilot for Mexican electrical distributors (*casas de material eléctrico*). Wave 1 remains the backend / data / eval foundation. Wave 2 adds the Next.js review workspace in `apps/web`.
+AI-native B2B quoting copilot for Mexican electrical distributors (*casas de material eléctrico*). Wave 1 remains the backend / data / eval foundation. Wave 2 adds the Next.js review workspace in `apps/web` and the ERP connector / ingest pipeline.
 
 Working tenant for demos and evals: **Distribuidora Eléctrica del Norte — Demo**.
 
@@ -17,7 +17,8 @@ packages/schema          Locked TypeScript contracts, Zod validators, Postgres +
 packages/pricing         Deterministic decimal pricing, UoM, copper TTL, stock, margin-floor engine
 packages/sandbox         Seed generator: 2,500 SKUs, equivalents, 50+ Golden RFQs, ERP CSV/Excel fixtures
 services/ai-matching     One-hop enrichment, slang dictionary, BM25/trigram hybrid matcher, eval harness
-services/erp-connectors  Canonical ErpConnector interface + Tier 1 CSV/Excel mapper with saved profiles
+services/erp-connectors  Canonical ingest API, Tier 1 CSV/Excel/Microsip mapper, outbound ERP quote templates
+agents/windows-sync-agent  Tier 2 Go Windows sync agent scaffold (read-only views, HTTPS push)
 apps/web                 Next.js App Router: intake queue, Traffic-Light workspace, BFF, es-MX PDF
 data/sandbox             Generated artifacts (`npm run seed`)
 ```
@@ -46,6 +47,9 @@ npm run eval
 
 # Lint SQL migrations for pgvector / RLS coverage
 npm run lint:migrations
+
+# Tier 2 Go agent unit tests + windows/amd64 static build
+npm run test:go
 ```
 
 `npm run seed` writes:
@@ -86,6 +90,12 @@ Open `http://localhost:3000`. The BFF uses an in-memory sandbox repository (no P
 
 Guardrails enforced in this slice: zero LLM/client financial math, human Traffic-Light approval before export, NOM-001-SEDE non-guarantee on equivalents, CFDI 4.0 stays in the ERP, official WhatsApp Cloud API only (copy-ready summary in MVP).
 
-## Out of scope for Wave 1
+## Wave 2 connectors
 
-WhatsApp Cloud API send, Tier 2 Go Windows sync agent, Tier 3 SAP B1/Odoo adapters, and live LLM extraction.
+- Read-only canonical ingestion (`POST /v1/ingest/runs`, `/v1/ingest/snapshots`, `/commit`) with tenant isolation, idempotent chunks, 48h copper TTL (`price_updated_at` is never overwritten by `synced_at`), and atomic `SkuStockSnapshot` → `stock_by_branch` refresh.
+- Hardened Tier 1 mapper: UTF-8 → CP1252 → Latin-1, Microsip `.txt` preamble/tabs, saved `ColumnMappingProfile`, `/v1/tier1/preview`, and presets for Microsip, CONTPAQi, Aspel SAE, and generic distributor Excel.
+- Outbound one-click ERP import files for Microsip, CONTPAQi, Aspel SAE, SAP B1 DTW, and Odoo. CFDI 4.0 fields are pass-through metadata only.
+
+## Out of scope
+
+WhatsApp Cloud API send, Tier 3 SAP B1/Odoo live adapters, live ERP write-back, and CFDI timbrado.

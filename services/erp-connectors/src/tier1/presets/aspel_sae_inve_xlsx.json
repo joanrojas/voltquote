@@ -1,0 +1,31 @@
+{
+  "profile_name": "Aspel SAE INVE XLSX",
+  "erp_type": "ASPEL_SAE",
+  "entity_type": "COMBINED_CATALOG",
+  "file_options": {
+    "encoding": "AUTO",
+    "header_row_index": 0,
+    "decimal_separator": ".",
+    "thousands_separator": ",",
+    "date_format": "%d/%m/%Y"
+  },
+  "column_map": {
+    "erp_sku_id": { "source": "CVE_ART", "transforms": ["TRIM"] },
+    "erp_code": { "source": "CVE_ART", "transforms": ["TRIM"] },
+    "raw_description": { "source": "DESCR", "transforms": ["TRIM"] },
+    "selling_uom": { "source": "UNI_MED", "transforms": ["TRIM", "UPPER"] },
+    "qty_on_hand": { "source": "EXIST", "transforms": ["TRIM"] },
+    "unit_cost": { "source": "ULT_COSTO", "transforms": ["TRIM", "STRIP_CURRENCY"] },
+    "list_price": { "source": "PRECIO1", "transforms": ["TRIM", "STRIP_CURRENCY"] },
+    "sat_clave_prod_serv": { "source": "CVE_PRODSERV", "transforms": ["TRIM"] },
+    "currency": { "source": "MONEDA", "transforms": ["TRIM"], "default_value": "MXN" }
+  },
+  "uom_map": {
+    "PZA": { "selling_uom": "PZA", "base_uom": "PZA", "pack_conversion_factor": "1.0000" },
+    "PZ": { "selling_uom": "PZA", "base_uom": "PZA", "pack_conversion_factor": "1.0000" },
+    "M": { "selling_uom": "M", "base_uom": "M", "pack_conversion_factor": "1.0000" },
+    "RLL": { "selling_uom": "RLL100", "base_uom": "M", "pack_conversion_factor": "100.0000" }
+  },
+  "currency_map": { "1": "MXN", "2": "USD", "MN": "MXN", "USD": "USD" },
+  "duplicate_sku_policy": "REJECT_FILE"
+}

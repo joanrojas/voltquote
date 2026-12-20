@@ -5,7 +5,7 @@ export function stripAccents(value: string): string {
 export function normalizeText(value: string): string {
   return stripAccents(value)
     .toUpperCase()
-    .replace(/[^A-Z0-9/.\-]+/g, " ")
+    .replace(/[^A-Z0-9/.\-#]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -33,6 +33,11 @@ export function trigramSimilarity(a: string, b: string): number {
   return inter / (A.size + B.size - inter);
 }
 
+/** Compact MPN/series key: strip spaces, hyphens, and slashes while callers keep the raw token. */
 export function normalizeMpn(value: string): string {
-  return normalizeText(value).replace(/[\s\-]/g, "");
+  return normalizeText(value).replace(/[\s\-/]/g, "");
+}
+
+export function isDuplicateSkuId(erpSkuId: string): boolean {
+  return /-DUP\d+$/.test(erpSkuId);
 }

@@ -412,7 +412,10 @@ function matchAndPriceLines(args: {
       extraction_confidence: 0.9,
     };
     rfq_lines.push(rfqLine);
-    const match = args.catalog.matcher.match(item.raw_text);
+    const match = args.catalog.matcher.match(item.raw_text, {
+      qty: item.parsed_qty,
+      uom: item.parsed_uom,
+    });
     const qty = item.parsed_qty ?? match.parsed.qty ?? 1;
     const uom = item.parsed_uom ?? match.parsed.uom ?? match.top?.sku.selling_uom ?? "PZA";
     const candidates = match.candidates.map((c) => ({
