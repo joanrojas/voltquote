@@ -101,7 +101,7 @@ These changes require the `needs-human-review` label and are never auto-merged u
 - `AGENTS.md`
 - `.github/workflows/`
 
-The auto-merge workflow also skips PRs that touch `AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, or `packages/pricing/` unless the PR has the explicit `allow-auto-merge` label. Authors must still apply `needs-human-review` on the boundaries above, including auth/PIN/session work.
+The auto-merge workflow skips PRs that touch those boundaries unless the PR has the explicit `allow-auto-merge` label. Path checks cover `AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, `packages/pricing/`, `.cursor/rules/`, `scripts/check-agents-md.mjs`, auth/PIN/session/tenant files (`src/lib/viewer-identity.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/`, `app/api/auth/`, `middleware.ts`, `cursor/identity*`). Authors must still apply `needs-human-review` on the boundaries above. Fork PRs are never auto-merged.
 
 ## Anti-Drift & Fresh-Eyes Protocols
 

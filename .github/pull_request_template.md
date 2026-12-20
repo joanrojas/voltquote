@@ -28,5 +28,5 @@
 ## Human review
 
 - [ ] This PR does **not** touch sensitive boundaries, **or** it has the `needs-human-review` label
-- Sensitive boundaries (never auto-merged unattended): Postgres RLS/schema migrations, auth/PIN/session code, `packages/pricing` math, `AGENTS.md`, `.github/workflows/`
+- Sensitive boundaries (never auto-merged unattended): Postgres RLS/schema migrations, auth/PIN/session/tenant code, `packages/pricing` math, `AGENTS.md`, contract lint/rules, `.github/workflows/`
 - Auto-merge requires `@VoltQuote QA & Reviewer` sign-off, the `qa-approved` label, passing CI (`TypeScript & Postgres/RLS`, `Playwright E2E`, `Go Windows Sync Agent`), and no `needs-human-review` / `do-not-merge` label

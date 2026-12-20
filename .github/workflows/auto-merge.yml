@@ -7,6 +7,10 @@ on:
     workflows: ["CI"]
     types: ["completed"]
 
+concurrency:
+  group: auto-merge-${{ github.event.pull_request.number || github.event.workflow_run.head_sha || github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
   pull-requests: write
@@ -28,6 +32,30 @@ jobs:
             ];
             const BLOCKING_LABELS = ["needs-human-review", "do-not-merge", "changes-requested"];
             const HUMAN_REVIEW_COMMENT_MARKER = "<!-- voltquote-auto-merge-human-review -->";
+            const SENSITIVE_FILES = new Set([
+              "AGENTS.md",
+              "scripts/check-agents-md.mjs",
+              "src/lib/viewer-identity.ts",
+              "src/lib/pin-rate-limit.ts",
+              "src/lib/tenant.ts",
+              "src/lib/approval-gates.ts",
+              "src/lib/upload-limits.ts",
+              "src/lib/pricing-bridge.ts",
+              "src/lib/http.ts",
+              "app/api/session/route.ts",
+              "middleware.ts",
+              "middleware.js",
+              "cursor/identity.js",
+              "cursor/identity.dev.js",
+              "cursor/identity.d.ts",
+            ]);
+            const SENSITIVE_PREFIXES = [
+              ".github/workflows/",
+              "packages/schema/migrations/",
+              "packages/pricing/",
+              ".cursor/rules/",
+              "app/api/auth/",
+            ];
 
             const owner = context.repo.owner;
             const repo = context.repo.repo;
@@ -38,10 +66,8 @@ jobs:
 
             function isSensitivePath(filename) {
               return (
-                filename === "AGENTS.md" ||
-                filename.startsWith(".github/workflows/") ||
-                filename.startsWith("packages/schema/migrations/") ||
-                filename.startsWith("packages/pricing/")
+                SENSITIVE_FILES.has(filename) ||
+                SENSITIVE_PREFIXES.some((prefix) => filename.startsWith(prefix))
               );
             }
 
@@ -70,16 +96,13 @@ jobs:
                 owner,
                 repo,
                 ref: sha,
+                filter: "latest",
                 per_page: 100,
               });
               const latestByName = new Map();
               for (const run of runs) {
                 const current = latestByName.get(run.name);
-                const runTime = Date.parse(run.started_at || run.completed_at || 0);
-                const currentTime = current
-                  ? Date.parse(current.started_at || current.completed_at || 0)
-                  : -1;
-                if (!current || runTime >= currentTime) {
+                if (!current || run.id > current.id) {
                   latestByName.set(run.name, run);
                 }
               }
@@ -127,6 +150,10 @@ jobs:
                 core.info(`#${pull_number} targets ${pr.base.ref}, not main; skipping.`);
                 continue;
               }
+              if (!pr.head.repo || pr.head.repo.full_name !== `${owner}/${repo}`) {
+                core.info(`#${pull_number} is from a fork; skipping auto-merge.`);
+                continue;
+              }
               if (!labels.includes("qa-approved")) {
                 core.info(`#${pull_number} is missing qa-approved; skipping.`);
                 continue;
@@ -150,7 +177,7 @@ jobs:
                   pull_number,
                   [
                     HUMAN_REVIEW_COMMENT_MARKER,
-                    "Auto-merge skipped: this PR changes a human-review boundary (`AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, or `packages/pricing/`).",
+                    "Auto-merge skipped: this PR changes a human-review boundary (auth/PIN/session, RLS migrations, `packages/pricing`, `AGENTS.md`, contract lint/rules, or `.github/workflows/`).",
                     "A human must review and merge it. Add `allow-auto-merge` only after that review if squash auto-merge is still desired.",
                   ].join("\n\n"),
                 );
@@ -180,19 +207,14 @@ jobs:
                 sha: pr.head.sha,
               });
 
-              const sameRepo = pr.head.repo && pr.head.repo.full_name === `${owner}/${repo}`;
-              if (sameRepo) {
-                try {
-                  await github.rest.git.deleteRef({
-                    owner,
-                    repo,
-                    ref: `heads/${pr.head.ref}`,
-                  });
-                  core.info(`Deleted branch ${pr.head.ref}`);
-                } catch (error) {
-                  core.warning(`Merged #${pull_number} but could not delete ${pr.head.ref}: ${error.message}`);
-                }
-              } else {
-                core.info(`#${pull_number} is from a fork; leaving the head branch in place.`);
+              try {
+                await github.rest.git.deleteRef({
+                  owner,
+                  repo,
+                  ref: `heads/${pr.head.ref}`,
+                });
+                core.info(`Deleted branch ${pr.head.ref}`);
+              } catch (error) {
+                core.warning(`Merged #${pull_number} but could not delete ${pr.head.ref}: ${error.message}`);
               }
             }

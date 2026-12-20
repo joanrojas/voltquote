@@ -84,6 +84,8 @@ const required = {
     "npm run eval",
     "npm run test:e2e",
     "node scripts/check-agents-md.mjs",
+    "src/lib/pin-rate-limit.ts",
+    "src/lib/viewer-identity.ts",
     "Anti-Drift & Fresh-Eyes Protocols",
     "Fresh-Eyes Audit",
     "re-read",
@@ -134,6 +136,13 @@ const required = {
 };
 
 const failures = [];
+
+const forbiddenUppercaseTemplate = join(repoRoot, ".github/PULL_REQUEST_TEMPLATE.md");
+if (existsSync(forbiddenUppercaseTemplate)) {
+  failures.push(
+    "duplicate PR template: remove .github/PULL_REQUEST_TEMPLATE.md and keep only .github/pull_request_template.md (case-insensitive filesystems collide)",
+  );
+}
 
 for (const relativePath of Object.values(files)) {
   const absolutePath = join(repoRoot, relativePath);
