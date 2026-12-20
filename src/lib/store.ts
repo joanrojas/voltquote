@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { AsyncLocalStorage } from "node:async_hooks";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { AuditEvent } from "@voltquote/schema";
+import type { AuditEvent, LostSaleEvent } from "@voltquote/schema";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { ApiError } from "./errors";
 import {
@@ -18,6 +18,7 @@ export interface MemoryStore {
   goldenIndex: Map<string, string>;
   audit: AuditEvent[];
   idempotency: Map<string, IdempotencyRecord>;
+  lostSaleEvents: LostSaleEvent[];
   folioSeq: number;
   seeded: boolean;
   customersSeeded: boolean;
@@ -30,6 +31,7 @@ interface SerializedStore {
   goldenIndex: Array<[string, string]>;
   audit: AuditEvent[];
   idempotency: Array<[string, IdempotencyRecord]>;
+  lostSaleEvents: LostSaleEvent[];
   folioSeq: number;
   seeded: boolean;
   customersSeeded?: boolean;
@@ -62,6 +64,7 @@ function emptyStore(): MemoryStore {
     goldenIndex: new Map(),
     audit: [],
     idempotency: new Map(),
+    lostSaleEvents: [],
     folioSeq: 1,
     seeded: false,
     customersSeeded: false,
@@ -85,6 +88,7 @@ function serialize(store: MemoryStore): SerializedStore {
     goldenIndex: [...store.goldenIndex.entries()],
     audit: store.audit,
     idempotency: [...store.idempotency.entries()],
+    lostSaleEvents: store.lostSaleEvents,
     folioSeq: store.folioSeq,
     seeded: store.seeded,
     customersSeeded: store.customersSeeded,
@@ -99,6 +103,7 @@ function deserialize(raw: SerializedStore): MemoryStore {
     goldenIndex: new Map(raw.goldenIndex ?? []),
     audit: raw.audit ?? [],
     idempotency: new Map(raw.idempotency ?? []),
+    lostSaleEvents: raw.lostSaleEvents ?? [],
     folioSeq: raw.folioSeq ?? 1,
     seeded: Boolean(raw.seeded),
     customersSeeded: Boolean(raw.customersSeeded),
@@ -130,11 +135,15 @@ function writeFileStore(distributorId: string, store: MemoryStore): void {
   renameSync(tmp, path);
 }
 
-function postgresEnabled(): boolean {
+export function postgresStoreEnabled(): boolean {
   return Boolean(process.env.DATABASE_URL?.trim()) && process.env.VOLTQUOTE_STORE !== "file";
 }
 
-async function withAppClient<T>(
+function postgresEnabled(): boolean {
+  return postgresStoreEnabled();
+}
+
+export async function withAppClient<T>(
   distributorId: string,
   fn: (client: import("pg").PoolClient) => Promise<T>,
 ): Promise<T> {
@@ -212,7 +221,9 @@ export async function hydrateStore(distributorId?: string): Promise<MemoryStore>
   const id = activeDistributorId(distributorId);
   if (postgresEnabled()) {
     const fromPg = await readPostgresStore(id);
-    stores().set(id, fromPg ?? emptyStore());
+    const store = fromPg ?? emptyStore();
+    store.lostSaleEvents = await readLostSaleEvents(id);
+    stores().set(id, store);
     return getStore(id);
   }
   const fromFile = readFileStore(id);
@@ -233,6 +244,130 @@ export async function persistStore(distributorId?: string): Promise<void> {
     return;
   }
   writeFileStore(id, store);
+}
+
+export function cloneStore(store: MemoryStore): MemoryStore {
+  return deserialize(serialize(store));
+}
+
+export function replaceStore(distributorId: string, store: MemoryStore): void {
+  stores().set(distributorId, store);
+}
+
+function asSafeCentavos(value: unknown, field: string): number {
+  const numeric = typeof value === "bigint" ? Number(value) : Number(value);
+  if (!Number.isSafeInteger(numeric) || numeric < 0) {
+    throw new ApiError(500, "STORE_PG_FAILED", `Valor de ${field} fuera de rango seguro`);
+  }
+  return numeric;
+}
+
+function rowToLostSaleEvent(row: Record<string, unknown>): LostSaleEvent {
+  return {
+    id: String(row.id),
+    distributor_id: String(row.distributor_id),
+    rfq_id: String(row.rfq_id),
+    quote_id: String(row.quote_id),
+    line_id: row.line_id == null ? null : String(row.line_id),
+    sku_code: String(row.sku_code ?? ""),
+    reason: row.reason as LostSaleEvent["reason"],
+    competitor_price_centavos:
+      row.competitor_price_centavos == null
+        ? null
+        : asSafeCentavos(row.competitor_price_centavos, "competitor_price_centavos"),
+    note: row.note == null ? null : String(row.note),
+    lost_amount_centavos: asSafeCentavos(row.lost_amount_centavos, "lost_amount_centavos"),
+    actor_id: String(row.actor_id),
+    recorded_at: new Date(String(row.recorded_at)).toISOString(),
+    scope: row.scope as LostSaleEvent["scope"],
+    brand: row.brand == null ? null : String(row.brand),
+    family: row.family == null ? null : String(row.family),
+    buyer_key: String(row.buyer_key),
+    buyer_name: String(row.buyer_name),
+  };
+}
+
+export async function readLostSaleEvents(distributorId: string): Promise<LostSaleEvent[]> {
+  if (!postgresEnabled()) return getStore(distributorId).lostSaleEvents;
+  return withAppClient(distributorId, async (client) => {
+    const result = await client.query(
+      `SELECT id, distributor_id, rfq_id, quote_id, line_id, sku_code, reason,
+              competitor_price_centavos, note, lost_amount_centavos, actor_id, recorded_at,
+              scope, brand, family, buyer_key, buyer_name
+         FROM lost_sale_events
+        WHERE distributor_id = $1
+        ORDER BY recorded_at ASC, id ASC`,
+      [distributorId],
+    );
+    return result.rows.map((row) => rowToLostSaleEvent(row as Record<string, unknown>));
+  });
+}
+
+async function insertLostSaleEvent(
+  client: import("pg").PoolClient,
+  event: LostSaleEvent,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO lost_sale_events (
+       id, distributor_id, rfq_id, quote_id, line_id, sku_code, reason,
+       competitor_price_centavos, note, lost_amount_centavos, actor_id, recorded_at,
+       scope, brand, family, buyer_key, buyer_name
+     ) VALUES (
+       $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17
+     )`,
+    [
+      event.id,
+      event.distributor_id,
+      event.rfq_id,
+      event.quote_id,
+      event.line_id,
+      event.sku_code,
+      event.reason,
+      event.competitor_price_centavos,
+      event.note,
+      event.lost_amount_centavos,
+      event.actor_id,
+      event.recorded_at,
+      event.scope,
+      event.brand,
+      event.family,
+      event.buyer_key,
+      event.buyer_name,
+    ],
+  );
+}
+
+/** Persist a lost-sale event and the workspace snapshot in one transaction. */
+export async function commitLostSaleStore(
+  distributorId: string,
+  nextStore: MemoryStore,
+  event: LostSaleEvent,
+): Promise<void> {
+  nextStore.revision += 1;
+  if (postgresEnabled()) {
+    await withAppClient(distributorId, async (client) => {
+      const current = await client.query<{ payload: SerializedStore }>(
+        "SELECT payload FROM workspace_snapshot WHERE distributor_id = $1 AND snapshot_key = 'default' FOR UPDATE",
+        [distributorId],
+      );
+      const existing = current.rows[0]?.payload;
+      if (existing && (existing.revision ?? 0) !== nextStore.revision - 1) {
+        throw new ApiError(409, "STALE_STORE_REVISION", "El workspace cambió en otra solicitud; recarga");
+      }
+      await insertLostSaleEvent(client, event);
+      await client.query(
+        `INSERT INTO workspace_snapshot (distributor_id, snapshot_key, payload, updated_at)
+         VALUES ($1, 'default', $2::jsonb, NOW())
+         ON CONFLICT (distributor_id, snapshot_key)
+         DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+        [distributorId, JSON.stringify(serialize(nextStore))],
+      );
+    });
+    replaceStore(distributorId, nextStore);
+    return;
+  }
+  writeFileStore(distributorId, nextStore);
+  replaceStore(distributorId, nextStore);
 }
 
 export function resetStore(distributorId?: string) {

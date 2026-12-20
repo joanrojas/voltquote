@@ -135,4 +135,122 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
     const stillB = asApp("00000000-0000-4000-8000-00000000000b", "SELECT count(*) FROM sku;");
     expect(stillB).toBe("1");
   });
+
+  it("isolates lost_sale_events by distributor_id and keeps sku_code leading zeros", () => {
+    adminSql(`DROP DATABASE IF EXISTS ${TEST_DB};`);
+    adminSql(`CREATE DATABASE ${TEST_DB};`);
+    applyMigrations();
+
+    query(`
+      INSERT INTO distributor (id, slug, legal_name, rfc, erp_type, fx_usd_mxn)
+      VALUES
+        ('00000000-0000-4000-8000-00000000000a', 'tenant-a', 'Tenant A', 'AAA010101AAA', 'MICROSIP', 20.45),
+        ('00000000-0000-4000-8000-00000000000b', 'tenant-b', 'Tenant B', 'BBB010101BBB', 'CONTPAQI', 20.45);
+    `);
+
+    asApp(
+      "00000000-0000-4000-8000-00000000000a",
+      `INSERT INTO lost_sale_events (
+         distributor_id, rfq_id, quote_id, line_id, sku_code, reason,
+         lost_amount_centavos, actor_id, scope, buyer_key, buyer_name
+       ) VALUES (
+         '00000000-0000-4000-8000-00000000000a',
+         '00000000-0000-4000-8000-0000000000a1',
+         '00000000-0000-4000-8000-0000000000a2',
+         '00000000-0000-4000-8000-0000000000a3',
+         '00120',
+         'SIN_STOCK',
+         154075,
+         'viewer-a',
+         'LINE',
+         'CLI-A',
+         'Comprador A'
+       );`,
+    );
+    asApp(
+      "00000000-0000-4000-8000-00000000000b",
+      `INSERT INTO lost_sale_events (
+         distributor_id, rfq_id, quote_id, sku_code, reason,
+         lost_amount_centavos, actor_id, scope, buyer_key, buyer_name
+       ) VALUES (
+         '00000000-0000-4000-8000-00000000000b',
+         '00000000-0000-4000-8000-0000000000b1',
+         '00000000-0000-4000-8000-0000000000b2',
+         'QO120',
+         'PRECIO',
+         99000,
+         'viewer-b',
+         'QUOTE',
+         'CLI-B',
+         'Comprador B'
+       );`,
+    );
+
+    const visibleA = asApp(
+      "00000000-0000-4000-8000-00000000000a",
+      "SELECT sku_code || ':' || lost_amount_centavos FROM lost_sale_events;",
+    );
+    expect(visibleA).toBe("00120:154075");
+
+    const visibleB = asApp(
+      "00000000-0000-4000-8000-00000000000b",
+      "SELECT sku_code || ':' || lost_amount_centavos FROM lost_sale_events;",
+    );
+    expect(visibleB).toBe("QO120:99000");
+
+    expect(() =>
+      asApp(
+        "00000000-0000-4000-8000-00000000000a",
+        `INSERT INTO lost_sale_events (
+           distributor_id, rfq_id, quote_id, sku_code, reason,
+           lost_amount_centavos, actor_id, scope, buyer_key, buyer_name
+         ) VALUES (
+           '00000000-0000-4000-8000-00000000000b',
+           '00000000-0000-4000-8000-0000000000c1',
+           '00000000-0000-4000-8000-0000000000c2',
+           'HACK',
+           'OTRO',
+           1,
+           'viewer-a',
+           'QUOTE',
+           'CLI-X',
+           'Hack'
+         );`,
+      ),
+    ).toThrow();
+
+    expect(() =>
+      asApp(
+        "00000000-0000-4000-8000-00000000000a",
+        "UPDATE lost_sale_events SET lost_amount_centavos = 1;",
+      ),
+    ).toThrow();
+
+    const stillB = asApp("00000000-0000-4000-8000-00000000000b", "SELECT count(*) FROM lost_sale_events;");
+    expect(stillB).toBe("1");
+
+    asApp(
+      "00000000-0000-4000-8000-000000000001",
+      `INSERT INTO lost_sale_events (
+         distributor_id, rfq_id, quote_id, sku_code, reason,
+         lost_amount_centavos, actor_id, scope, buyer_key, buyer_name
+       ) VALUES (
+         '00000000-0000-4000-8000-000000000001',
+         '00000000-0000-4000-8000-0000000000d1',
+         '00000000-0000-4000-8000-0000000000d2',
+         'SQD-QO120',
+         'PRECIO',
+         48462,
+         'local-dev',
+         'QUOTE',
+         'CLI-0482',
+         'Demo'
+       );`,
+    );
+    const sandboxVisible = asApp(
+      "00000000-0000-4000-8000-000000000001",
+      "SELECT count(*) FROM lost_sale_events;",
+    );
+    expect(sandboxVisible).toBe("1");
+  });
 });

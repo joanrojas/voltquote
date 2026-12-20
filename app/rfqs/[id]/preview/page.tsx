@@ -8,6 +8,7 @@ import { api, newIdempotencyKey } from "@/lib/api-client";
 import { formatMxn, importeConLetra } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 import { ErpOrderPanel } from "@/components/erp-order-panel";
+import { LostSaleCapture } from "@/components/LostSaleModal";
 
 export default function QuotePreviewPage() {
   const params = useParams<{ id: string }>();
@@ -111,6 +112,8 @@ export default function QuotePreviewPage() {
       {pdfOk ? <p className="text-sm text-emerald-700">PDF descargado correctamente.</p> : null}
 
       <ErpOrderPanel rfqId={rfqId} workspace={data} onChanged={() => workspace.refetch()} />
+
+      <LostSaleCapture rfqId={rfqId} workspace={data} onChanged={() => workspace.refetch()} />
 
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
         <p className="text-xs uppercase tracking-wide text-slate-500">{data.distributor.legal_name}</p>
