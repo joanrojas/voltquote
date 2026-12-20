@@ -17,7 +17,7 @@ Live app: https://voltquote.apps.grok.bot
 | `app/` | Next.js App Router pages and route handlers (`app/api/**`, `app/rfqs/**`). SSR pages must render; they must never return HTTP 401. |
 | `src/` | Shared web libraries and UI (`src/lib/**`, `src/components/**`): tenant/viewer identity, PIN lockout, upload caps, BFF quote service, PDF, money display helpers. |
 | `apps/web` | Workspace wrapper. `apps/web/app` and `apps/web/src` symlink to the root `app/` and `src/` trees. Vitest lives in `apps/web/test/`. |
-| `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`, `ci-path-filter.mjs`, `roadmap.mjs`). Prefer scripts over prose-only checks. |
+| `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`, `ci-path-filter.mjs`, `roadmap.mjs`, `dev-board.mjs`). Prefer scripts over prose-only checks. |
 | `roadmap/` | Structured backlog source of truth (`BACKLOG.json`, `BACKLOG.schema.json`) and the offline viewer `Mapa_VoltQuote.html`. |
 | `tests/` | Playwright E2E (`tests/e2e/`) and roadmap unit tests (`tests/roadmap.test.mjs`). Production-parity runs use `npm run build` + `next start`, not `next dev`. |
 | `.github/workflows/` | CI (`ci.yml`) and QA-approved auto-merge (`auto-merge.yml`). |
@@ -42,6 +42,12 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 - Excel/CSV uploads are capped at 5 MB. Enforce the cap even when `Content-Length` is absent (chunked bodies included). See `src/lib/upload-limits.ts`.
 - `actor_id` is the opaque viewer identity key. It is separate from the ERP `app_user` UUID. Persist `actor_id` on audit events; do not overload ERP user ids.
 - Never write PII, secrets, PINs, tokens, or raw identity headers to logs.
+
+### Postgres BFF Persistence Invariant
+
+- Every new Postgres BFF table must align tenant keying with `006_workspace_snapshot.sql` (never add `REFERENCES distributor(id)` unless `db:migrate` + `seed` guarantees Postgres `distributor` rows).
+- Wrap append-only event/audit inserts + `workspace_snapshot` optimistic-lock updates in a **single atomic Postgres transaction**, mutating in-memory state only after commit so `409 STALE_STORE_REVISION` rolls back cleanly without deadlocking retries.
+- Add a `npm run test:db` conflict-rollback regression test for every new Postgres BFF write path.
 
 ### Hard Electrical Safety
 
@@ -127,6 +133,11 @@ The auto-merge workflow skips PRs that touch those boundaries unless the PR has 
 - `npm run roadmap -- render` regenerates `roadmap/Mapa_VoltQuote.html`.
 
 When a milestone ships, update the matching task in `roadmap/BACKLOG.json` (`status`, `pr_url`, `evidence`) in the same PR and re-render the HTML map. A task marked `done` never authorizes a real distributor, ERP homologation, or WhatsApp Cloud API rollout; those require the matching gate `confirmed` with a `record`.
+
+## Multi-Agent Coordination & Pre-Flight Claim Protocol
+
+- Before launching any CloudAgent, run `node scripts/dev-board.mjs --check-task <ID> --check-files <paths>` (or `gh pr list`) so no two bots claim the same backlog ID or collide on files. Use `--input <fixture.json>` for offline deterministic runs; `--fail-on-overlap` exits 1 when any path is touched by 2+ open PRs.
+- Closed-loop QA handoff: when `VoltQuote QA & Reviewer` posts `REQUEST CHANGES`, it also notifies `VoltQuote Lead` with priority + exact blocking bullets so the owning CloudAgent is steered immediately.
 
 ## Anti-Drift & Fresh-Eyes Protocols
 
