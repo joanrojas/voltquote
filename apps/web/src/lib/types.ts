@@ -18,7 +18,6 @@ import type { BranchStockView } from "@voltquote/pricing";
 export const SANDBOX_NOW_ISO = "2026-12-20T12:00:00-06:00";
 export const SANDBOX_REP_ID = "00000000-0000-4000-8000-000000000101";
 export const SANDBOX_SUPERVISOR_ID = "00000000-0000-4000-8000-000000000102";
-export const SANDBOX_SUPERVISOR_PIN = "2468";
 export const TENANT_B_ID = "00000000-0000-4000-8000-000000000099";
 
 export type LineStatusOverride = "ACTIVE" | "POR_COTIZAR";
@@ -36,7 +35,6 @@ export interface AppUser {
   full_name: string;
   role: UserRole;
   max_discount_override_pct: number;
-  supervisor_pin?: string;
 }
 
 export interface SkuView {

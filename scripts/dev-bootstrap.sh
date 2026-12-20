@@ -24,4 +24,4 @@ npm run db:up
 npm run db:migrate
 npm run seed
 
-echo "Local stack ready. DATABASE_URL=${DATABASE_URL:-postgresql://voltquote:voltquote@localhost:5432/voltquote}"
+echo "Local stack ready."

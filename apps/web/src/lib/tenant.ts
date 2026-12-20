@@ -1,5 +1,4 @@
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { ApiError } from "./errors";
 import { loadSandboxCatalog } from "./sandbox-data";
 import { SANDBOX_REP_ID, TENANT_B_ID, type AppUser } from "./types";
 
@@ -8,29 +7,21 @@ export interface TenantContext {
   user: AppUser;
 }
 
-export async function resolveTenant(headers: Headers): Promise<TenantContext> {
-  const catalog = await loadSandboxCatalog();
-  const distributorHeader = headers.get("x-voltquote-distributor-id") ?? SANDBOX_DISTRIBUTOR_ID;
-  const userHeader = headers.get("x-voltquote-user-id") ?? SANDBOX_REP_ID;
-
-  if (distributorHeader === TENANT_B_ID) {
-    return {
-      distributor_id: TENANT_B_ID,
-      user: {
-        id: "00000000-0000-4000-8000-000000000199",
-        distributor_id: TENANT_B_ID,
-        email: "otro@tenant.demo",
-        full_name: "Usuario Tenant B",
-        role: "REP",
-        max_discount_override_pct: 0,
-      },
-    };
-  }
-
-  if (distributorHeader !== SANDBOX_DISTRIBUTOR_ID) {
-    throw new ApiError(403, "TENANT_FORBIDDEN", "Tenant no autorizado");
-  }
-
-  const user = catalog.users.find((u) => u.id === userHeader) ?? catalog.users[0]!;
-  return { distributor_id: SANDBOX_DISTRIBUTOR_ID, user };
+export function publicActor(user: AppUser): AppUser {
+  return {
+    id: user.id,
+    distributor_id: user.distributor_id,
+    email: user.email,
+    full_name: user.full_name,
+    role: user.role,
+    max_discount_override_pct: user.max_discount_override_pct,
+  };
 }
+
+export async function resolveTenant(): Promise<TenantContext> {
+  const catalog = await loadSandboxCatalog();
+  const user = catalog.users.find((entry) => entry.id === SANDBOX_REP_ID) ?? catalog.users[0]!;
+  return { distributor_id: SANDBOX_DISTRIBUTOR_ID, user: publicActor(user) };
+}
+
+export { TENANT_B_ID };

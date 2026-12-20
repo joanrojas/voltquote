@@ -39,7 +39,7 @@ npm run db:migrate   # apply packages/schema/migrations in order
 npm run db:down      # stop Postgres
 ```
 
-`DATABASE_URL` defaults to `postgresql://voltquote:voltquote@localhost:5432/voltquote`. RLS tests use that URL when it is set.
+Set `DATABASE_URL` before running migrations or RLS tests. RLS tests use that URL when it is set.
 
 ## Tests, seed, eval
 
@@ -100,7 +100,7 @@ npm run seed
 npm run dev -w @voltquote/web
 ```
 
-Open `http://localhost:3000`. The BFF uses an in-memory sandbox repository (no Postgres credentials required). Supervisor PIN for margin-floor overrides in sandbox: `2468`.
+Open `http://localhost:3000`. The BFF uses an in-memory sandbox repository (no Postgres credentials required). Margin-floor overrides require `VOLTQUOTE_SUPERVISOR_PIN` in the server environment.
 
 Guardrails enforced in this slice: zero LLM/client financial math, human Traffic-Light approval before export, NOM-001-SEDE non-guarantee on equivalents, CFDI 4.0 stays in the ERP, official WhatsApp Cloud API only (copy-ready summary in MVP).
 

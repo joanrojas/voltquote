@@ -1,6 +1,7 @@
+import { timingSafeEqual } from "node:crypto";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve, sep } from "node:path";
 import type {
   CanonicalCustomerRecord,
   GoldenRfq,
@@ -41,6 +42,32 @@ import type {
 import { buildWhatsAppSummary } from "./whatsapp-summary";
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
+const MAX_FILES = 8;
+const MAX_PASTE_CHARS = 200_000;
+
+function safeUploadName(name: string): string {
+  const base = name.replace(/\\/g, "/").split("/").pop() ?? "";
+  const cleaned = base.replace(/[^\w.\- ()[\]]+/g, "_").slice(0, 120);
+  if (!cleaned || cleaned === "." || cleaned === "..") return "upload.bin";
+  return cleaned;
+}
+
+function resolveInside(root: string, relativePath: string): string {
+  const resolvedRoot = resolve(root);
+  const resolved = resolve(root, relativePath);
+  if (resolved !== resolvedRoot && !resolved.startsWith(resolvedRoot + sep)) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Ruta de archivo inválida");
+  }
+  return resolved;
+}
+
+function pinsMatch(provided: string | undefined, expected: string): boolean {
+  if (!provided) return false;
+  const left = Buffer.from(provided);
+  const right = Buffer.from(expected);
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
 
 function customerIdFor(erpId: string): string {
   return `cust-${erpId}`;
@@ -364,7 +391,7 @@ function requireDraft(stored: StoredRfq) {
 
 async function sourcePreviewFromGolden(catalog: SandboxCatalog, golden: GoldenRfq): Promise<SourcePreview> {
   if (golden.source_kind === "EXCEL" && golden.excel_path) {
-    const extracted = await extractExcelBom(join(catalog.dataDir, golden.excel_path));
+    const extracted = await extractExcelBom(resolveInside(catalog.dataDir, golden.excel_path));
     return {
       kind: "EXCEL",
       sheet: extracted[0]?.source_ref.sheet ?? "BOM",
@@ -543,7 +570,7 @@ export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
     if (store.goldenIndex.has(golden.id)) continue;
     const extracted =
       golden.source_kind === "EXCEL" && golden.excel_path
-        ? await extractExcelBom(join(catalog.dataDir, golden.excel_path))
+        ? await extractExcelBom(resolveInside(catalog.dataDir, golden.excel_path))
         : extractWhatsAppLines(golden.raw_message ?? golden.lines.map((l) => l.raw_text).join("\n"));
     const preview = await sourcePreviewFromGolden(catalog, golden);
     await persistNewRfq({
@@ -707,7 +734,7 @@ export async function createRfq(
     if (!golden) throw new ApiError(404, "NOT_FOUND", "Golden RFQ no encontrada");
     const extracted =
       golden.source_kind === "EXCEL" && golden.excel_path
-        ? await extractExcelBom(join(catalog.dataDir, golden.excel_path))
+        ? await extractExcelBom(resolveInside(catalog.dataDir, golden.excel_path))
         : extractWhatsAppLines(golden.raw_message ?? "");
     const stored = await persistNewRfq({
       catalog,
@@ -726,7 +753,16 @@ export async function createRfq(
     return workspace;
   }
 
-  const files = input.files ?? [];
+  const files = (input.files ?? []).map((file) => ({
+    ...file,
+    name: safeUploadName(file.name),
+  }));
+  if (files.length > MAX_FILES) {
+    throw new ApiError(400, "VALIDATION_ERROR", `Máximo ${MAX_FILES} archivos por RFQ`);
+  }
+  if ((input.pasted_text?.length ?? 0) > MAX_PASTE_CHARS) {
+    throw new ApiError(400, "VALIDATION_ERROR", "El texto pegado excede el límite permitido");
+  }
   for (const file of files) {
     if (file.buffer.byteLength > MAX_FILE_BYTES) {
       throw new ApiError(400, "VALIDATION_ERROR", `Archivo ${file.name} excede 25 MB`);
@@ -747,7 +783,8 @@ export async function createRfq(
   const csv = files.find((f) => /\.csv$/i.test(f.name));
   if (excel) {
     const dir = mkdtempSync(join(tmpdir(), "vq-"));
-    const path = join(dir, excel.name);
+    const extension = /\.xls$/i.test(excel.name) && !/\.xlsx$/i.test(excel.name) ? ".xls" : ".xlsx";
+    const path = resolveInside(dir, `upload${extension}`);
     writeFileSync(path, excel.buffer);
     extracted = await extractExcelBom(path);
     preview = {
@@ -822,7 +859,11 @@ function writeIdempotent(distributorId: string, route: string, key: string, stat
 }
 
 function supervisorFromPin(catalog: SandboxCatalog, pin: string | undefined): AppUser {
-  const supervisor = catalog.users.find((u) => u.role === "SUPERVISOR" && u.supervisor_pin === pin);
+  const expected = process.env.VOLTQUOTE_SUPERVISOR_PIN?.trim();
+  if (!expected || !pinsMatch(pin, expected)) {
+    throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
+  }
+  const supervisor = catalog.users.find((u) => u.role === "SUPERVISOR");
   if (!supervisor) {
     throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
   }

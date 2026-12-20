@@ -8,11 +8,12 @@ import { ApiError } from "../src/lib/errors";
 import { renderApprovedQuotePdf } from "../src/lib/pdf/render-quote-pdf";
 import { sandboxNow } from "../src/lib/pricing-bridge";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
-import { SANDBOX_SUPERVISOR_PIN } from "../src/lib/types";
+const TEST_SUPERVISOR_PIN = `pin-${crypto.randomUUID()}`;
 
 describe("BFF pricing, gates, audit, PDF", () => {
   beforeEach(() => {
     resetAll();
+    process.env.VOLTQUOTE_SUPERVISOR_PIN = TEST_SUPERVISOR_PIN;
   });
 
   it("keeps PATCH totals in parity with packages/pricing", async () => {
@@ -115,7 +116,7 @@ describe("BFF pricing, gates, audit, PDF", () => {
       margin_override: {
         reason_code: "STRATEGIC_ACCOUNT",
         note: "Cuenta tablerista",
-        supervisor_pin: SANDBOX_SUPERVISOR_PIN,
+        supervisor_pin: TEST_SUPERVISOR_PIN,
       },
     });
     expect(patched.updated_line.margin_approved_by_user_id).toBeTruthy();

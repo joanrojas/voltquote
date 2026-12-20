@@ -21,7 +21,6 @@ import type { EnrichedSkuRecord } from "@voltquote/schema";
 import {
   SANDBOX_REP_ID,
   SANDBOX_SUPERVISOR_ID,
-  SANDBOX_SUPERVISOR_PIN,
   TENANT_B_ID,
   type AppUser,
 } from "./types";
@@ -145,7 +144,6 @@ export async function loadSandboxCatalog(): Promise<SandboxCatalog> {
       full_name: "Carlos Supervisor",
       role: "SUPERVISOR",
       max_discount_override_pct: 15,
-      supervisor_pin: SANDBOX_SUPERVISOR_PIN,
     },
   ];
 
