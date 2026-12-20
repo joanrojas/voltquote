@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/joanrojas/voltquote/roadmap/BACKLOG.schema.json",
+  "title": "VoltQuote MX structured roadmap backlog",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project", "contracts", "gates", "phases", "tasks"],
+  "properties": {
+    "project": { "$ref": "#/$defs/project" },
+    "contracts": { "$ref": "#/$defs/contracts" },
+    "gates": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/gate" }
+    },
+    "phases": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/phase" }
+    },
+    "tasks": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/task" }
+    }
+  },
+  "$defs": {
+    "nonEmptyString": {
+      "type": "string",
+      "minLength": 1
+    },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[A-Z][A-Z0-9-]*$"
+    },
+    "isoTimestamp": {
+      "type": "string",
+      "minLength": 20,
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]+)?(?:Z|[+-][0-9]{2}:[0-9]{2})$"
+    },
+    "stringList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/nonEmptyString" }
+    },
+    "idList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/id" }
+    },
+    "project": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "repo", "live_app", "demo_tenant", "updated_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/nonEmptyString" },
+        "repo": { "$ref": "#/$defs/nonEmptyString" },
+        "live_app": { "$ref": "#/$defs/nonEmptyString" },
+        "demo_tenant": { "$ref": "#/$defs/nonEmptyString" },
+        "updated_at": { "$ref": "#/$defs/isoTimestamp" }
+      }
+    },
+    "contracts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pricing", "state_separation", "freshness", "isolation", "gates_rule"],
+      "properties": {
+        "pricing": { "$ref": "#/$defs/nonEmptyString" },
+        "state_separation": { "$ref": "#/$defs/nonEmptyString" },
+        "freshness": { "$ref": "#/$defs/nonEmptyString" },
+        "isolation": { "$ref": "#/$defs/nonEmptyString" },
+        "gates_rule": { "$ref": "#/$defs/nonEmptyString" }
+      }
+    },
+    "gate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "description", "status", "owner", "record", "updated_at"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/nonEmptyString" },
+        "description": { "$ref": "#/$defs/nonEmptyString" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "denied"] },
+        "owner": { "$ref": "#/$defs/nonEmptyString" },
+        "record": { "type": "string" },
+        "updated_at": { "$ref": "#/$defs/isoTimestamp" }
+      }
+    },
+    "phase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "goal", "exit_task"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/nonEmptyString" },
+        "goal": { "$ref": "#/$defs/nonEmptyString" },
+        "exit_task": { "$ref": "#/$defs/id" }
+      }
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "phase",
+        "track",
+        "effort",
+        "depends_on",
+        "gates",
+        "status",
+        "pr_url",
+        "context",
+        "decision",
+        "acceptance",
+        "tests",
+        "evidence_required",
+        "rollback",
+        "evidence",
+        "blocked_reason"
+      ],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "$ref": "#/$defs/nonEmptyString" },
+        "phase": { "$ref": "#/$defs/id" },
+        "track": { "$ref": "#/$defs/nonEmptyString" },
+        "effort": { "type": "string", "enum": ["S", "M", "L"] },
+        "depends_on": { "$ref": "#/$defs/idList" },
+        "gates": { "$ref": "#/$defs/idList" },
+        "status": { "type": "string", "enum": ["todo", "active", "blocked", "done"] },
+        "pr_url": { "type": "string" },
+        "context": { "$ref": "#/$defs/nonEmptyString" },
+        "decision": { "$ref": "#/$defs/nonEmptyString" },
+        "acceptance": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/nonEmptyString" }
+        },
+        "tests": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/nonEmptyString" }
+        },
+        "evidence_required": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/nonEmptyString" }
+        },
+        "rollback": { "$ref": "#/$defs/nonEmptyString" },
+        "evidence": { "$ref": "#/$defs/stringList" },
+        "blocked_reason": { "type": "string" }
+      }
+    }
+  }
+}

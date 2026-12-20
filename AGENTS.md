@@ -17,8 +17,9 @@ Live app: https://voltquote.apps.grok.bot
 | `app/` | Next.js App Router pages and route handlers (`app/api/**`, `app/rfqs/**`). SSR pages must render; they must never return HTTP 401. |
 | `src/` | Shared web libraries and UI (`src/lib/**`, `src/components/**`): tenant/viewer identity, PIN lockout, upload caps, BFF quote service, PDF, money display helpers. |
 | `apps/web` | Workspace wrapper. `apps/web/app` and `apps/web/src` symlink to the root `app/` and `src/` trees. Vitest lives in `apps/web/test/`. |
-| `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`). Prefer scripts over prose-only checks. |
-| `tests/` | Playwright E2E (`tests/e2e/`). Production-parity runs use `npm run build` + `next start`, not `next dev`. |
+| `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`, `roadmap.mjs`). Prefer scripts over prose-only checks. |
+| `roadmap/` | Structured backlog source of truth (`BACKLOG.json`, `BACKLOG.schema.json`) and the offline viewer `Mapa_VoltQuote.html`. |
+| `tests/` | Playwright E2E (`tests/e2e/`) and roadmap unit tests (`tests/roadmap.test.mjs`). Production-parity runs use `npm run build` + `next start`, not `next dev`. |
 | `.github/workflows/` | CI (`ci.yml`) and QA-approved auto-merge (`auto-merge.yml`). |
 | Live app | https://voltquote.apps.grok.bot — hosted Next.js production surface used for Fresh-Eyes audits. |
 
@@ -77,6 +78,7 @@ Run and pass:
 - `npm run lint:agents` (`node scripts/check-agents-md.mjs`)
 - `npm run eval`
 - `npm run test:e2e`
+- `npm run roadmap:check`
 - If `agents/windows-sync-agent` changed: `go test ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync` in that directory
 
 CI job names that auto-merge requires:
@@ -102,6 +104,18 @@ These changes require the `needs-human-review` label and are never auto-merged u
 - `.github/workflows/`
 
 The auto-merge workflow skips PRs that touch those boundaries unless the PR has the explicit `allow-auto-merge` label. Path checks cover `AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, `packages/pricing/`, `.cursor/rules/`, `scripts/check-agents-md.mjs`, auth/PIN/session/tenant files (`src/lib/viewer-identity.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/`, `app/api/auth/`, `middleware.ts`, `cursor/identity*`). Authors must still apply `needs-human-review` on the boundaries above. Fork PRs are never auto-merged.
+
+## Structured Roadmap & Gates
+
+`roadmap/BACKLOG.json` is the single source of truth for VoltQuote MX work from the shipped MVP foundation through the first distributor pilot and post-pilot expansion. Agents pick work from that file, not from memory or chat.
+
+- `npm run roadmap -- ready` lists `todo` tasks whose dependencies are `done` and whose gates are `confirmed`, plus tasks unblocked by code but waiting on pending business gates.
+- `npm run roadmap -- route <TASK_ID>` prints the predecessor chain, remaining tasks, and pending gates.
+- `npm run roadmap -- show <TASK_ID>` prints a self-contained agent brief (context, decision, acceptance, tests, evidence, rollback, and this file).
+- `npm run roadmap -- check` validates schema, IDs, cycles, evidence, and HTML sync. `npm run roadmap:check` also runs `tests/roadmap.test.mjs`.
+- `npm run roadmap -- render` regenerates `roadmap/Mapa_VoltQuote.html`.
+
+When a milestone ships, update the matching task in `roadmap/BACKLOG.json` (`status`, `pr_url`, `evidence`) in the same PR and re-render the HTML map. A task marked `done` never authorizes a real distributor, ERP homologation, or WhatsApp Cloud API rollout; those require the matching gate `confirmed` with a `record`.
 
 ## Anti-Drift & Fresh-Eyes Protocols
 

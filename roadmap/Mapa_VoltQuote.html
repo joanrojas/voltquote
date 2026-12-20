@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Mapa VoltQuote MX</title>
+  <style>
+    :root {
+      --bg: #10151c;
+      --panel: #18212c;
+      --panel-2: #1f2b38;
+      --line: #314152;
+      --text: #e8eef4;
+      --muted: #9aabbb;
+      --amber: #e0a100;
+      --green: #3dbe7a;
+      --red: #e15b5b;
+      --blue: #5aa7e0;
+      --todo: #8ea0b3;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", sans-serif; }
+    header { padding: 20px 24px 12px; border-bottom: 1px solid var(--line); }
+    h1 { margin: 0 0 6px; font-size: 22px; }
+    .sub { color: var(--muted); margin: 0 0 14px; }
+    .counters { display: flex; flex-wrap: wrap; gap: 10px; }
+    .counter { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 120px; }
+    .counter b { display: block; font-size: 20px; }
+    .counter span { color: var(--muted); font-size: 12px; }
+    .layout { display: grid; grid-template-columns: 340px 1fr; min-height: calc(100vh - 150px); }
+    aside { border-right: 1px solid var(--line); padding: 16px; background: var(--panel); }
+    main { padding: 20px 24px 40px; }
+    label { display: block; color: var(--muted); font-size: 12px; margin: 10px 0 4px; }
+    input, select, button { width: 100%; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+    button { cursor: pointer; }
+    button.primary { background: var(--amber); color: #1a1404; border-color: #c48c00; font-weight: 700; }
+    .task-list { list-style: none; margin: 14px 0 0; padding: 0; max-height: calc(100vh - 430px); overflow: auto; }
+    .task-list li { margin: 0 0 6px; }
+    .task-list button { text-align: left; }
+    .task-list button.active { outline: 2px solid var(--amber); }
+    .pill { display: inline-block; border-radius: 999px; padding: 1px 8px; font-size: 11px; margin-right: 6px; border: 1px solid var(--line); }
+    .done { color: var(--green); }
+    .active { color: var(--blue); }
+    .blocked { color: var(--red); }
+    .todo { color: var(--todo); }
+    .gated { color: var(--amber); }
+    h2 { margin-top: 0; }
+    .meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; margin: 12px 0 18px; }
+    .meta div { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+    .meta span { display: block; color: var(--muted); font-size: 12px; }
+    section { margin: 0 0 16px; }
+    section h3 { margin: 0 0 6px; font-size: 14px; color: var(--amber); }
+    ul { margin: 0; padding-left: 18px; }
+    a { color: var(--blue); }
+    .dep { background: none; border: 0; color: var(--blue); padding: 0; width: auto; text-decoration: underline; }
+    .empty { color: var(--muted); }
+    @media (max-width: 860px) {
+      .layout { grid-template-columns: 1fr; }
+      aside { border-right: 0; border-bottom: 1px solid var(--line); }
+      .task-list { max-height: 280px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Mapa VoltQuote MX</h1>
+    <p class="sub" id="subtitle"></p>
+    <div class="counters" id="counters"></div>
+  </header>
+  <div class="layout">
+    <aside>
+      <label for="search">Buscar</label>
+      <input id="search" type="search" placeholder="ID, titulo, contexto">
+      <label for="phase">Fase</label>
+      <select id="phase"><option value="">Todas</option></select>
+      <label for="status">Estado</label>
+      <select id="status">
+        <option value="">Todos</option>
+        <option value="todo">todo</option>
+        <option value="active">active</option>
+        <option value="blocked">blocked</option>
+        <option value="done">done</option>
+      </select>
+      <label for="gate">Gate</label>
+      <select id="gate"><option value="">Todos</option></select>
+      <ul class="task-list" id="task-list"></ul>
+    </aside>
+    <main id="detail"><p class="empty">Selecciona una tarea.</p></main>
+  </div>
+  <script type="application/json" id="backlog-data">{"project":{"id":"VOLTQUOTE-MX","name":"VoltQuote MX","repo":"joanrojas/voltquote","live_app":"https://voltquote.apps.grok.bot","demo_tenant":"Distribuidora Eléctrica del Norte — Demo","updated_at":"2026-12-20T19:10:34Z"},"contracts":{"pricing":"All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.","state_separation":"DRAFT -\u003e APPROVED -\u003e SENT -\u003e WON -\u003e ERP_EXPORTED are distinct immutable events. Never conflate quote approval with ERP order creation. ERP Pedido export happens only after a buyer-confirmed WON quote.","freshness":"price_updated_at is the source observation timestamp and is never overwritten by synced_at or by catalog reimports.","isolation":"Postgres RLS by distributor_id is required on every tenant table. Application connections SET app.distributor_id and use the voltquote_app role. actor_id is the opaque viewer identity and stays separate from the ERP app_user UUID. Auth and uploads fail closed.","gates_rule":"A task marked done never implies real-world client or production authorization. Every external rollout requires its gate confirmed with a non-empty record."},"gates":[{"id":"PILOT-DISTRIBUTOR","title":"First Mexican distributor pilot authorization","description":"A named Mexican electrical distributor agrees in writing to a shadow-quoting pilot on its real catalog and contractor RFQs. Demo-tenant success is not authorization.","status":"pending","owner":"VoltQuote commercial","record":"","updated_at":"2026-12-20T18:44:37Z"},{"id":"ERP-HOMOLOGATION","title":"Distributor ERP Pedido homologation","description":"The pilot distributor's Microsip, CONTPAQi, or Aspel SAE instance accepts a VoltQuote Pedido de Venta file without manual field remapping. Sandbox fixtures are not homologation.","status":"pending","owner":"Pilot distributor ERP owner","record":"","updated_at":"2026-12-20T18:44:37Z"},{"id":"WHATSAPP-CLOUD","title":"Meta WhatsApp Business Cloud API live channel","description":"Official Meta WhatsApp Business Cloud API credentials, phone number, and webhook are approved for the pilot tenant. Personal-WhatsApp QR scrapers remain forbidden.","status":"pending","owner":"VoltQuote operations","record":"","updated_at":"2026-12-20T18:44:37Z"},{"id":"PILOT-CONTINUITY","title":"Pilot continuity after first cycle","description":"The first distributor pilot completes shadow-quoting and homologation with a recorded go/no-go to continue. Post-pilot platform work stays gated until this record exists.","status":"pending","owner":"VoltQuote commercial","record":"","updated_at":"2026-12-20T18:44:37Z"},{"id":"SCALE-INVESTMENT","title":"Post-pilot platform investment","description":"Explicit investment approval to build multi-branch, credit, portal, analytics, and live ERP adapter work beyond the first pilot.","status":"pending","owner":"VoltQuote leadership","record":"","updated_at":"2026-12-20T18:44:37Z"}],"phases":[{"id":"W1","title":"Foundation & Engine","goal":"Ship the canonical tenant schema, deterministic pricing engine, one-hop matcher, ERP connectors, CI, and Traffic-Light web workspace on the demo tenant.","exit_task":"W1-WEB"},{"id":"W2","title":"Hardening & Live MVP","goal":"Harden security and quoting fidelity, close the WON/catalog loop, and complete Fresh-Eyes sign-off on the hosted demo before any real distributor pilot.","exit_task":"W2-SIGNOFF"},{"id":"P1","title":"First Mexican Distributor Pilot","goal":"Run a gated shadow-quoting pilot on one real Mexican distributor catalog, RFQs, ERP Pedido homologation, and official WhatsApp Cloud API channel.","exit_task":"P1-CLOSE"},{"id":"P2","title":"Post-Pilot Platform Expansion","goal":"After pilot continuity and scale investment, add cotejo de OC, multi-branch sourcing, credit/AR alerts, contractor portal, analytics, and Tier 3 live ERP adapters.","exit_task":"P2-ADAPTERS"},{"id":"P3","title":"Multi-Distributor Repeatability","goal":"Turn the first-pilot playbook into a repeatable second-distributor onboarding path without weakening tenant isolation or electrical-safety invariants.","exit_task":"P3-PLAYBOOK"}],"tasks":[{"id":"W1-SCHEMA","title":"Canonical schema, migrations, and Postgres RLS","phase":"W1","track":"schema","effort":"L","depends_on":[],"gates":[],"status":"done","pr_url":"https://github.com/joanrojas/voltquote/commit/75efdbe651584d44c20585f2b71dddad6c2b2292","context":"Wave 1 locked tenant-scoped Sku, Quote, RFQ, and related contracts plus Postgres migrations with RLS by distributor_id.","decision":"Keep one canonical schema in packages/schema. Enrich each distributor ERP catalog in one hop. Do not introduce a scraped global master SKU table.","acceptance":["Canonical TypeScript contracts and Zod validators live in packages/schema.","Migrations create tenant tables and enable RLS by distributor_id.","Application connections use voltquote_app and SET app.distributor_id."],"tests":["npm run lint:migrations","packages/schema RLS tests"],"evidence_required":["Merged Wave 1 foundation commit on joanrojas/voltquote"],"rollback":"Revert the Wave 1 schema commit and drop the tenant database; do not weaken RLS to recover.","evidence":["https://github.com/joanrojas/voltquote/commit/75efdbe651584d44c20585f2b71dddad6c2b2292 Implement VoltQuote MX Wave 1 foundation"],"blocked_reason":""},{"id":"W1-PRICING","title":"Deterministic Decimal/centavos pricing engine","phase":"W1","track":"pricing","effort":"L","depends_on":["W1-SCHEMA"],"gates":[],"status":"done","pr_url":"https://github.com/joanrojas/voltquote/commit/75efdbe651584d44c20585f2b71dddad6c2b2292","context":"Wave 1 shipped packages/pricing for list prices, discounts, USD/MXN FX, 16% IVA, UoM, 48h copper TTLs, stock, and margin floors.","decision":"All money math stays in packages/pricing with Decimal ROUND_HALF_UP. LLMs never compute prices, tax, FX, quantities, or eligibility.","acceptance":["100 m of an RLL100 SKU quotes 1 roll, never 100 times the roll price.","Stale copper older than 48h downgrades to Yellow STALE_COPPER.","Lines below min_margin_pct lock Red BELOW_MARGIN_FLOOR."],"tests":["packages/pricing unit tests","npm test"],"evidence_required":["Merged Wave 1 foundation commit covering packages/pricing"],"rollback":"Revert packages/pricing to the last green Wave 1 commit; never patch money math in the BFF or UI.","evidence":["https://github.com/joanrojas/voltquote/commit/75efdbe651584d44c20585f2b71dddad6c2b2292 Implement VoltQuote MX Wave 1 foundation"],"blocked_reason":""},{"id":"W1-MATCH","title":"One-hop matching, BrandEquivalent seed, and Golden evals","phase":"W1","track":"matching","effort":"L","depends_on":["W1-SCHEMA"],"gates":[],"status":"done","pr_url":"https://github.com/joanrojas/voltquote/pull/1","context":"Wave 1 shipped services/ai-matching and the sandbox Golden RFQ harness. PR #1 tuned Top-1 accuracy after the miss audit.","decision":"Matcher stays deterministic and one-hop. Cross-references stay in the curated BrandEquivalent seed. Unsafe mount/series swaps stay at 0%.","acceptance":["Eval harness fails CI unless line recall, Top-1, Top-3, UoM, unsafe mounts, and traffic-light precision meet the locked thresholds.","Square D QO vs Siemens QP / ABB SH200 / Eaton BR never auto-swap.","NOM-001-SEDE compliance is never guaranteed on substitutes."],"tests":["npm run eval","services/ai-matching unit tests"],"evidence_required":["Merged PR #1 on joanrojas/voltquote"],"rollback":"Revert PR #1 matcher tuning and restore the previous eval baseline.","evidence":["https://github.com/joanrojas/voltquote/pull/1 Wave 1.1: Top-1 error audit and matcher tuning","https://github.com/joanrojas/voltquote/commit/c162088b2bd9d5c694f49ee0e47fc5f99a9bb75c Tune Wave 1.1 matcher Top-1 accuracy and add miss diagnostics (#1)"],"blocked_reason":""},{"id":"W1-ERP","title":"ERP connectors, Tier 1 mapper, and Windows Sync Agent","phase":"W1","track":"connectors","effort":"L","depends_on":["W1-SCHEMA"],"gates":[],"status":"done","pr_url":"https://github.com/joanrojas/voltquote/pull/2","context":"PR #2 added read-only canonical ingest, Microsip/CONTPAQi/Aspel SAE Tier 1 presets, outbound quote templates, and the Go Windows sync agent.","decision":"ERP ingestion stays read-only while quoting. price_updated_at is never overwritten by synced_at. CFDI 4.0 fields are pass-through metadata only.","acceptance":["Canonical ingest API commits tenant-scoped snapshots idempotently.","Tier 1 mapper accepts CSV, xlsx, and Microsip txt with CP1252 fallback.","Windows sync agent reads ERP views and pushes HTTPS; it does not write ERP tables."],"tests":["services/erp-connectors tests","go test ./... in agents/windows-sync-agent","GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync"],"evidence_required":["Merged PR #2 on joanrojas/voltquote"],"rollback":"Revert PR #2 and disable ingest endpoints; leave quoting on the sandbox catalog.","evidence":["https://github.com/joanrojas/voltquote/pull/2 Wave 2 ERP connectors: ingest API, Tier 1 mapper, Windows agent, quote exports","https://github.com/joanrojas/voltquote/commit/1ce441e86e149d5853418eeeb65b1eeadcd2f44a Implement Wave 2 ERP connectors, ingest API, and quote export templates (#2)"],"blocked_reason":""},{"id":"W1-CI","title":"CI, local Postgres stack, and engineering guardrails","phase":"W1","track":"docs/CI","effort":"M","depends_on":["W1-PRICING","W1-MATCH","W1-ERP"],"gates":[],"status":"done","pr_url":"https://github.com/joanrojas/voltquote/pull/4","context":"PR #4 added GitHub Actions CI, docker-compose Postgres/pgvector, migration lint, and the first AGENTS.md guardrails.","decision":"CI must run TypeScript/RLS, evals, and the Windows agent build on every PR to main.","acceptance":["CI job TypeScript & Postgres/RLS runs typecheck, tests, migration lint, and eval.","CI job Go Windows Sync Agent runs go test and the windows/amd64 build.","Local bootstrap can start Postgres, migrate, and seed."],"tests":["npm run typecheck","npm test","npm run lint:migrations","npm run eval"],"evidence_required":["Merged PR #4 on joanrojas/voltquote"],"rollback":"Revert PR #4 workflow and compose files; do not skip RLS tests to unblock CI.","evidence":["https://github.com/joanrojas/voltquote/pull/4 Add CI, local Postgres stack, and engineering guardrails","https://github.com/joanrojas/voltquote/commit/06c939657e6db0d4e4f7fd03fcdf395f37b2bbf4 Add CI, local Postgres stack, and engineering guardrails (#4)"],"blocked_reason":""},{"id":"W1-WEB","title":"Traffic-Light web workspace, PDF export, and production start","phase":"W1","track":"web","effort":"L","depends_on":["W1-PRICING","W1-MATCH"],"gates":[],"status":"done","pr_url":"https://github.com/joanrojas/voltquote/pull/5","context":"PR #3 shipped the Next.js Traffic-Light workspace and es-MX PDF. PR #5 made production start publishable on 0.0.0.0 with PORT.","decision":"The BFF may format money that packages/pricing already computed. It must not recompute prices, tax, FX, or margins. SSR pages never return HTTP 401.","acceptance":["Inbox, RFQ workspace, and preview routes render for the demo tenant.","Human Traffic-Light approval is required before quote export.","Production start binds 0.0.0.0 and honors PORT."],"tests":["apps/web vitest","npm run test:e2e"],"evidence_required":["Merged PR #3 and PR #5 on joanrojas/voltquote"],"rollback":"Revert PR #5 then PR #3; keep packages/pricing as the money source of truth.","evidence":["https://github.com/joanrojas/voltquote/pull/3 Wave 2: Traffic-Light review workspace, BFF pricing, and es-MX PDF export","https://github.com/joanrojas/voltquote/commit/5d5d2e7bd5d98fcd0fb75a5224bb083c206fff2f Add Wave 2 Next.js Traffic-Light review workspace and PDF export (#3)","https://github.com/joanrojas/voltquote/pull/5 Make VoltQuote web production start publishable","https://github.com/joanrojas/voltquote/commit/87405d9a84fc662840da62b2bf2b2529c02a12f7 Make VoltQuote web production start publishable (#5)"],"blocked_reason":""},{"id":"W2-SEC","title":"Tier 3 security hardening and Playwright E2E suite","phase":"W2","track":"web","effort":"L","depends_on":["W1-WEB","W1-CI"],"gates":[],"status":"done","pr_url":"https://github.com/joanrojas/voltquote/pull/6","context":"PR #6 closed hosted security findings: discount ceilings, fail-closed identity, PIN lockout, 5 MB upload cap, actor_id audit, and Playwright E2E.","decision":"Auth stays fail-closed. Upload caps apply even without Content-Length. actor_id is never overloaded with the ERP user UUID.","acceptance":["Out-of-bounds discounts return 422 DISCOUNT_CEILING_EXCEEDED from packages/pricing.","Supervisor PIN lockout is keyed by distributor + viewer.","Playwright E2E runs against the production server in CI."],"tests":["apps/web security-hardening tests","npm run test:e2e"],"evidence_required":["Merged PR #6 on joanrojas/voltquote"],"rollback":"Revert PR #6 only with a replacement fail-closed auth and upload-cap patch; never reopen anonymous access.","evidence":["https://github.com/joanrojas/voltquote/pull/6 Tier 3 security hardening and Playwright E2E suite","https://github.com/joanrojas/voltquote/commit/defdd9a129f4b44c0458b94b73400ca83ce77fab Tier 3 security hardening and Playwright E2E suite (#6)"],"blocked_reason":""},{"id":"W2-AGENTS","title":"AGENTS.md operating contract and QA-approved auto-merge","phase":"W2","track":"docs/CI","effort":"M","depends_on":["W1-CI"],"gates":[],"status":"done","pr_url":"https://github.com/joanrojas/voltquote/pull/8","context":"PR #8 replaced the short guardrail list with the full operating contract, lint:agents, Cursor always-on rule, and QA-approved auto-merge.","decision":"AGENTS.md is the source of truth. Auto-merge never runs unattended on human-review boundaries, including AGENTS.md and workflows.","acceptance":["npm run lint:agents fails if required contract markers are missing.","Auto-merge requires qa-approved, passing CI, and no needs-human-review or do-not-merge label.","PRs that touch AGENTS.md or .github/workflows/ require needs-human-review."],"tests":["npm run lint:agents"],"evidence_required":["Merged PR #8 on joanrojas/voltquote"],"rollback":"Revert PR #8 and disable auto-merge; keep the domain invariants in force.","evidence":["https://github.com/joanrojas/voltquote/pull/8 Upgrade AGENTS.md and add QA-approved auto-merge enforcement","https://github.com/joanrojas/voltquote/commit/72852bc38c21a049fda95192719f99cee666c2b1 Upgrade AGENTS.md and add QA-approved auto-merge enforcement (#8)"],"blocked_reason":""},{"id":"W2-WON","title":"WON ERP Pedido export and guided /catalog/import","phase":"W2","track":"connectors","effort":"L","depends_on":["W1-ERP","W1-WEB"],"gates":[],"status":"done","pr_url":"https://github.com/joanrojas/voltquote/pull/9","context":"PR #9 added /catalog/import for CSV/xlsx/Microsip txt and a Pedido de Venta download after a quote is marked Ganada.","decision":"Catalog import is one-hop into tenant-scoped Sku and preserves price_updated_at. Pedido export is a file download; VoltQuote never writes ERP tables or timbra CFDI 4.0. Approval and WON remain distinct events.","acceptance":["/catalog/import previews column mapping and commits canonical SKUs under the 5 MB cap.","Imported SKUs become searchable immediately.","Pedido download omits Por Cotizar lines and stays inside Microsip, CONTPAQi, or Aspel SAE templates."],"tests":["apps/web catalog-import tests","apps/web erp-order-export tests"],"evidence_required":["Merged PR #9 on joanrojas/voltquote"],"rollback":"Revert PR #9 and hide /catalog/import plus Pedido download; quoting continues on the sandbox catalog.","evidence":["https://github.com/joanrojas/voltquote/pull/9 Won-quote ERP Pedido export and guided catalog import","https://github.com/joanrojas/voltquote/commit/65d378ac230155cb8c4e9b7797ed6cfe4822e023 Won-quote ERP Pedido export and guided catalog import (#9)"],"blocked_reason":""},{"id":"W2-E2E","title":"Tier 1-2 E2E quoting-engine fixes and coverage","phase":"W2","track":"web","effort":"L","depends_on":["W2-SEC"],"gates":[],"status":"done","pr_url":"https://github.com/joanrojas/voltquote/pull/7","context":"PR #7 shipped live walkthrough stop-ship fixes: RFQ persistence, PDF fallback, Por Cotizar, WhatsApp paste, mount warnings, and tenant store isolation.","decision":"Fix quoting fidelity on the current main without mixing catalog-import or Pedido-export work. Keep zero LLM math and 0% unsafe mount swaps.","acceptance":["Sandbox RFQs persist across requests with deterministic Golden IDs.","Por Cotizar shows an em dash, $0.00 approvals stay blocked, and Restaurar linea works.","QO vs QP mount warnings surface; zero-stock SKUs are badged.","Playwright covers approval with at least one priced active line."],"tests":["npm run test:e2e","npm run eval","npm test"],"evidence_required":["Merged PR #7 on joanrojas/voltquote","Playwright and eval scorecard from the merge commit"],"rollback":"Revert PR #7 and restore the previous workspace store; do not disable RLS to recover persistence.","evidence":["https://github.com/joanrojas/voltquote/pull/7 Fix Tier 1/2 E2E quoting defects and add coverage","https://github.com/joanrojas/voltquote/commit/8261770b2a15f507951fc1f6bfb2a314548e27b8 Fix Tier 1/2 quoting defects on latest main (#7)"],"blocked_reason":""},{"id":"W2-UX","title":"WhatsApp-first and Exception-Only UX polish","phase":"W2","track":"web","effort":"M","depends_on":["W2-E2E","W2-WON"],"gates":[],"status":"todo","pr_url":"","context":"Counter reps live in WhatsApp. The MVP already copies a quote summary, but the workspace still asks humans to inspect Green lines that the engine already priced.","decision":"Default the workspace to exception-only review: Yellow/Red/Por Cotizar lines demand attention; Green lines stay collapsed unless the rep expands them. WhatsApp copy stays honest about vigencia and PDF. Official Cloud API send remains a later gated task.","acceptance":["Inbox and workspace default to exception-only filters without hiding Red or Por Cotizar lines.","WhatsApp copy-ready summary includes vigencia, IVA, and PDF wording that matches the quote.","Spanish empty, error, and toast states remain actionable."],"tests":["Playwright coverage for exception-only workspace and WhatsApp copy","npm run test:e2e"],"evidence_required":["Merged PR with before/after Fresh-Eyes notes on https://voltquote.apps.grok.bot"],"rollback":"Revert the UX PR and restore the previous Traffic-Light layout.","evidence":[],"blocked_reason":""},{"id":"W2-SIGNOFF","title":"Live Pilot E2E verification and Fresh-Eyes sign-off","phase":"W2","track":"web","effort":"M","depends_on":["W2-UX","W2-AGENTS"],"gates":[],"status":"todo","pr_url":"","context":"Before any real distributor catalog is loaded, the hosted demo must survive a zero-context counter-rep walkthrough and production-parity E2E.","decision":"Fresh-Eyes sign-off is a human product gate on the demo tenant. It does not authorize a real distributor pilot; PILOT-DISTRIBUTOR remains pending until a named client record exists.","acceptance":["Playwright E2E passes against npm run build + next start.","Fresh-Eyes walkthrough on https://voltquote.apps.grok.bot records Spanish copy, silent failures, unsafe substitutes, and quoting dead-ends.","No remaining stop-ship quoting defects on the demo tenant."],"tests":["npm run test:e2e","Fresh-Eyes audit notes attached to the sign-off record"],"evidence_required":["Fresh-Eyes sign-off notes","Green Playwright run on the hosted or production-parity server"],"rollback":"Re-open W2-UX or W2-E2E; do not start P1 catalog import on a failed sign-off.","evidence":[],"blocked_reason":""},{"id":"P1-TENANT","title":"Provision the first live distributor tenant","phase":"P1","track":"schema","effort":"M","depends_on":["W2-SIGNOFF"],"gates":["PILOT-DISTRIBUTOR"],"status":"todo","pr_url":"","context":"The demo tenant is not a client. The first pilot needs a real distributor_id, fail-closed viewer identity, and RLS smoke before catalog import.","decision":"Create one tenant with Postgres RLS. Never reuse the demo distributor_id. actor_id stays separate from ERP user UUIDs.","acceptance":["New distributor row exists with its own distributor_id.","RLS smoke proves Tenant A cannot read Tenant B.","Hosted viewer identity is required; missing identity fails closed."],"tests":["packages/schema RLS tests","Tenant isolation smoke on the pilot distributor_id"],"evidence_required":["PILOT-DISTRIBUTOR gate record","RLS smoke output for the new tenant"],"rollback":"Disable the pilot tenant and revoke viewer access; leave the demo tenant untouched.","evidence":[],"blocked_reason":""},{"id":"P1-CATALOG","title":"Import the real Microsip, CONTPAQi, or Aspel SAE catalog","phase":"P1","track":"connectors","effort":"L","depends_on":["P1-TENANT"],"gates":["PILOT-DISTRIBUTOR"],"status":"todo","pr_url":"","context":"Pilot quoting is only meaningful on the distributor's real SKUs, prices, and stock. Sandbox 2,500-SKU fixtures are not a substitute.","decision":"Use /catalog/import or the Windows sync agent for a one-hop ingest. SKU codes with leading zeros stay strings. price_updated_at comes from the ERP observation, never from synced_at.","acceptance":["Pilot catalog loads through Microsip, CONTPAQi, or Aspel SAE mapping.","Leading-zero SKU codes survive round-trip as strings.","Unsafe mount/series pairs remain unswappable after enrichment."],"tests":["Catalog import regression with leading-zero SKUs","price_updated_at preservation test on reimport"],"evidence_required":["Import run id, row counts, and price_updated_at sample from the pilot tenant"],"rollback":"Wipe the pilot tenant catalog snapshot and restore the previous committed ingest run.","evidence":[],"blocked_reason":""},{"id":"P1-SHADOW","title":"Shadow-quote 50+ real contractor RFQs","phase":"P1","track":"matching","effort":"L","depends_on":["P1-CATALOG"],"gates":["PILOT-DISTRIBUTOR"],"status":"todo","pr_url":"","context":"The pilot must prove matching and pricing on real contractor language before the distributor sends VoltQuote output to buyers.","decision":"Shadow mode only: VoltQuote drafts quotes beside the human counter process. No buyer send, no ERP Pedido, no WhatsApp Cloud API traffic.","acceptance":["At least 50 real contractor RFQs are shadow-quoted on the pilot catalog.","Unsafe mount swaps remain 0%.","Money totals match packages/pricing; LLMs do not compute IVA, FX, or discounts."],"tests":["Shadow-quote scorecard: recall, Top-1, UoM, unsafe mounts, pricing arithmetic","Human review sample of Yellow/Red exceptions"],"evidence_required":["Shadow-quote log with RFQ ids and scorecard","Zero unsafe mount swaps on the sample"],"rollback":"Stop shadow quoting and keep the distributor on the incumbent process; retain the catalog for analysis.","evidence":[],"blocked_reason":""},{"id":"P1-ERP","title":"Homologate ERP Pedido export with the pilot distributor","phase":"P1","track":"connectors","effort":"M","depends_on":["P1-SHADOW"],"gates":["PILOT-DISTRIBUTOR","ERP-HOMOLOGATION"],"status":"todo","pr_url":"","context":"Sandbox Pedido templates are not proof that the distributor's live ERP will import the file.","decision":"Homologate one ERP family on a WON quote. APPROVED is not WON, and WON is not ERP_EXPORTED. CFDI 4.0 stays inside the ERP.","acceptance":["A buyer-confirmed WON quote produces a Pedido file the live ERP imports.","Unpriced Por Cotizar lines stay omitted.","ERP-HOMOLOGATION is confirmed with a record before any production order flow."],"tests":["Pedido export regression for the homologated ERP","Live ERP import screenshot or operator record"],"evidence_required":["ERP-HOMOLOGATION gate record","Imported Pedido identifier from the pilot ERP"],"rollback":"Stop Pedido downloads for the pilot tenant and revert to manual ERP capture.","evidence":[],"blocked_reason":""},{"id":"P1-WA","title":"Buyer-facing WhatsApp Cloud API live channel","phase":"P1","track":"web","effort":"L","depends_on":["P1-SHADOW"],"gates":["PILOT-DISTRIBUTOR","WHATSAPP-CLOUD"],"status":"todo","pr_url":"","context":"MVP WhatsApp is copy-ready text only. Live buyer send requires the official Meta Cloud API and a confirmed channel gate.","decision":"Use the official Meta WhatsApp Business Cloud API only. No personal-WhatsApp QR scrapers. Do not send live buyer messages until WHATSAPP-CLOUD is confirmed.","acceptance":["Inbound RFQ and outbound quote summary travel through the Cloud API webhook.","Quote totals in the message are formatted from packages/pricing results.","WHATSAPP-CLOUD is confirmed with a record before the first buyer send."],"tests":["Webhook signature and fail-closed auth tests","Cloud API sandbox send against a non-buyer test number"],"evidence_required":["WHATSAPP-CLOUD gate record","Cloud API message ids from the pilot test thread"],"rollback":"Disable the Cloud API webhook and return to copy-ready WhatsApp summaries.","evidence":[],"blocked_reason":""},{"id":"P1-CLOSE","title":"Pilot close packet and continuity recommendation","phase":"P1","track":"pilot","effort":"S","depends_on":["P1-ERP","P1-WA"],"gates":["PILOT-DISTRIBUTOR"],"status":"todo","pr_url":"","context":"Post-pilot platform work must not start on demo success. The first pilot needs a recorded outcome.","decision":"Write a close packet covering shadow-quote quality, ERP homologation, WhatsApp channel, and a go/no-go. PILOT-CONTINUITY stays pending until that record exists.","acceptance":["Close packet cites shadow-quote evidence, ERP homologation, and WhatsApp channel results.","PILOT-CONTINUITY remains pending until a human records the go/no-go.","No P2 task is treated as authorized by this packet alone."],"tests":["Roadmap check that P2 tasks stay gated on PILOT-CONTINUITY and SCALE-INVESTMENT"],"evidence_required":["Pilot close packet","PILOT-CONTINUITY gate record when continuity is decided"],"rollback":"Leave PILOT-CONTINUITY pending and keep P2 tasks gated.","evidence":[],"blocked_reason":""},{"id":"P2-COTEJO","title":"PO vs Quote reconciliation (cotejo de OC)","phase":"P2","track":"web","effort":"L","depends_on":["P1-CLOSE"],"gates":["PILOT-CONTINUITY","SCALE-INVESTMENT"],"status":"todo","pr_url":"","context":"Mexican contractors often send a purchase order that drifts from the approved quote in qty, UoM, or SKU.","decision":"Cotejo compares OC lines to the WON quote using packages/pricing quantities and money. LLMs may extract OC text only.","acceptance":["OC vs quote mismatches surface in Spanish with qty, UoM, SKU, and money deltas.","Leading-zero SKUs match as strings.","Reconciliation never auto-creates an ERP order."],"tests":["Cotejo unit tests for qty, UoM, and SKU mismatches","Playwright coverage for the cotejo workspace"],"evidence_required":["Merged PR and a sample cotejo on a pilot OC"],"rollback":"Hide the cotejo surface; quoting and Pedido export stay unchanged.","evidence":[],"blocked_reason":""},{"id":"P2-STOCK","title":"Multi-branch inventory and backorder sourcing","phase":"P2","track":"pricing","effort":"L","depends_on":["P1-CLOSE"],"gates":["PILOT-CONTINUITY","SCALE-INVESTMENT"],"status":"todo","pr_url":"","context":"Distributors quote from several branches. The MVP badges stock but does not source a backorder across branches.","decision":"Branch availability and backorder suggestions stay in packages/pricing. Never invent stock. Never auto-swap incompatible mounts to fill a backorder.","acceptance":["Workspace shows per-branch availability from the latest stock snapshot.","Backorder suggestions name the source branch and remaining qty.","Zero-stock lines stay visible and cannot silently become Green."],"tests":["packages/pricing stock and backorder tests","Playwright coverage for multi-branch stock badges"],"evidence_required":["Merged PR and stock snapshot evidence from a multi-branch tenant"],"rollback":"Revert to total-qty stock badges without cross-branch sourcing.","evidence":[],"blocked_reason":""},{"id":"P2-CREDIT","title":"Credit exposure and AR alerts","phase":"P2","track":"web","effort":"M","depends_on":["P1-CLOSE"],"gates":["PILOT-CONTINUITY","SCALE-INVESTMENT"],"status":"todo","pr_url":"","context":"Counter reps need HOLD / OVERDUE / CASH_ONLY visibility before sending a quote. Credit math must stay deterministic.","decision":"Credit status and exposure come from the tenant ERP snapshot. LLMs never decide credit eligibility. Alerts fail closed when the snapshot is missing.","acceptance":["HOLD, OVERDUE, and CASH_ONLY customers show a Spanish credit alert before send.","Missing credit snapshots block send rather than assuming ACTIVE.","Credit amounts are formatted from stored Decimal values, not recomputed in the UI."],"tests":["Credit-status send-gate tests","Playwright coverage for HOLD and OVERDUE alerts"],"evidence_required":["Merged PR and a pilot customer credit-alert screenshot or log"],"rollback":"Remove credit send-gates and restore the previous approval path.","evidence":[],"blocked_reason":""},{"id":"P2-PORTAL","title":"Contractor self-service portal","phase":"P2","track":"web","effort":"L","depends_on":["P1-CLOSE"],"gates":["PILOT-CONTINUITY","SCALE-INVESTMENT"],"status":"todo","pr_url":"","context":"After the counter workflow is stable, contractors may request quotes without a WhatsApp paste from the rep.","decision":"Portal users are tenant-scoped and fail-closed. They see formatted quote totals only. They cannot approve margin overrides or bypass Traffic-Light gates.","acceptance":["Contractor login is isolated by distributor_id.","Portal RFQ intake lands in the same Traffic-Light workspace.","Portal pages never return HTTP 401; unauthenticated visitors see a signed-out state."],"tests":["Portal auth and tenant isolation tests","Playwright coverage for contractor RFQ intake"],"evidence_required":["Merged PR and a portal RFQ that a counter rep can open"],"rollback":"Disable portal routes and keep WhatsApp/email intake.","evidence":[],"blocked_reason":""},{"id":"P2-ANALYTICS","title":"Margin and demand analytics","phase":"P2","track":"web","effort":"M","depends_on":["P1-CLOSE"],"gates":["PILOT-CONTINUITY","SCALE-INVESTMENT"],"status":"todo","pr_url":"","context":"Leadership needs margin-floor exceptions and SKU demand without exporting PII or recomputing money in a notebook.","decision":"Analytics read stored quote and pricing snapshots. Aggregations use Decimal/centavos. No PII in logs or exported dashboards.","acceptance":["Margin-floor exceptions and demand counts are tenant-scoped.","Displayed money matches stored quote totals.","Exports omit actor identity headers, PINs, and tokens."],"tests":["Analytics aggregation tests with Decimal fixtures","Tenant isolation test on analytics queries"],"evidence_required":["Merged PR and a demo-tenant analytics snapshot"],"rollback":"Remove analytics routes; quoting remains the system of record.","evidence":[],"blocked_reason":""},{"id":"P2-ADAPTERS","title":"Tier 3 SAP B1 and Odoo live adapters","phase":"P2","track":"connectors","effort":"L","depends_on":["P1-CLOSE"],"gates":["PILOT-CONTINUITY","SCALE-INVESTMENT"],"status":"todo","pr_url":"","context":"README still lists Tier 3 SAP B1/Odoo live adapters as out of scope. They become relevant only after the first Microsip/CONTPAQi/Aspel pilot.","decision":"Live adapters stay read-only during quoting. Writes happen only after WON. CFDI 4.0 timbrado stays inside the ERP.","acceptance":["SAP B1 or Odoo catalog ingest emits canonical SKU/price/stock/customer records.","price_updated_at is preserved across adapter syncs.","No live adapter writes ERP tables during DRAFT/APPROVED/SENT."],"tests":["Adapter contract tests against canonical records","Read-only ingest regression"],"evidence_required":["Merged PR and a read-only sync log from a non-production adapter tenant"],"rollback":"Disable the live adapter and fall back to Tier 1 file import.","evidence":[],"blocked_reason":""},{"id":"P3-PLAYBOOK","title":"Second-distributor onboarding playbook","phase":"P3","track":"pilot","effort":"M","depends_on":["P2-COTEJO","P2-STOCK"],"gates":["PILOT-CONTINUITY","SCALE-INVESTMENT"],"status":"todo","pr_url":"","context":"A second Mexican distributor should reuse tenant provisioning, catalog import, shadow-quoting, and homologation without copying the first tenant's data.","decision":"Each distributor is a new RLS tenant. Playbook steps reuse P1 gates; a done P1 task never authorizes the next client.","acceptance":["Playbook lists tenant provision, catalog import, shadow-quote, ERP homologation, and WhatsApp gates.","Second tenant cannot read the first tenant's SKUs or quotes.","New PILOT-DISTRIBUTOR-style record is required before the second catalog loads."],"tests":["RLS isolation between two non-demo tenants","Roadmap check that P3 remains gated"],"evidence_required":["Playbook document and a dry-run tenant provision log"],"rollback":"Keep onboarding manual and refuse a second live tenant until the playbook is signed.","evidence":[],"blocked_reason":""}]}</script>
+  <script>
+    const backlog = JSON.parse(document.getElementById("backlog-data").textContent);
+    const tasksById = Object.fromEntries(backlog.tasks.map((task) => [task.id, task]));
+    const gatesById = Object.fromEntries(backlog.gates.map((gate) => [gate.id, gate]));
+    const phasesById = Object.fromEntries(backlog.phases.map((phase) => [phase.id, phase]));
+
+    function depsDone(task) {
+      return (task.depends_on || []).every((id) => tasksById[id] && tasksById[id].status === "done");
+    }
+    function gatesConfirmed(task) {
+      return (task.gates || []).every((id) => gatesById[id] && gatesById[id].status === "confirmed");
+    }
+    function isReady(task) {
+      return task.status === "todo" && depsDone(task) && gatesConfirmed(task);
+    }
+    function isGated(task) {
+      return task.status === "todo" && depsDone(task) && !gatesConfirmed(task);
+    }
+    function briefFor(task) {
+      const phase = phasesById[task.phase];
+      const lines = [
+        "# Agent brief: " + task.id + " — " + task.title,
+        "",
+        "Read AGENTS.md in full before editing. Pointer: AGENTS.md",
+        "Repo: " + backlog.project.repo,
+        "Live app: " + backlog.project.live_app,
+        "",
+        "Phase: " + task.phase + (phase ? " — " + phase.title : ""),
+        "Track: " + task.track,
+        "Effort: " + task.effort,
+        "Status: " + task.status,
+        "PR: " + (task.pr_url || "(none)"),
+        "",
+        "## Context",
+        task.context,
+        "",
+        "## Decision",
+        task.decision,
+        "",
+        "## Dependencies",
+      ];
+      if (!task.depends_on.length) lines.push("- (none)");
+      else task.depends_on.forEach((id) => {
+        const dep = tasksById[id];
+        lines.push("- " + id + (dep ? " [" + dep.status + "] " + dep.title : " [MISSING]"));
+      });
+      lines.push("", "## Gates");
+      if (!task.gates.length) lines.push("- (none)");
+      else task.gates.forEach((id) => {
+        const gate = gatesById[id];
+        lines.push("- " + id + (gate ? " [" + gate.status + "] " + gate.title : " [MISSING]"));
+      });
+      lines.push("", "## Acceptance");
+      task.acceptance.forEach((item) => lines.push("- " + item));
+      lines.push("", "## Tests");
+      task.tests.forEach((item) => lines.push("- " + item));
+      lines.push("", "## Evidence required");
+      task.evidence_required.forEach((item) => lines.push("- " + item));
+      lines.push("", "## Evidence");
+      if (!task.evidence.length) lines.push("- (none)");
+      else task.evidence.forEach((item) => lines.push("- " + item));
+      lines.push("", "## Rollback", task.rollback, "", "## Contracts");
+      lines.push("- pricing: " + backlog.contracts.pricing);
+      lines.push("- state_separation: " + backlog.contracts.state_separation);
+      lines.push("- freshness: " + backlog.contracts.freshness);
+      lines.push("- isolation: " + backlog.contracts.isolation);
+      lines.push("- gates_rule: " + backlog.contracts.gates_rule);
+      if (task.blocked_reason) lines.push("", "## Blocked reason", task.blocked_reason);
+      return lines.join("\n") + "\n";
+    }
+
+    const searchEl = document.getElementById("search");
+    const phaseEl = document.getElementById("phase");
+    const statusEl = document.getElementById("status");
+    const gateEl = document.getElementById("gate");
+    const listEl = document.getElementById("task-list");
+    const detailEl = document.getElementById("detail");
+    let selectedId = backlog.tasks[0] ? backlog.tasks[0].id : "";
+
+    document.getElementById("subtitle").textContent =
+      backlog.project.name + " · " + backlog.project.repo + " · " + backlog.project.demo_tenant;
+
+    const readyCount = backlog.tasks.filter(isReady).length;
+    const blockedCount = backlog.tasks.filter((task) => task.status === "blocked" || isGated(task)).length;
+    const confirmedGates = backlog.gates.filter((gate) => gate.status === "confirmed").length;
+    const counters = [
+      ["Tareas", backlog.tasks.length],
+      ["Done", backlog.tasks.filter((task) => task.status === "done").length],
+      ["Ready", readyCount],
+      ["Blocked/gated", blockedCount],
+      ["Gates confirmed", confirmedGates + "/" + backlog.gates.length],
+    ];
+    document.getElementById("counters").innerHTML = counters.map(([label, value]) =>
+      '<div class="counter"><b>' + value + "</b><span>" + label + "</span></div>"
+    ).join("");
+
+    backlog.phases.forEach((phase) => {
+      const option = document.createElement("option");
+      option.value = phase.id;
+      option.textContent = phase.id + " — " + phase.title;
+      phaseEl.appendChild(option);
+    });
+    backlog.gates.forEach((gate) => {
+      const option = document.createElement("option");
+      option.value = gate.id;
+      option.textContent = gate.id + " [" + gate.status + "]";
+      gateEl.appendChild(option);
+    });
+
+    function matches(task) {
+      const q = searchEl.value.trim().toLowerCase();
+      if (phaseEl.value && task.phase !== phaseEl.value) return false;
+      if (statusEl.value && task.status !== statusEl.value) return false;
+      if (gateEl.value && !(task.gates || []).includes(gateEl.value)) return false;
+      if (!q) return true;
+      const hay = [task.id, task.title, task.context, task.decision, task.track].join(" ").toLowerCase();
+      return hay.includes(q);
+    }
+
+    function renderList() {
+      const visible = backlog.tasks.filter(matches);
+      listEl.innerHTML = "";
+      visible.forEach((task) => {
+        const li = document.createElement("li");
+        const button = document.createElement("button");
+        button.type = "button";
+        if (task.id === selectedId) button.className = "active";
+        const extra = isReady(task) ? " ready" : isGated(task) ? " gated" : "";
+        button.innerHTML = '<span class="pill ' + escapeHtml(task.status) + extra + '">' + escapeHtml(task.status) +
+          (isReady(task) ? " · ready" : isGated(task) ? " · gated" : "") +
+          "</span>" + escapeHtml(task.id) + " · " + escapeHtml(task.title);
+        button.addEventListener("click", () => {
+          selectedId = task.id;
+          renderList();
+          renderDetail();
+        });
+        li.appendChild(button);
+        listEl.appendChild(li);
+      });
+      if (!visible.length) {
+        const li = document.createElement("li");
+        li.className = "empty";
+        li.textContent = "Sin tareas para este filtro.";
+        listEl.appendChild(li);
+      }
+    }
+
+    function renderDetail() {
+      const task = tasksById[selectedId];
+      if (!task) {
+        detailEl.innerHTML = '<p class="empty">Selecciona una tarea.</p>';
+        return;
+      }
+      const phase = phasesById[task.phase];
+      const depHtml = task.depends_on.length
+        ? "<ul>" + task.depends_on.map((id) => {
+            const dep = tasksById[id];
+            return '<li><button class="dep" type="button" data-task="' + escapeHtml(id) + '">' + escapeHtml(id) + "</button> " +
+              (dep ? "[" + escapeHtml(dep.status) + "] " + escapeHtml(dep.title) : "[MISSING]") + "</li>";
+          }).join("") + "</ul>"
+        : '<p class="empty">Ninguna</p>';
+      const gateHtml = task.gates.length
+        ? "<ul>" + task.gates.map((id) => {
+            const gate = gatesById[id];
+            return "<li>" + escapeHtml(id) + (gate ? " [" + escapeHtml(gate.status) + "] " + escapeHtml(gate.title) : " [MISSING]") + "</li>";
+          }).join("") + "</ul>"
+        : '<p class="empty">Ninguno</p>';
+      const list = (items) => items.length ? "<ul>" + items.map((item) => "<li>" + escapeHtml(item) + "</li>").join("") + "</ul>" : '<p class="empty">Ninguno</p>';
+      detailEl.innerHTML =
+        "<h2>" + escapeHtml(task.id + " — " + task.title) + "</h2>" +
+        '<div class="meta">' +
+          meta("Fase", escapeHtml(task.phase + (phase ? " — " + phase.title : ""))) +
+          meta("Track", escapeHtml(task.track)) +
+          meta("Esfuerzo", escapeHtml(task.effort)) +
+          meta("Estado", escapeHtml(task.status)) +
+          meta("PR", prLinkHtml(task.pr_url)) +
+        "</div>" +
+        "<section><h3>Contexto</h3><p>" + escapeHtml(task.context) + "</p></section>" +
+        "<section><h3>Decision</h3><p>" + escapeHtml(task.decision) + "</p></section>" +
+        "<section><h3>Dependencias</h3>" + depHtml + "</section>" +
+        "<section><h3>Gates</h3>" + gateHtml + "</section>" +
+        "<section><h3>Aceptacion</h3>" + list(task.acceptance) + "</section>" +
+        "<section><h3>Tests</h3>" + list(task.tests) + "</section>" +
+        "<section><h3>Evidencia requerida</h3>" + list(task.evidence_required) + "</section>" +
+        "<section><h3>Evidencia</h3>" + list(task.evidence) + "</section>" +
+        "<section><h3>Rollback</h3><p>" + escapeHtml(task.rollback) + "</p></section>" +
+        (task.blocked_reason ? "<section><h3>Blocked reason</h3><p>" + escapeHtml(task.blocked_reason) + "</p></section>" : "") +
+        '<p><button class="primary" type="button" id="copy-brief">Copy Agent Brief</button></p>';
+      detailEl.querySelectorAll("[data-task]").forEach((button) => {
+        button.addEventListener("click", () => {
+          selectedId = button.getAttribute("data-task");
+          renderList();
+          renderDetail();
+        });
+      });
+      const copy = document.getElementById("copy-brief");
+      copy.addEventListener("click", async () => {
+        const text = briefFor(task);
+        try {
+          await navigator.clipboard.writeText(text);
+          copy.textContent = "Copied";
+        } catch {
+          const area = document.createElement("textarea");
+          area.value = text;
+          document.body.appendChild(area);
+          area.select();
+          document.execCommand("copy");
+          area.remove();
+          copy.textContent = "Copied";
+        }
+      });
+    }
+
+    function meta(label, value) {
+      return "<div><span>" + escapeHtml(label) + "</span>" + value + "</div>";
+    }
+    function escapeHtml(value) {
+      return String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;");
+    }
+    function safeHttpUrl(value) {
+      const raw = String(value || "").trim();
+      const lower = raw.toLowerCase();
+      return lower.startsWith("https://") || lower.startsWith("http://") ? raw : "";
+    }
+    function prLinkHtml(value) {
+      const safe = safeHttpUrl(value);
+      if (!safe) return value ? escapeHtml(value) : "—";
+      return '<a href="' + escapeHtml(safe) + '" rel="noopener noreferrer">' + escapeHtml(safe) + "</a>";
+    }
+
+    searchEl.addEventListener("input", renderList);
+    phaseEl.addEventListener("change", renderList);
+    statusEl.addEventListener("change", renderList);
+    gateEl.addEventListener("change", renderList);
+    renderList();
+    renderDetail();
+  </script>
+</body>
+</html>

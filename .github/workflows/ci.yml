@@ -64,6 +64,9 @@ jobs:
       - name: Lint AGENTS.md contract
         run: npm run lint:agents
 
+      - name: Check structured roadmap
+        run: npm run roadmap:check
+
       - name: Test
         run: npm test
 
