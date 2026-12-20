@@ -1,0 +1,1133 @@
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type {
+  CanonicalCustomerRecord,
+  GoldenRfq,
+  MatchType,
+  Quote,
+  QuoteLineFlag,
+  Rfq,
+  RfqChannel,
+  RfqLine,
+} from "@voltquote/schema";
+import { IVA_RATE, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
+import { extractExcelBom, extractWhatsAppLines } from "@voltquote/ai-matching";
+import { canSendQuote } from "@voltquote/pricing";
+import { evaluateApprovalGates, gatesAreClear } from "./approval-gates";
+import { ApiError } from "./errors";
+import { newId } from "./ids";
+import { pesosToCentavos } from "./money";
+import {
+  aggregateActiveLines,
+  copperAge,
+  priceMatchedLine,
+  pricingContext,
+  recommendedValidUntil,
+} from "./pricing-bridge";
+import { loadSandboxCatalog, type SandboxCatalog } from "./sandbox-data";
+import { appendAudit, getStore, idempotencyKey, listAudit, nextFolio } from "./store";
+import type { TenantContext } from "./tenant";
+import type {
+  AppUser,
+  PatchQuoteLineRequest,
+  QuoteTotalsView,
+  RfqListItem,
+  RfqWorkspaceResponse,
+  SourcePreview,
+  StoredRfq,
+  WorkspaceQuoteLine,
+} from "./types";
+import { buildWhatsAppSummary } from "./whatsapp-summary";
+
+const MAX_FILE_BYTES = 25 * 1024 * 1024;
+
+function customerIdFor(erpId: string): string {
+  return `cust-${erpId}`;
+}
+
+function resolveCustomer(
+  catalog: SandboxCatalog,
+  customerId: string | null,
+): CanonicalCustomerRecord | null {
+  if (!customerId) return null;
+  return (
+    catalog.customers.find((c) => customerIdFor(c.erp_customer_id) === customerId) ??
+    catalog.customerByErpId.get(customerId) ??
+    null
+  );
+}
+
+function skuView(catalog: SandboxCatalog, skuId: string | null) {
+  if (!skuId) return null;
+  const sku = catalog.skuById.get(skuId);
+  if (!sku) return null;
+  return {
+    erp_sku_id: sku.erp_sku_id,
+    erp_code: sku.erp_code,
+    manufacturer_part_number: sku.manufacturer_part_number,
+    raw_description: sku.raw_description,
+    canonical_brand: sku.canonical_brand,
+    brand_raw: sku.brand_raw,
+    selling_uom: sku.selling_uom,
+    is_copper_indexed: sku.is_copper_indexed,
+    category: sku.category,
+    busbar_family: sku.structured_specs.busbar_family,
+    mount: sku.structured_specs.mount,
+  };
+}
+
+function findEquivalentMeta(
+  catalog: SandboxCatalog,
+  requestedBrand: string | null,
+  skuId: string | null,
+) {
+  if (!skuId) return { equivalence_type: null, mount_compatible: null, compatibility_notes: null };
+  const sku = catalog.skuById.get(skuId);
+  if (!sku) return { equivalence_type: null, mount_compatible: null, compatibility_notes: null };
+  const hit = catalog.equivalents.find(
+    (eq) =>
+      eq.target_mpn === sku.manufacturer_part_number ||
+      eq.source_mpn === sku.manufacturer_part_number,
+  );
+  if (!hit) {
+    return {
+      equivalence_type: requestedBrand ? ("FUNCTIONAL_CHECK_MOUNT" as const) : null,
+      mount_compatible: null,
+      compatibility_notes: requestedBrand
+        ? "Equivalente comercial — no garantiza NOM-001-SEDE / UVIE"
+        : null,
+    };
+  }
+  return {
+    equivalence_type: hit.equivalence_type,
+    mount_compatible: hit.mount_compatible,
+    compatibility_notes: hit.compatibility_notes,
+  };
+}
+
+function unmatchedLine(args: {
+  quoteId: string;
+  rfqLine: RfqLine;
+  requested_qty: number;
+  requested_uom: string;
+}): WorkspaceQuoteLine {
+  return {
+    id: newId(),
+    quote_id: args.quoteId,
+    rfq_line_id: args.rfqLine.id,
+    matched_sku_id: null,
+    match_type: "UNMATCHED",
+    traffic_light: "RED",
+    flags: [],
+    quoted_qty: args.requested_qty,
+    quoted_uom: args.requested_uom,
+    conversion_formula: null,
+    unit_list_price: 0,
+    discount_pct: 0,
+    unit_net_price: 0,
+    unit_cost: 0,
+    line_total: 0,
+    line_margin_pct: 0,
+    match_confidence: 0,
+    candidate_alternatives: [],
+    line_number: args.rfqLine.line_number,
+    raw_text: args.rfqLine.raw_text,
+    requested_qty: args.requested_qty,
+    requested_uom: args.requested_uom,
+    status_override: "ACTIVE",
+    uom_confirmed_by_user_id: null,
+    equivalent_confirmed_by_user_id: null,
+    copper_price_confirmed_at: null,
+    copper_confirm_note: null,
+    margin_override_reason: null,
+    margin_override_note: null,
+    margin_approved_by_user_id: null,
+    green_confirmed_by_user_id: null,
+    ai_original_sku_id: null,
+    min_margin_pct: 0,
+    copper_age_hours: null,
+    is_copper_indexed: false,
+    stock_by_branch: [],
+    qty_available_total: 0,
+    sku: null,
+    equivalence_type: null,
+    mount_compatible: null,
+    compatibility_notes: null,
+    lock_reason: "SKU no identificado",
+    line_subtotal: 0,
+  };
+}
+
+function priceRfqLine(args: {
+  catalog: SandboxCatalog;
+  customer: CanonicalCustomerRecord;
+  quoteId: string;
+  rfqLine: RfqLine;
+  requested_qty: number;
+  requested_uom: string;
+  matched_sku_id?: string | null;
+  match_type?: MatchType;
+  match_confidence?: number;
+  extra_flags?: QuoteLineFlag[];
+  discount_pct?: number;
+  candidates?: Array<{ erp_sku_id: string; score: number; reason: string }>;
+  ai_original_sku_id?: string | null;
+  preserve?: Partial<WorkspaceQuoteLine>;
+}): WorkspaceQuoteLine {
+  const { catalog, customer, rfqLine } = args;
+  const skuId = args.matched_sku_id ?? null;
+  if (!skuId || args.match_type === "UNMATCHED") {
+    const line = unmatchedLine({
+      quoteId: args.quoteId,
+      rfqLine,
+      requested_qty: args.requested_qty,
+      requested_uom: args.requested_uom,
+    });
+    return { ...line, ...args.preserve, id: args.preserve?.id ?? line.id };
+  }
+
+  const sku = catalog.skuById.get(skuId);
+  const price = catalog.priceBySku.get(skuId);
+  if (!sku || !price) {
+    return unmatchedLine({
+      quoteId: args.quoteId,
+      rfqLine,
+      requested_qty: args.requested_qty,
+      requested_uom: args.requested_uom,
+    });
+  }
+
+  const ctx = pricingContext(catalog.distributor.fx_usd_mxn, catalog.distributor.copper_ttl_hours);
+  const priced = priceMatchedLine(
+    {
+      sku,
+      price,
+      customer,
+      stock: catalog.stockBySku.get(skuId) ?? [],
+      requested_qty: args.requested_qty,
+      requested_uom: args.requested_uom,
+      category: sku.category,
+      match_confidence: args.match_confidence ?? 0.95,
+      match_type: args.match_type ?? "EXACT",
+      extra_flags: args.extra_flags,
+      discount_pct: args.discount_pct,
+    },
+    ctx,
+  );
+
+  const eq = findEquivalentMeta(catalog, null, skuId);
+  const preserve = args.preserve ?? {};
+
+  return {
+    id: preserve.id ?? newId(),
+    quote_id: args.quoteId,
+    rfq_line_id: rfqLine.id,
+    matched_sku_id: skuId,
+    match_type: args.match_type ?? "EXACT",
+    traffic_light: priced.traffic_light,
+    flags: priced.flags,
+    quoted_qty: priced.quoted_qty,
+    quoted_uom: priced.quoted_uom,
+    conversion_formula: priced.conversion_formula,
+    unit_list_price: priced.unit_list_price_mxn,
+    discount_pct: priced.discount_pct,
+    unit_net_price: priced.unit_net_price,
+    unit_cost: priced.unit_cost_mxn,
+    line_total: priced.line_subtotal,
+    line_margin_pct: priced.line_margin_pct,
+    match_confidence: args.match_confidence ?? 0.95,
+    candidate_alternatives: args.candidates ?? preserve.candidate_alternatives ?? [],
+    line_number: rfqLine.line_number,
+    raw_text: rfqLine.raw_text,
+    requested_qty: args.requested_qty,
+    requested_uom: args.requested_uom,
+    status_override: preserve.status_override ?? "ACTIVE",
+    uom_confirmed_by_user_id: preserve.uom_confirmed_by_user_id ?? null,
+    equivalent_confirmed_by_user_id: preserve.equivalent_confirmed_by_user_id ?? null,
+    copper_price_confirmed_at: preserve.copper_price_confirmed_at ?? null,
+    copper_confirm_note: preserve.copper_confirm_note ?? null,
+    margin_override_reason: preserve.margin_override_reason ?? null,
+    margin_override_note: preserve.margin_override_note ?? null,
+    margin_approved_by_user_id: preserve.margin_approved_by_user_id ?? null,
+    green_confirmed_by_user_id: preserve.green_confirmed_by_user_id ?? null,
+    ai_original_sku_id: args.ai_original_sku_id ?? preserve.ai_original_sku_id ?? skuId,
+    min_margin_pct: priced.min_margin_pct,
+    copper_age_hours: priced.copper_age_hours,
+    is_copper_indexed: sku.is_copper_indexed,
+    stock_by_branch: priced.stock_by_branch,
+    qty_available_total: priced.qty_available_total,
+    sku: skuView(catalog, skuId),
+    equivalence_type: args.match_type === "EQUIVALENT" ? eq.equivalence_type : null,
+    mount_compatible: args.match_type === "EQUIVALENT" ? eq.mount_compatible : null,
+    compatibility_notes: args.match_type === "EQUIVALENT" ? eq.compatibility_notes : null,
+    lock_reason: priced.lock_reason,
+    line_subtotal: priced.line_subtotal,
+  };
+}
+
+function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
+  const ctx = pricingContext(catalog.distributor.fx_usd_mxn, catalog.distributor.copper_ttl_hours);
+  const active = stored.quote_lines.filter((line) => line.status_override !== "POR_COTIZAR" && line.matched_sku_id);
+  const pricedLike = active.map((line) => ({
+    erp_sku_id: line.matched_sku_id!,
+    currency_original: "MXN" as const,
+    fx_rate_applied: stored.quote.fx_rate_applied,
+    requested_qty: line.requested_qty,
+    requested_uom: line.requested_uom,
+    quoted_qty: line.quoted_qty,
+    quoted_uom: line.quoted_uom,
+    conversion_formula: line.conversion_formula,
+    unit_list_price_mxn: line.unit_list_price,
+    discount_pct: line.discount_pct,
+    unit_net_price: line.unit_net_price,
+    unit_cost_mxn: line.unit_cost,
+    line_subtotal: line.line_subtotal,
+    line_iva: 0,
+    line_total_with_iva: 0,
+    line_margin_pct: line.line_margin_pct,
+    min_margin_pct: line.min_margin_pct,
+    copper_age_hours: line.copper_age_hours,
+    stock_by_branch: line.stock_by_branch,
+    qty_available_total: line.qty_available_total,
+    traffic_light: line.traffic_light,
+    flags: line.flags,
+    lock_reason: line.lock_reason,
+    uom_error: null,
+  }));
+  const totals = aggregateActiveLines(pricedLike, ctx);
+  const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "POR_COTIZAR");
+  stored.quote = {
+    ...stored.quote,
+    subtotal: totals.subtotal,
+    iva_amount: totals.iva_amount,
+    grand_total: totals.grand_total,
+    overall_margin_pct: totals.overall_margin_pct,
+    fx_rate_applied: totals.fx_rate_applied,
+    valid_until: recommendedValidUntil(hasCopper),
+    version: stored.quote.version,
+  };
+}
+
+function totalsView(stored: StoredRfq): QuoteTotalsView {
+  const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "POR_COTIZAR");
+  const hasEq = stored.quote_lines.some((l) => l.match_type === "EQUIVALENT" && l.status_override !== "POR_COTIZAR");
+  return {
+    currency: stored.quote.currency,
+    fx_rate_applied: stored.quote.fx_rate_applied.toFixed(4),
+    subtotal: stored.quote.subtotal,
+    iva_rate: "0.16",
+    iva_amount: stored.quote.iva_amount,
+    grand_total: stored.quote.grand_total,
+    overall_margin_pct: stored.quote.overall_margin_pct.toFixed(2),
+    subtotal_centavos: pesosToCentavos(stored.quote.subtotal),
+    iva_amount_centavos: pesosToCentavos(stored.quote.iva_amount),
+    grand_total_centavos: pesosToCentavos(stored.quote.grand_total),
+    has_copper_indexed_lines: hasCopper,
+    has_equivalent_lines: hasEq,
+    recommended_valid_until: stored.quote.valid_until,
+  };
+}
+
+function trafficCounts(lines: WorkspaceQuoteLine[]) {
+  return {
+    red: lines.filter((l) => l.traffic_light === "RED" && l.status_override !== "POR_COTIZAR").length,
+    yellow: lines.filter((l) => l.traffic_light === "YELLOW").length,
+    green: lines.filter((l) => l.traffic_light === "GREEN").length,
+  };
+}
+
+function assertTenant(stored: StoredRfq | undefined, distributorId: string): StoredRfq {
+  if (!stored || stored.rfq.distributor_id !== distributorId) {
+    throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
+  }
+  return stored;
+}
+
+function assertVersion(stored: StoredRfq, expected: number) {
+  if (stored.quote.version !== expected) {
+    throw new ApiError(409, "STALE_QUOTE_VERSION", "La cotización cambió; recarga el workspace", {
+      current_version: stored.quote.version,
+    });
+  }
+}
+
+function bumpVersion(stored: StoredRfq) {
+  stored.quote = { ...stored.quote, version: stored.quote.version + 1 };
+}
+
+function requireDraft(stored: StoredRfq) {
+  if (stored.quote.status !== "DRAFT") {
+    throw new ApiError(422, "QUOTE_LOCKED", "La cotización ya fue aprobada y no admite ediciones");
+  }
+}
+
+async function sourcePreviewFromGolden(catalog: SandboxCatalog, golden: GoldenRfq): Promise<SourcePreview> {
+  if (golden.source_kind === "EXCEL" && golden.excel_path) {
+    const extracted = await extractExcelBom(join(catalog.dataDir, golden.excel_path));
+    return {
+      kind: "EXCEL",
+      sheet: extracted[0]?.source_ref.sheet ?? "BOM",
+      headers: ["Partida", "Cant", "U.M.", "Descripción"],
+      rows: golden.lines.map((line) => ({
+        row: line.line_number + 6,
+        cells: [String(line.line_number), String(line.requested_qty), line.requested_uom, line.raw_text],
+      })),
+      file_name: golden.excel_path,
+      text: golden.raw_message ?? undefined,
+    };
+  }
+  return {
+    kind: "TEXT",
+    text: golden.raw_message ?? golden.lines.map((l) => l.raw_text).join("\n"),
+  };
+}
+
+function matchAndPriceLines(args: {
+  catalog: SandboxCatalog;
+  customer: CanonicalCustomerRecord;
+  rfqId: string;
+  quoteId: string;
+  extracted: Array<{
+    line_number: number;
+    raw_text: string;
+    source_ref: RfqLine["source_ref"];
+    parsed_qty: number | null;
+    parsed_uom: string | null;
+  }>;
+}): { rfq_lines: RfqLine[]; quote_lines: WorkspaceQuoteLine[] } {
+  const rfq_lines: RfqLine[] = [];
+  const quote_lines: WorkspaceQuoteLine[] = [];
+
+  for (const item of args.extracted) {
+    const rfqLine: RfqLine = {
+      id: newId(),
+      rfq_id: args.rfqId,
+      line_number: item.line_number,
+      raw_text: item.raw_text,
+      source_ref: item.source_ref,
+      parsed_qty: item.parsed_qty,
+      parsed_uom: item.parsed_uom,
+      parsed_specs: {},
+      extraction_confidence: 0.9,
+    };
+    rfq_lines.push(rfqLine);
+    const match = args.catalog.matcher.match(item.raw_text, {
+      qty: item.parsed_qty,
+      uom: item.parsed_uom,
+    });
+    const qty = item.parsed_qty ?? match.parsed.qty ?? 1;
+    const uom = item.parsed_uom ?? match.parsed.uom ?? match.top?.sku.selling_uom ?? "PZA";
+    const candidates = match.candidates.map((c) => ({
+      erp_sku_id: c.sku.erp_sku_id,
+      score: Math.max(0, Math.min(1, c.score)),
+      reason: c.reason,
+    }));
+
+    if (!match.top || match.match_type === "UNMATCHED") {
+      const unmatched = unmatchedLine({
+        quoteId: args.quoteId,
+        rfqLine,
+        requested_qty: qty,
+        requested_uom: uom,
+      });
+      unmatched.candidate_alternatives = candidates;
+      quote_lines.push(unmatched);
+      continue;
+    }
+
+    quote_lines.push(
+      priceRfqLine({
+        catalog: args.catalog,
+        customer: args.customer,
+        quoteId: args.quoteId,
+        rfqLine,
+        requested_qty: qty,
+        requested_uom: uom,
+        matched_sku_id: match.top.sku.erp_sku_id,
+        match_type: match.match_type,
+        match_confidence: Math.max(0, Math.min(1, match.top.score)),
+        extra_flags: match.extra_flags,
+        candidates,
+        ai_original_sku_id: match.top.sku.erp_sku_id,
+      }),
+    );
+  }
+
+  return { rfq_lines, quote_lines };
+}
+
+async function persistNewRfq(args: {
+  catalog: SandboxCatalog;
+  tenant: TenantContext;
+  channel: RfqChannel;
+  customer: CanonicalCustomerRecord;
+  extracted: Array<{
+    line_number: number;
+    raw_text: string;
+    source_ref: RfqLine["source_ref"];
+    parsed_qty: number | null;
+    parsed_uom: string | null;
+  }>;
+  raw_message: string | null;
+  source_files: Rfq["source_files"];
+  source_preview: SourcePreview;
+  title: string | null;
+  golden_rfq_id: string | null;
+}): Promise<StoredRfq> {
+  const rfqId = newId();
+  const quoteId = newId();
+  const { rfq_lines, quote_lines } = matchAndPriceLines({
+    catalog: args.catalog,
+    customer: args.customer,
+    rfqId,
+    quoteId,
+    extracted: args.extracted,
+  });
+
+  const rfq: Rfq = {
+    id: rfqId,
+    distributor_id: args.tenant.distributor_id,
+    customer_id: customerIdFor(args.customer.erp_customer_id),
+    assigned_user_id: args.tenant.user.id,
+    channel: args.channel,
+    status: "IN_REVIEW",
+    source_files: args.source_files,
+    raw_message: args.raw_message,
+    received_at: new Date().toISOString(),
+  };
+
+  const quote: Quote = {
+    id: quoteId,
+    distributor_id: args.tenant.distributor_id,
+    rfq_id: rfqId,
+    folio: nextFolio(),
+    version: 1,
+    currency: "MXN",
+    fx_rate_applied: args.catalog.distributor.fx_usd_mxn,
+    subtotal: 0,
+    iva_amount: 0,
+    grand_total: 0,
+    overall_margin_pct: 0,
+    valid_until: recommendedValidUntil(false),
+    status: "DRAFT",
+    approved_by_user_id: null,
+    approved_at: null,
+    pdf_url: null,
+    erp_export_url: null,
+    loss_reason: null,
+  };
+
+  const stored: StoredRfq = {
+    rfq,
+    rfq_lines,
+    quote,
+    quote_lines,
+    title: args.title,
+    golden_rfq_id: args.golden_rfq_id,
+    source_preview: args.source_preview,
+  };
+  recomputeQuote(stored, args.catalog);
+  getStore().rfqs.set(rfqId, stored);
+  if (args.golden_rfq_id) getStore().goldenIndex.set(args.golden_rfq_id, rfqId);
+  return stored;
+}
+
+export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
+  if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return;
+  const store = getStore();
+  if (store.seeded) return;
+  const catalog = await loadSandboxCatalog();
+  const customer = catalog.customerByErpId.get("CLI-0482")!;
+  for (const golden of catalog.goldens) {
+    if (store.goldenIndex.has(golden.id)) continue;
+    const extracted =
+      golden.source_kind === "EXCEL" && golden.excel_path
+        ? await extractExcelBom(join(catalog.dataDir, golden.excel_path))
+        : extractWhatsAppLines(golden.raw_message ?? golden.lines.map((l) => l.raw_text).join("\n"));
+    const preview = await sourcePreviewFromGolden(catalog, golden);
+    await persistNewRfq({
+      catalog,
+      tenant,
+      channel: golden.channel,
+      customer: catalog.customerByErpId.get(golden.customer_erp_id) ?? customer,
+      extracted:
+        extracted.length > 0
+          ? extracted
+          : golden.lines.map((line) => ({
+              line_number: line.line_number,
+              raw_text: line.raw_text,
+              source_ref: { message_line: line.line_number },
+              parsed_qty: line.requested_qty,
+              parsed_uom: line.requested_uom,
+            })),
+      raw_message: golden.raw_message,
+      source_files: golden.excel_path
+        ? [{ name: golden.excel_path, mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }]
+        : [],
+      source_preview: preview,
+      title: golden.title,
+      golden_rfq_id: golden.id,
+    });
+  }
+  store.seeded = true;
+}
+
+export async function listRfqs(
+  tenant: TenantContext,
+  query: { status?: string; channel?: string; q?: string },
+): Promise<RfqListItem[]> {
+  await ensureSeededInbox(tenant);
+  const catalog = await loadSandboxCatalog();
+  const items: RfqListItem[] = [];
+  for (const stored of getStore().rfqs.values()) {
+    if (stored.rfq.distributor_id !== tenant.distributor_id) continue;
+    if (query.status && stored.rfq.status !== query.status) continue;
+    if (query.channel && stored.rfq.channel !== query.channel) continue;
+    const customer = resolveCustomer(catalog, stored.rfq.customer_id);
+    const haystack = `${stored.quote.folio} ${customer?.legal_name ?? ""} ${stored.title ?? ""}`.toLowerCase();
+    if (query.q && !haystack.includes(query.q.toLowerCase())) continue;
+    const assignee = catalog.users.find((u) => u.id === stored.rfq.assigned_user_id);
+    items.push({
+      rfq: stored.rfq,
+      folio: stored.quote.folio,
+      customer_name: customer?.legal_name ?? null,
+      line_count: stored.quote_lines.length,
+      estimated_total_mxn: stored.quote.grand_total,
+      traffic: trafficCounts(stored.quote_lines),
+      assigned_user_name: assignee?.full_name ?? null,
+      golden_rfq_id: stored.golden_rfq_id,
+      title: stored.title,
+    });
+  }
+  return items.sort((a, b) => b.rfq.received_at.localeCompare(a.rfq.received_at));
+}
+
+export async function getWorkspace(tenant: TenantContext, rfqId: string): Promise<RfqWorkspaceResponse> {
+  await ensureSeededInbox(tenant);
+  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  const catalog = await loadSandboxCatalog();
+  const customer = resolveCustomer(catalog, stored.rfq.customer_id);
+  const gates = evaluateApprovalGates(stored.quote, stored.quote_lines, catalog.distributor, tenant.user);
+  const totals = totalsView(stored);
+  const summary =
+    stored.quote.status === "APPROVED" || stored.quote.status === "SENT"
+      ? buildWhatsAppSummary({
+          folio: stored.quote.folio,
+          distributorName: catalog.distributor.legal_name,
+          customerName: customer?.legal_name ?? "Cliente",
+          quote: stored.quote,
+          totals,
+          lines: stored.quote_lines,
+        })
+      : null;
+
+  return {
+    rfq: stored.rfq,
+    rfq_lines: stored.rfq_lines,
+    quote: stored.quote,
+    quote_lines: stored.quote_lines,
+    customer,
+    distributor: catalog.distributor,
+    actor: tenant.user,
+    approval_gates: gates,
+    totals,
+    source_preview: stored.source_preview,
+    title: stored.title,
+    golden_rfq_id: stored.golden_rfq_id,
+    whatsapp_summary: summary,
+  };
+}
+
+function parseCsv(text: string): Array<{
+  line_number: number;
+  raw_text: string;
+  source_ref: RfqLine["source_ref"];
+  parsed_qty: number | null;
+  parsed_uom: string | null;
+}> {
+  const rows = text.split(/\r?\n/).map((r) => r.trim()).filter(Boolean);
+  const out: Array<{
+    line_number: number;
+    raw_text: string;
+    source_ref: RfqLine["source_ref"];
+    parsed_qty: number | null;
+    parsed_uom: string | null;
+  }> = [];
+  rows.forEach((row, idx) => {
+    if (idx === 0 && /cant|desc|u\.?m/i.test(row)) return;
+    const cells = row.split(/[,;\t]/).map((c) => c.trim());
+    const raw = cells.length >= 3 ? cells[cells.length - 1]! : row;
+    const qty = cells.length >= 2 ? Number(cells[0]) : null;
+    const uom = cells.length >= 3 ? cells[1]! : null;
+    out.push({
+      line_number: out.length + 1,
+      raw_text: raw,
+      source_ref: { row: idx + 1 },
+      parsed_qty: qty && Number.isFinite(qty) ? qty : null,
+      parsed_uom: uom,
+    });
+  });
+  return out;
+}
+
+export async function createRfq(
+  tenant: TenantContext,
+  input: {
+    golden_rfq_id?: string;
+    pasted_text?: string;
+    customer_erp_id?: string;
+    files?: Array<{ name: string; mime: string; buffer: Buffer }>;
+  },
+  idempotency: string,
+): Promise<RfqWorkspaceResponse> {
+  const cached = readIdempotent(tenant.distributor_id, "POST /api/rfqs", idempotency);
+  if (cached) return cached as RfqWorkspaceResponse;
+
+  if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) {
+    throw new ApiError(403, "TENANT_FORBIDDEN", "El tenant B no puede crear RFQs del sandbox");
+  }
+
+  const catalog = await loadSandboxCatalog();
+  await ensureSeededInbox(tenant);
+
+  if (input.golden_rfq_id) {
+    const existingId = getStore().goldenIndex.get(input.golden_rfq_id);
+    if (existingId) {
+      getStore().rfqs.delete(existingId);
+      getStore().goldenIndex.delete(input.golden_rfq_id);
+    }
+  }
+
+  const customer =
+    catalog.customerByErpId.get(input.customer_erp_id ?? "CLI-0482") ?? catalog.customers[0]!;
+
+  if (input.golden_rfq_id) {
+    const golden = catalog.goldens.find((g) => g.id === input.golden_rfq_id);
+    if (!golden) throw new ApiError(404, "NOT_FOUND", "Golden RFQ no encontrada");
+    const extracted =
+      golden.source_kind === "EXCEL" && golden.excel_path
+        ? await extractExcelBom(join(catalog.dataDir, golden.excel_path))
+        : extractWhatsAppLines(golden.raw_message ?? "");
+    const stored = await persistNewRfq({
+      catalog,
+      tenant,
+      channel: golden.channel,
+      customer: catalog.customerByErpId.get(golden.customer_erp_id) ?? customer,
+      extracted,
+      raw_message: golden.raw_message,
+      source_files: [],
+      source_preview: await sourcePreviewFromGolden(catalog, golden),
+      title: golden.title,
+      golden_rfq_id: golden.id,
+    });
+    const workspace = await getWorkspace(tenant, stored.rfq.id);
+    writeIdempotent(tenant.distributor_id, "POST /api/rfqs", idempotency, 201, workspace);
+    return workspace;
+  }
+
+  const files = input.files ?? [];
+  for (const file of files) {
+    if (file.buffer.byteLength > MAX_FILE_BYTES) {
+      throw new ApiError(400, "VALIDATION_ERROR", `Archivo ${file.name} excede 25 MB`);
+    }
+  }
+
+  let extracted: Array<{
+    line_number: number;
+    raw_text: string;
+    source_ref: RfqLine["source_ref"];
+    parsed_qty: number | null;
+    parsed_uom: string | null;
+  }> = [];
+  let preview: SourcePreview = { kind: "TEXT", text: input.pasted_text ?? "" };
+  const source_files: Rfq["source_files"] = files.map((f) => ({ name: f.name, mime: f.mime }));
+
+  const excel = files.find((f) => /\.(xlsx|xls)$/i.test(f.name));
+  const csv = files.find((f) => /\.csv$/i.test(f.name));
+  if (excel) {
+    const dir = mkdtempSync(join(tmpdir(), "vq-"));
+    const path = join(dir, excel.name);
+    writeFileSync(path, excel.buffer);
+    extracted = await extractExcelBom(path);
+    preview = {
+      kind: "EXCEL",
+      sheet: extracted[0]?.source_ref.sheet,
+      headers: ["Cant", "U.M.", "Descripción"],
+      rows: extracted.map((line) => ({
+        row: line.source_ref.row ?? line.line_number,
+        cells: [String(line.parsed_qty ?? ""), line.parsed_uom ?? "", line.raw_text],
+      })),
+      file_name: excel.name,
+    };
+  } else if (csv) {
+    const text = csv.buffer.toString("utf8");
+    extracted = parseCsv(text);
+    preview = { kind: "CSV", text, file_name: csv.name };
+  } else if (input.pasted_text?.trim()) {
+    extracted = extractWhatsAppLines(input.pasted_text);
+    preview = { kind: "TEXT", text: input.pasted_text };
+  } else if (files.length > 0) {
+    extracted = [
+      {
+        line_number: 1,
+        raw_text: `Documento ${files[0]!.name} — pegar partidas o cargar Excel/CSV para extracción`,
+        source_ref: { file: files[0]!.name },
+        parsed_qty: 1,
+        parsed_uom: "PZA",
+      },
+    ];
+    preview = { kind: "DOCUMENT", file_name: files[0]!.name, text: extracted[0]!.raw_text };
+  } else {
+    throw new ApiError(400, "VALIDATION_ERROR", "Envía texto pegado, CSV, Excel o un Golden RFQ");
+  }
+
+  if (extracted.length === 0) {
+    throw new ApiError(400, "VALIDATION_ERROR", "No se extrajeron partidas del RFQ");
+  }
+
+  const stored = await persistNewRfq({
+    catalog,
+    tenant,
+    channel: "WEB",
+    customer,
+    extracted,
+    raw_message: input.pasted_text ?? preview.text ?? null,
+    source_files,
+    source_preview: preview,
+    title: files[0]?.name ?? "RFQ web",
+    golden_rfq_id: null,
+  });
+  const workspace = await getWorkspace(tenant, stored.rfq.id);
+  writeIdempotent(tenant.distributor_id, "POST /api/rfqs", idempotency, 201, workspace);
+  return workspace;
+}
+
+function readIdempotent(distributorId: string, route: string, key: string): unknown | null {
+  const rec = getStore().idempotency.get(idempotencyKey(distributorId, route, key));
+  if (!rec) return null;
+  if (Date.now() - rec.created_at > 24 * 3_600_000) return null;
+  return rec.body;
+}
+
+function writeIdempotent(distributorId: string, route: string, key: string, status: number, body: unknown) {
+  getStore().idempotency.set(idempotencyKey(distributorId, route, key), {
+    key,
+    distributor_id: distributorId,
+    route,
+    status,
+    body,
+    created_at: Date.now(),
+  });
+}
+
+function supervisorFromPin(catalog: SandboxCatalog, pin: string | undefined): AppUser {
+  const supervisor = catalog.users.find((u) => u.role === "SUPERVISOR" && u.supervisor_pin === pin);
+  if (!supervisor) {
+    throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
+  }
+  return supervisor;
+}
+
+export async function patchQuoteLine(
+  tenant: TenantContext,
+  rfqId: string,
+  lineId: string,
+  body: PatchQuoteLineRequest,
+) {
+  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  requireDraft(stored);
+  assertVersion(stored, body.expected_quote_version);
+  const catalog = await loadSandboxCatalog();
+  const customer = resolveCustomer(catalog, stored.rfq.customer_id);
+  if (!customer) throw new ApiError(422, "INCOMPLETE_QUOTE_HEADER", "Selecciona un cliente");
+
+  const idx = stored.quote_lines.findIndex((l) => l.id === lineId);
+  if (idx < 0) throw new ApiError(404, "NOT_FOUND", "Línea no encontrada");
+  const current = stored.quote_lines[idx]!;
+  const rfqLine = stored.rfq_lines.find((l) => l.id === current.rfq_line_id)!;
+  const before = { ...current };
+
+  if (body.status_override) current.status_override = body.status_override;
+
+  const nextSku = body.matched_sku_id === undefined ? current.matched_sku_id : body.matched_sku_id;
+  const nextMatchType: MatchType =
+    body.match_type ??
+    (body.matched_sku_id && body.matched_sku_id !== current.ai_original_sku_id
+      ? body.matched_sku_id === current.ai_original_sku_id
+        ? current.match_type
+        : "MANUAL"
+      : current.match_type);
+
+  if (nextSku && current.sku?.busbar_family) {
+    const target = catalog.skuById.get(nextSku);
+    if (
+      target?.category === "breaker" &&
+      target.structured_specs.busbar_family &&
+      current.sku.busbar_family !== target.structured_specs.busbar_family
+    ) {
+      throw new ApiError(
+        422,
+        "MOUNT_INCOMPATIBLE",
+        "Montaje físico incompatible (p. ej. Siemens QP no entra en tablero Square D QO)",
+      );
+    }
+  }
+
+  const requested_qty = body.quoted_qty ?? current.requested_qty;
+  const requested_uom = body.quoted_uom ?? current.requested_uom;
+  const discount = body.discount_pct ?? current.discount_pct;
+
+  let updated = priceRfqLine({
+    catalog,
+    customer,
+    quoteId: stored.quote.id,
+    rfqLine,
+    requested_qty,
+    requested_uom,
+    matched_sku_id: nextSku,
+    match_type: nextSku ? nextMatchType : "UNMATCHED",
+    match_confidence: nextSku === current.matched_sku_id ? current.match_confidence : 1,
+    discount_pct: discount,
+    candidates: current.candidate_alternatives,
+    ai_original_sku_id: current.ai_original_sku_id,
+    preserve: {
+      ...current,
+      status_override: current.status_override,
+    },
+  });
+
+  if (body.confirm_uom) {
+    updated.uom_confirmed_by_user_id = tenant.user.id;
+    audit(tenant, "CONFIRM_UOM", updated.id, {
+      conversion_formula: updated.conversion_formula,
+      before,
+      after: { quoted_qty: updated.quoted_qty, quoted_uom: updated.quoted_uom },
+    });
+  }
+  if (body.confirm_equivalent_nom_disclaimer) {
+    if (updated.match_type !== "EQUIVALENT") {
+      throw new ApiError(400, "VALIDATION_ERROR", "La línea no es un equivalente");
+    }
+    updated.equivalent_confirmed_by_user_id = tenant.user.id;
+    audit(tenant, "CONFIRM_EQUIVALENT", updated.id, {
+      ai_original_sku_id: updated.ai_original_sku_id,
+      human_selected_sku_id: updated.matched_sku_id,
+      nom_disclaimer_acknowledged: true,
+    });
+  }
+  if (body.confirm_stale_copper) {
+    updated.copper_price_confirmed_at = new Date().toISOString();
+    updated.copper_confirm_note = body.copper_confirm_note ?? "Precio cobre confirmado por ventas";
+    audit(tenant, "CONFIRM_STALE_COPPER", updated.id, {
+      copper_age_hours: updated.copper_age_hours,
+      note: updated.copper_confirm_note,
+    });
+  }
+  if (body.margin_override) {
+    const supervisor = supervisorFromPin(catalog, body.margin_override.supervisor_pin);
+    updated.margin_override_reason = body.margin_override.reason_code;
+    updated.margin_override_note = body.margin_override.note ?? null;
+    updated.margin_approved_by_user_id = supervisor.id;
+    audit(tenant, "OVERRIDE_MARGIN", updated.id, {
+      reason_code: body.margin_override.reason_code,
+      note: body.margin_override.note ?? null,
+      supervisor_id: supervisor.id,
+      supervisor_name: supervisor.full_name,
+      line_margin_pct: updated.line_margin_pct,
+      min_margin_pct: updated.min_margin_pct,
+    });
+  }
+
+  if (body.matched_sku_id && body.matched_sku_id !== current.matched_sku_id) {
+    audit(tenant, "SWAP_EQUIVALENT", updated.id, {
+      ai_original_sku_id: current.ai_original_sku_id,
+      human_selected_sku_id: body.matched_sku_id,
+      before: { matched_sku_id: current.matched_sku_id },
+      after: { matched_sku_id: body.matched_sku_id },
+    });
+    updated.equivalent_confirmed_by_user_id = null;
+  }
+
+  stored.quote_lines[idx] = updated;
+  bumpVersion(stored);
+  recomputeQuote(stored, catalog);
+
+  const gates = evaluateApprovalGates(stored.quote, stored.quote_lines, catalog.distributor, tenant.user);
+  return {
+    quote_version: stored.quote.version,
+    quote_totals: totalsView(stored),
+    updated_line: updated,
+    approval_gates: gates,
+  };
+}
+
+export async function bulkApproveGreen(tenant: TenantContext, rfqId: string, expectedVersion: number) {
+  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  requireDraft(stored);
+  assertVersion(stored, expectedVersion);
+  const approved: string[] = [];
+  for (const line of stored.quote_lines) {
+    if (line.traffic_light === "GREEN" && line.status_override !== "POR_COTIZAR") {
+      line.green_confirmed_by_user_id = tenant.user.id;
+      approved.push(line.id);
+    }
+  }
+  bumpVersion(stored);
+  audit(tenant, "BULK_APPROVE_GREEN", stored.quote.id, { line_ids: approved, count: approved.length });
+  return getWorkspace(tenant, rfqId);
+}
+
+export async function repriceQuote(tenant: TenantContext, rfqId: string, expectedVersion: number) {
+  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  requireDraft(stored);
+  assertVersion(stored, expectedVersion);
+  const catalog = await loadSandboxCatalog();
+  const customer = resolveCustomer(catalog, stored.rfq.customer_id);
+  if (!customer) throw new ApiError(422, "INCOMPLETE_QUOTE_HEADER", "Selecciona un cliente");
+
+  stored.quote_lines = stored.quote_lines.map((line) => {
+    const rfqLine = stored.rfq_lines.find((l) => l.id === line.rfq_line_id)!;
+    return priceRfqLine({
+      catalog,
+      customer,
+      quoteId: stored.quote.id,
+      rfqLine,
+      requested_qty: line.requested_qty,
+      requested_uom: line.requested_uom,
+      matched_sku_id: line.matched_sku_id,
+      match_type: line.match_type,
+      match_confidence: line.match_confidence,
+      discount_pct: line.discount_pct,
+      candidates: line.candidate_alternatives,
+      ai_original_sku_id: line.ai_original_sku_id,
+      preserve: line,
+    });
+  });
+  bumpVersion(stored);
+  recomputeQuote(stored, catalog);
+  audit(tenant, "REPRICE_QUOTE", stored.quote.id, { version: stored.quote.version });
+  return getWorkspace(tenant, rfqId);
+}
+
+export async function approveQuote(
+  tenant: TenantContext,
+  rfqId: string,
+  expectedVersion: number,
+  idempotency: string,
+) {
+  const cached = readIdempotent(tenant.distributor_id, `POST /api/rfqs/${rfqId}/approve`, idempotency);
+  if (cached) return cached;
+
+  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  if (stored.quote.status === "APPROVED") {
+    const workspace = await getWorkspace(tenant, rfqId);
+    writeIdempotent(tenant.distributor_id, `POST /api/rfqs/${rfqId}/approve`, idempotency, 200, workspace);
+    return workspace;
+  }
+  requireDraft(stored);
+  assertVersion(stored, expectedVersion);
+  const catalog = await loadSandboxCatalog();
+  const gates = evaluateApprovalGates(stored.quote, stored.quote_lines, catalog.distributor, tenant.user);
+  if (!gatesAreClear(gates)) {
+    throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "La cotización no puede aprobarse", {
+      approval_gates: gates.filter((g) => g.blocked),
+    });
+  }
+
+  const sendCheck = canSendQuote({
+    status: "APPROVED",
+    approved_by_user_id: tenant.user.id,
+    lines: stored.quote_lines
+      .filter((l) => l.status_override !== "POR_COTIZAR")
+      .map((l) => ({
+        traffic_light:
+          l.flags.includes("BELOW_MARGIN_FLOOR") && l.margin_approved_by_user_id ? "YELLOW" : l.traffic_light,
+      })),
+  });
+  if (!sendCheck.ok) {
+    throw new ApiError(422, "APPROVAL_GATE_BLOCKED", sendCheck.reason ?? "Gate de envío bloqueado");
+  }
+
+  stored.quote = {
+    ...stored.quote,
+    status: "APPROVED",
+    approved_by_user_id: tenant.user.id,
+    approved_at: new Date().toISOString(),
+    version: stored.quote.version + 1,
+  };
+  stored.rfq = { ...stored.rfq, status: "QUOTED" };
+  audit(tenant, "APPROVE_QUOTE", stored.quote.id, {
+    folio: stored.quote.folio,
+    approved_by_user_id: tenant.user.id,
+    grand_total: stored.quote.grand_total,
+  });
+  const workspace = await getWorkspace(tenant, rfqId);
+  writeIdempotent(tenant.distributor_id, `POST /api/rfqs/${rfqId}/approve`, idempotency, 200, workspace);
+  return workspace;
+}
+
+export async function searchCatalog(tenant: TenantContext, q: string) {
+  if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return [];
+  const catalog = await loadSandboxCatalog();
+  const needle = q.trim().toLowerCase();
+  const hits = catalog.skus
+    .filter((sku) => {
+      if (!needle) return true;
+      const blob = `${sku.erp_code} ${sku.manufacturer_part_number} ${sku.raw_description} ${sku.canonical_brand}`.toLowerCase();
+      return blob.includes(needle);
+    })
+    .slice(0, 20)
+    .map((sku) => ({
+      ...skuView(catalog, sku.erp_sku_id)!,
+      stock: catalog.stockBySku.get(sku.erp_sku_id) ?? [],
+      price: catalog.priceBySku.get(sku.erp_sku_id) ?? null,
+    }));
+  return hits;
+}
+
+export async function listGoldenRfqs() {
+  const catalog = await loadSandboxCatalog();
+  return catalog.goldens.map((g) => ({
+    id: g.id,
+    title: g.title,
+    channel: g.channel,
+    source_kind: g.source_kind,
+    line_count: g.lines.length,
+  }));
+}
+
+export function getAuditTrail(distributorId: string) {
+  return listAudit(distributorId);
+}
+
+function audit(
+  tenant: TenantContext,
+  action: string,
+  entityId: string,
+  payload: Record<string, unknown>,
+) {
+  appendAudit({
+    id: newId(),
+    distributor_id: tenant.distributor_id,
+    user_id: tenant.user.id,
+    entity_type: "quote_line",
+    entity_id: entityId,
+    action,
+    payload,
+    created_at: new Date().toISOString(),
+  });
+}
+
+export async function requireApprovedQuote(tenant: TenantContext, rfqId: string): Promise<StoredRfq> {
+  const stored = assertTenant(getStore().rfqs.get(rfqId), tenant.distributor_id);
+  if (stored.quote.status !== "APPROVED" && stored.quote.status !== "SENT") {
+    throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "Exportar requiere cotización APPROVED");
+  }
+  if (!stored.quote.approved_by_user_id) {
+    throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "La cotización requiere approved_by_user_id");
+  }
+  return stored;
+}
+
+export { copperAge, IVA_RATE };

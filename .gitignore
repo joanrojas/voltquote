@@ -9,6 +9,8 @@ data/sandbox/
 !.env.example
 *.log
 .vite/
+.next/
+apps/web/.next/
 agents/windows-sync-agent/voltquote-sync.exe
 agents/windows-sync-agent/state.db
 

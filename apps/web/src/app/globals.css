@@ -1,0 +1,26 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  min-height: 100%;
+}
+
+body {
+  @apply bg-slate-100 text-slate-900 antialiased;
+}
+
+.traffic-green {
+  @apply bg-emerald-100 text-emerald-800;
+}
+.traffic-yellow {
+  @apply bg-amber-100 text-amber-900;
+}
+.traffic-red {
+  @apply bg-rose-100 text-rose-800;
+}
