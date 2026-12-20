@@ -193,8 +193,7 @@ export default function QuotePreviewPage() {
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <h3 className="font-semibold">Resumen para WhatsApp</h3>
         <p className="text-xs text-slate-500">
-          Copia lista para el canal oficial. El envío automático usará Meta WhatsApp Business Cloud API en un
-          slice posterior.
+          Copia este resumen y pégalo en WhatsApp. VoltQuote no envía el mensaje automáticamente.
         </p>
         <textarea
           className="mt-2 h-48 w-full rounded border p-2 font-mono text-xs"

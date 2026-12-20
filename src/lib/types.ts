@@ -136,13 +136,68 @@ export interface SourcePreview {
   file_name?: string;
 }
 
+export const COMMERCIAL_TERMS = ["CONTADO", "CREDITO_15D", "CREDITO_30D", "EN_REVISION"] as const;
+export type CommercialTerms = (typeof COMMERCIAL_TERMS)[number];
+
+export interface StoredCustomer {
+  id: string;
+  distributor_id: string;
+  erp_customer_id: string;
+  commercial_name: string;
+  rfc: string | null;
+  commercial_terms: CommercialTerms;
+  default_discount_pct: number;
+  contact_name: string | null;
+  whatsapp_phone: string | null;
+  segment: string;
+  price_list_code: string;
+  brand_discounts: Record<string, number>;
+  credit_status: string;
+  payment_terms_days: number;
+  created_at: string;
+  source: "SANDBOX" | "MANUAL";
+}
+
+export interface CustomerView {
+  id: string;
+  erp_customer_id: string;
+  commercial_name: string;
+  rfc: string | null;
+  commercial_terms: CommercialTerms;
+  default_discount_pct: number;
+  discount_ceiling_pct: number;
+  contact_name: string | null;
+  whatsapp_phone: string | null;
+  payment_terms_days: number;
+  credit_status: string;
+  source: "SANDBOX" | "MANUAL";
+}
+
+export interface CustomerDetailView extends CustomerView {
+  rfqs: RfqListItem[];
+  status_breakdown: {
+    draft: number;
+    approved: number;
+    sent: number;
+    won: number;
+    lost: number;
+    total: number;
+  };
+  close_rate: number | null;
+}
+
 export interface RfqListItem {
   rfq: Rfq;
   folio: string | null;
+  customer_id: string | null;
   customer_name: string | null;
+  project_name: string | null;
   line_count: number;
   estimated_total_mxn: number | null;
-  traffic: { red: number; yellow: number; green: number };
+  quote_status: Quote["status"];
+  traffic: { red: number; yellow: number; green: number; por_cotizar: number };
+  copper_age_hours: number | null;
+  copper_ttl_hours: number;
   assigned_user_name: string | null;
   golden_rfq_id: string | null;
   title: string | null;
@@ -160,6 +215,7 @@ export interface RfqWorkspaceResponse {
   totals: QuoteTotalsView;
   source_preview: SourcePreview;
   title: string | null;
+  project_name: string | null;
   golden_rfq_id: string | null;
   whatsapp_summary: string | null;
 }
@@ -192,6 +248,7 @@ export interface StoredRfq {
   quote: Quote;
   quote_lines: WorkspaceQuoteLine[];
   title: string | null;
+  project_name: string | null;
   golden_rfq_id: string | null;
   source_preview: SourcePreview;
 }
@@ -205,4 +262,4 @@ export interface IdempotencyRecord {
   created_at: number;
 }
 
-export type { AuditEvent, TrafficLight, QuoteLineFlag };
+export type { AuditEvent, TrafficLight, QuoteLineFlag, Quote };

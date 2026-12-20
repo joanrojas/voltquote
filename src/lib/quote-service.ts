@@ -57,6 +57,12 @@ import type {
   WorkspaceQuoteLine,
 } from "./types";
 import { buildWhatsAppSummary } from "./whatsapp-summary";
+import {
+  customerIdForErp,
+  ensureSeededCustomers,
+  resolveCustomerRecord,
+  resolveStoredCustomer,
+} from "./customer-service";
 
 const MAX_FILES = 8;
 const MAX_PASTE_CHARS = 200_000;
@@ -163,19 +169,24 @@ function enrichCandidates(
 }
 
 function customerIdFor(erpId: string): string {
-  return `cust-${erpId}`;
+  return customerIdForErp(erpId);
 }
 
-function resolveCustomer(
+async function resolveCustomer(
+  tenant: TenantContext,
   catalog: SandboxCatalog,
   customerId: string | null,
-): CanonicalCustomerRecord | null {
-  if (!customerId) return null;
-  return (
-    catalog.customers.find((c) => customerIdFor(c.erp_customer_id) === customerId) ??
-    catalog.customerByErpId.get(customerId) ??
-    null
-  );
+): Promise<CanonicalCustomerRecord | null> {
+  return resolveCustomerRecord(tenant, catalog, customerId);
+}
+
+function oldestCopperAgeHours(lines: WorkspaceQuoteLine[]): number | null {
+  const ages = lines
+    .filter((line) => line.is_copper_indexed && line.status_override !== "DISCARDED")
+    .map((line) => line.copper_age_hours)
+    .filter((age): age is number => age !== null);
+  if (ages.length === 0) return null;
+  return Math.max(...ages);
 }
 
 function skuView(catalog: SandboxCatalog, skuId: string | null) {
@@ -469,6 +480,7 @@ function trafficCounts(lines: WorkspaceQuoteLine[]) {
     red: live.filter((l) => l.traffic_light === "RED").length,
     yellow: live.filter((l) => l.traffic_light === "YELLOW").length,
     green: live.filter((l) => l.traffic_light === "GREEN").length,
+    por_cotizar: lines.filter((l) => l.status_override === "POR_COTIZAR").length,
   };
 }
 
@@ -605,6 +617,7 @@ async function persistNewRfq(args: {
   tenant: TenantContext;
   channel: RfqChannel;
   customer: CanonicalCustomerRecord;
+  customer_id?: string;
   extracted: Array<{
     line_number: number;
     raw_text: string;
@@ -616,6 +629,7 @@ async function persistNewRfq(args: {
   source_files: Rfq["source_files"];
   source_preview: SourcePreview;
   title: string | null;
+  project_name?: string | null;
   golden_rfq_id: string | null;
   rfq_id?: string;
   quote_id?: string;
@@ -635,7 +649,7 @@ async function persistNewRfq(args: {
   const rfq: Rfq = {
     id: rfqId,
     distributor_id: args.tenant.distributor_id,
-    customer_id: customerIdFor(args.customer.erp_customer_id),
+    customer_id: args.customer_id ?? customerIdFor(args.customer.erp_customer_id),
     assigned_user_id: args.tenant.user.id,
     channel: args.channel,
     status: "IN_REVIEW",
@@ -671,6 +685,7 @@ async function persistNewRfq(args: {
     quote,
     quote_lines,
     title: args.title,
+    project_name: args.project_name ?? null,
     golden_rfq_id: args.golden_rfq_id,
     source_preview: args.source_preview,
   };
@@ -684,6 +699,7 @@ async function persistNewRfq(args: {
 
 export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
   await hydrateStore(tenant.distributor_id);
+  await ensureSeededCustomers(tenant);
   if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return;
   const store = getStore(tenant.distributor_id);
   if (store.seeded && store.rfqs.size > 0) return;
@@ -707,6 +723,7 @@ export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
       tenant,
       channel: golden.channel,
       customer: catalog.customerByErpId.get(golden.customer_erp_id) ?? customer,
+      customer_id: customerIdFor(golden.customer_erp_id),
       extracted:
         extracted.length > 0
           ? extracted
@@ -723,6 +740,7 @@ export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
         : [],
       source_preview: preview,
       title: golden.title,
+      project_name: golden.title,
       golden_rfq_id: golden.id,
       rfq_id: deterministicId,
       quote_id: goldenQuoteId(golden.id),
@@ -736,7 +754,14 @@ export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
 
 export async function listRfqs(
   tenant: TenantContext,
-  query: { status?: string; channel?: string; q?: string },
+  query: {
+    status?: string;
+    quote_status?: string;
+    channel?: string;
+    q?: string;
+    customer_id?: string;
+    project?: string;
+  },
 ): Promise<RfqListItem[]> {
   await ensureSeededInbox(tenant);
   const catalog = await loadSandboxCatalog();
@@ -744,18 +769,31 @@ export async function listRfqs(
   for (const stored of getStore(tenant.distributor_id).rfqs.values()) {
     if (stored.rfq.distributor_id !== tenant.distributor_id) continue;
     if (query.status && stored.rfq.status !== query.status) continue;
+    if (query.quote_status && stored.quote.status !== query.quote_status) continue;
     if (query.channel && stored.rfq.channel !== query.channel) continue;
-    const customer = resolveCustomer(catalog, stored.rfq.customer_id);
-    const haystack = `${stored.quote.folio} ${customer?.legal_name ?? ""} ${stored.title ?? ""}`.toLowerCase();
+    if (query.customer_id && stored.rfq.customer_id !== query.customer_id) {
+      const storedCustomer = resolveStoredCustomer(tenant.distributor_id, stored.rfq.customer_id);
+      if (!storedCustomer || storedCustomer.id !== query.customer_id) continue;
+    }
+    const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
+    const projectName = stored.project_name ?? stored.title;
+    const haystack =
+      `${stored.quote.folio} ${customer?.legal_name ?? ""} ${stored.title ?? ""} ${projectName ?? ""}`.toLowerCase();
     if (query.q && !haystack.includes(query.q.toLowerCase())) continue;
+    if (query.project && !(projectName ?? "").toLowerCase().includes(query.project.toLowerCase())) continue;
     const assignee = catalog.users.find((u) => u.id === stored.rfq.assigned_user_id);
     items.push({
       rfq: stored.rfq,
       folio: stored.quote.folio,
+      customer_id: stored.rfq.customer_id,
       customer_name: customer?.legal_name ?? null,
+      project_name: projectName,
       line_count: stored.quote_lines.length,
       estimated_total_mxn: stored.quote.grand_total,
+      quote_status: stored.quote.status,
       traffic: trafficCounts(stored.quote_lines),
+      copper_age_hours: oldestCopperAgeHours(stored.quote_lines),
+      copper_ttl_hours: catalog.distributor.copper_ttl_hours,
       assigned_user_name: assignee?.full_name ?? null,
       golden_rfq_id: stored.golden_rfq_id,
       title: stored.title,
@@ -768,21 +806,19 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
   await ensureSeededInbox(tenant);
   const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   const catalog = await loadSandboxCatalog();
-  const customer = resolveCustomer(catalog, stored.rfq.customer_id);
+  const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
   const gates = evaluateApprovalGates(stored.quote, stored.quote_lines, catalog.distributor, tenant.user);
   const totals = totalsView(stored);
-  const summary =
-    stored.quote.status === "APPROVED" || stored.quote.status === "SENT" || stored.quote.status === "WON"
-      ? buildWhatsAppSummary({
-          folio: stored.quote.folio,
-          distributorName: catalog.distributor.legal_name,
-          customerName: customer?.legal_name ?? "Cliente",
-          quote: stored.quote,
-          totals,
-          lines: stored.quote_lines,
-          pdfAttached: Boolean(stored.quote.pdf_url),
-        })
-      : null;
+  const summary = buildWhatsAppSummary({
+    folio: stored.quote.folio,
+    distributorName: catalog.distributor.legal_name,
+    customerName: customer?.legal_name ?? "Cliente",
+    projectName: stored.project_name ?? stored.title,
+    quote: stored.quote,
+    totals,
+    lines: stored.quote_lines,
+    pdfAttached: Boolean(stored.quote.pdf_url),
+  });
 
   return {
     rfq: stored.rfq,
@@ -796,6 +832,7 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
     totals,
     source_preview: stored.source_preview,
     title: stored.title,
+    project_name: stored.project_name ?? stored.title,
     golden_rfq_id: stored.golden_rfq_id,
     whatsapp_summary: summary,
   };
@@ -833,12 +870,40 @@ function parseCsv(text: string): Array<{
   return out;
 }
 
+async function resolveCreateCustomer(
+  tenant: TenantContext,
+  catalog: SandboxCatalog,
+  input: { customer_id?: string; customer_erp_id?: string },
+): Promise<{ customer: CanonicalCustomerRecord; customer_id: string }> {
+  await ensureSeededCustomers(tenant);
+  if (input.customer_id) {
+    const stored = resolveStoredCustomer(tenant.distributor_id, input.customer_id);
+    const canonical = await resolveCustomer(tenant, catalog, input.customer_id);
+    if (!stored || !canonical) {
+      throw new ApiError(404, "NOT_FOUND", "Comprador no encontrado");
+    }
+    return { customer: canonical, customer_id: stored.id };
+  }
+  const erpId = input.customer_erp_id ?? "CLI-0482";
+  const stored = resolveStoredCustomer(tenant.distributor_id, erpId);
+  const canonical =
+    (stored ? await resolveCustomer(tenant, catalog, stored.id) : null) ??
+    catalog.customerByErpId.get(erpId) ??
+    catalog.customers[0]!;
+  return {
+    customer: canonical,
+    customer_id: stored?.id ?? customerIdFor(canonical.erp_customer_id),
+  };
+}
+
 export async function createRfq(
   tenant: TenantContext,
   input: {
     golden_rfq_id?: string;
     pasted_text?: string;
     customer_erp_id?: string;
+    customer_id?: string;
+    project_name?: string;
     files?: Array<{ name: string; mime: string; buffer: Buffer }>;
   },
   idempotency: string,
@@ -862,8 +927,8 @@ export async function createRfq(
     }
   }
 
-  const customer =
-    catalog.customerByErpId.get(input.customer_erp_id ?? "CLI-0482") ?? catalog.customers[0]!;
+  const selected = await resolveCreateCustomer(tenant, catalog, input);
+  const customer = selected.customer;
 
   if (input.golden_rfq_id) {
     const golden = catalog.goldens.find((g) => g.id === input.golden_rfq_id);
@@ -887,12 +952,19 @@ export async function createRfq(
       catalog,
       tenant,
       channel: golden.channel,
-      customer: catalog.customerByErpId.get(golden.customer_erp_id) ?? customer,
+      customer: input.customer_id || input.customer_erp_id
+        ? customer
+        : (catalog.customerByErpId.get(golden.customer_erp_id) ?? customer),
+      customer_id:
+        input.customer_id || input.customer_erp_id
+          ? selected.customer_id
+          : customerIdFor(golden.customer_erp_id),
       extracted,
       raw_message: golden.raw_message,
       source_files: [],
       source_preview: await sourcePreviewFromGolden(catalog, golden),
       title: golden.title,
+      project_name: input.project_name?.trim() || golden.title,
       golden_rfq_id: golden.id,
       rfq_id: goldenRfqId(golden.id),
       quote_id: goldenQuoteId(golden.id),
@@ -979,11 +1051,13 @@ export async function createRfq(
     tenant,
     channel: "WEB",
     customer,
+    customer_id: selected.customer_id,
     extracted,
     raw_message: input.pasted_text ?? preview.text ?? null,
     source_files,
     source_preview: preview,
-    title: files[0]?.name ?? "RFQ web",
+    title: input.project_name?.trim() || files[0]?.name || "RFQ web",
+    project_name: input.project_name?.trim() || null,
     golden_rfq_id: null,
   });
   const workspace = await getWorkspace(tenant, stored.rfq.id);
@@ -1070,7 +1144,7 @@ export async function patchQuoteLine(
   requireDraft(stored);
   assertVersion(stored, body.expected_quote_version);
   const catalog = await loadSandboxCatalog();
-  const customer = resolveCustomer(catalog, stored.rfq.customer_id);
+  const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
   if (!customer) throw new ApiError(422, "INCOMPLETE_QUOTE_HEADER", "Selecciona un cliente");
 
   const idx = stored.quote_lines.findIndex((l) => l.id === lineId);
@@ -1237,7 +1311,7 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
   requireDraft(stored);
   assertVersion(stored, expectedVersion);
   const catalog = await loadSandboxCatalog();
-  const customer = resolveCustomer(catalog, stored.rfq.customer_id);
+  const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
   if (!customer) throw new ApiError(422, "INCOMPLETE_QUOTE_HEADER", "Selecciona un cliente");
 
   stored.quote_lines = stored.quote_lines.map((line) => {
