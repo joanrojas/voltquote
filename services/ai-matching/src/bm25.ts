@@ -1,5 +1,43 @@
 import { tokenize } from "./normalize.js";
 
+const BOILERPLATE_WEIGHT: Record<string, number> = {
+  INTERRUPTOR: 0.15,
+  INTERRUPTORES: 0.15,
+  TERMOMAGNETICO: 0.12,
+  TERMOMAGNETICOS: 0.12,
+  TERMOMAG: 0.12,
+  INT: 0.2,
+  TERM: 0.2,
+  CABLE: 0.35,
+  CABLES: 0.35,
+  CAB: 0.35,
+  COBRE: 0.3,
+  CU: 0.3,
+  CONDUCTOR: 0.3,
+  CONDUCTORES: 0.3,
+  DE: 0.05,
+  DEL: 0.05,
+  LA: 0.05,
+  EL: 0.05,
+  LOS: 0.05,
+  LAS: 0.05,
+  PARA: 0.08,
+  CON: 0.08,
+  POR: 0.08,
+  Y: 0.05,
+  O: 0.05,
+  UN: 0.08,
+  UNA: 0.08,
+  PZA: 0.2,
+  PZ: 0.2,
+  IN: 0.25,
+  V: 0.25,
+  VOLTS: 0.25,
+  MATERIAL: 0.2,
+  ELECTRICO: 0.2,
+  ELECTRICA: 0.2,
+};
+
 export class Bm25Index {
   private docs: Array<{ id: string; tf: Map<string, number>; len: number }> = [];
   private df = new Map<string, number>();
@@ -32,7 +70,8 @@ export class Bm25Index {
         const df = this.df.get(tok) ?? 0;
         const idf = Math.log(1 + (N - df + 0.5) / (df + 0.5));
         const denom = f + this.k1 * (1 - this.b + this.b * (doc.len / (this.avgLen || 1)));
-        score += idf * ((f * (this.k1 + 1)) / denom);
+        const weight = BOILERPLATE_WEIGHT[tok] ?? 1;
+        score += weight * idf * ((f * (this.k1 + 1)) / denom);
       }
       if (score > 0) scores.push({ id: doc.id, score });
     }
