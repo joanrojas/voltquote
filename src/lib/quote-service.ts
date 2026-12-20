@@ -976,14 +976,44 @@ export async function createRfq(
     return workspace;
   }
 
-  const files = (input.files ?? []).map((file) => ({
+  return persistExtractedRfq({
+    tenant,
+    catalog,
+    customer,
+    customer_id: selected.customer_id,
+    input,
+    idempotency,
+    route: "POST /api/rfqs",
+    channel: "WEB",
+    titleFallback: "RFQ web",
+    project_name: input.project_name?.trim() || null,
+  });
+}
+
+async function persistExtractedRfq(args: {
+  tenant: TenantContext;
+  catalog: Awaited<ReturnType<typeof loadSandboxCatalog>>;
+  customer: CanonicalCustomerRecord;
+  customer_id?: string;
+  input: {
+    pasted_text?: string;
+    files?: Array<{ name: string; mime: string; buffer: Buffer }>;
+    title?: string;
+  };
+  idempotency: string;
+  route: string;
+  channel: RfqChannel;
+  titleFallback: string;
+  project_name?: string | null;
+}): Promise<RfqWorkspaceResponse> {
+  const files = (args.input.files ?? []).map((file) => ({
     ...file,
     name: safeUploadName(file.name),
   }));
   if (files.length > MAX_FILES) {
     throw new ApiError(400, "VALIDATION_ERROR", `Máximo ${MAX_FILES} archivos por RFQ`);
   }
-  if ((input.pasted_text?.length ?? 0) > MAX_PASTE_CHARS) {
+  if ((args.input.pasted_text?.length ?? 0) > MAX_PASTE_CHARS) {
     throw new ApiError(400, "VALIDATION_ERROR", "El texto pegado excede el límite permitido");
   }
   assertUploadBuffersWithinCap(files);
@@ -995,7 +1025,7 @@ export async function createRfq(
     parsed_qty: number | null;
     parsed_uom: string | null;
   }> = [];
-  let preview: SourcePreview = { kind: "TEXT", text: input.pasted_text ?? "" };
+  let preview: SourcePreview = { kind: "TEXT", text: args.input.pasted_text ?? "" };
   const source_files: Rfq["source_files"] = files.map((f) => ({ name: f.name, mime: f.mime }));
 
   const excel = files.find((f) => /\.(xlsx|xls)$/i.test(f.name));
@@ -1006,7 +1036,11 @@ export async function createRfq(
       const extension = /\.xls$/i.test(excel.name) && !/\.xlsx$/i.test(excel.name) ? ".xls" : ".xlsx";
       const path = resolveInside(dir, `upload${extension}`);
       writeFileSync(path, excel.buffer);
-      extracted = await extractExcelBom(path);
+      try {
+        extracted = await extractExcelBom(path);
+      } catch {
+        throw new ApiError(400, "VALIDATION_ERROR", "No se pudo extraer el BOM del Excel");
+      }
       preview = {
         kind: "EXCEL",
         sheet: extracted[0]?.source_ref.sheet,
@@ -1024,9 +1058,9 @@ export async function createRfq(
     const text = csv.buffer.toString("utf8");
     extracted = parseCsv(text);
     preview = { kind: "CSV", text, file_name: csv.name };
-  } else if (input.pasted_text?.trim()) {
-    extracted = extractWhatsAppLines(input.pasted_text);
-    preview = { kind: "TEXT", text: input.pasted_text };
+  } else if (args.input.pasted_text?.trim()) {
+    extracted = extractWhatsAppLines(args.input.pasted_text);
+    preview = { kind: "TEXT", text: args.input.pasted_text };
   } else if (files.length > 0) {
     extracted = [
       {
@@ -1047,23 +1081,53 @@ export async function createRfq(
   }
 
   const stored = await persistNewRfq({
-    catalog,
-    tenant,
-    channel: "WEB",
-    customer,
-    customer_id: selected.customer_id,
+    catalog: args.catalog,
+    tenant: args.tenant,
+    channel: args.channel,
+    customer: args.customer,
+    customer_id: args.customer_id,
     extracted,
-    raw_message: input.pasted_text ?? preview.text ?? null,
+    raw_message: args.input.pasted_text ?? preview.text ?? null,
     source_files,
     source_preview: preview,
-    title: input.project_name?.trim() || files[0]?.name || "RFQ web",
-    project_name: input.project_name?.trim() || null,
+    title: args.project_name || args.input.title || files[0]?.name || args.titleFallback,
+    project_name: args.project_name ?? null,
     golden_rfq_id: null,
   });
-  const workspace = await getWorkspace(tenant, stored.rfq.id);
-  writeIdempotent(tenant.distributor_id, "POST /api/rfqs", idempotency, 201, workspace);
-  await persistStore(tenant.distributor_id);
+  const workspace = await getWorkspace(args.tenant, stored.rfq.id);
+  writeIdempotent(args.tenant.distributor_id, args.route, args.idempotency, 201, workspace);
+  await persistStore(args.tenant.distributor_id);
   return workspace;
+}
+
+export async function createInboundRfq(
+  tenant: TenantContext,
+  input: {
+    pasted_text?: string;
+    files?: Array<{ name: string; mime: string; buffer: Buffer }>;
+    title?: string;
+  },
+  idempotency: string,
+  channel: Extract<RfqChannel, "EMAIL" | "WHATSAPP">,
+): Promise<RfqWorkspaceResponse> {
+  await hydrateStore(tenant.distributor_id);
+  const route = `INBOUND:${channel}`;
+  const cached = readIdempotent(tenant.distributor_id, route, idempotency);
+  if (cached) return cached as RfqWorkspaceResponse;
+
+  const catalog = await loadSandboxCatalog();
+  await ensureSeededInbox(tenant);
+  const customer = catalog.customerByErpId.get("CLI-0482") ?? catalog.customers[0]!;
+  return persistExtractedRfq({
+    tenant,
+    catalog,
+    customer,
+    input,
+    idempotency,
+    route,
+    channel,
+    titleFallback: channel === "EMAIL" ? "RFQ email" : "RFQ WhatsApp",
+  });
 }
 
 function readIdempotent(distributorId: string, route: string, key: string): unknown | null {

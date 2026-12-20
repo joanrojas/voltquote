@@ -1,0 +1,158 @@
+import { ApiError } from "../errors";
+import { createInboundRfq } from "../quote-service";
+import { withDistributorStore } from "../store";
+import { extractInboundBom, parseInboundEmailPayload } from "./email-parser";
+import {
+  assertSenderAllowed,
+  inboundTenantContext,
+  lookupInboundMessage,
+  lookupThreadRfq,
+  recordInboundMessage,
+  resolveInboundDistributor,
+  type InboundChannel,
+} from "./idempotency";
+import {
+  extractWhatsAppBom,
+  parseWhatsAppWebhook,
+  type WhatsAppExtractors,
+} from "./whatsapp-parser";
+
+export interface InboundAcceptResult {
+  ok: true;
+  channel: InboundChannel;
+  rfq_id: string;
+  duplicate: boolean;
+  thread_rfq_id: string | null;
+  line_count: number | null;
+}
+
+function inboundLog(event: string, fields: Record<string, string | number | boolean | null>): void {
+  console.info(JSON.stringify({ event, ...fields }));
+}
+
+async function acceptInbound(args: {
+  channel: InboundChannel;
+  distributorId: string;
+  providerMessageId: string;
+  inReplyTo: string | null;
+  pasted_text: string;
+  files: Array<{ name: string; mime: string; buffer: Buffer }>;
+  title: string;
+}): Promise<InboundAcceptResult> {
+  const existing = await lookupInboundMessage(args.channel, args.distributorId, args.providerMessageId);
+  if (existing) {
+    inboundLog("inbound_duplicate", {
+      channel: args.channel,
+      distributor_id: args.distributorId,
+      duplicate: true,
+    });
+    return {
+      ok: true,
+      channel: args.channel,
+      rfq_id: existing.rfq_id,
+      duplicate: true,
+      thread_rfq_id: existing.thread_rfq_id,
+      line_count: null,
+    };
+  }
+
+  const threadRfqId = await lookupThreadRfq(args.distributorId, args.inReplyTo);
+  const tenant = await inboundTenantContext(args.distributorId);
+  const workspace = await withDistributorStore(args.distributorId, () =>
+    createInboundRfq(
+      tenant,
+      {
+        pasted_text: args.pasted_text || undefined,
+        files: args.files,
+        title: args.title,
+      },
+      `${args.channel}:${args.providerMessageId}`,
+      args.channel,
+    ),
+  );
+
+  await recordInboundMessage({
+    channel: args.channel,
+    distributor_id: args.distributorId,
+    provider_message_id: args.providerMessageId,
+    rfq_id: workspace.rfq.id,
+    in_reply_to: args.inReplyTo,
+    thread_rfq_id: threadRfqId,
+    created_at: Date.now(),
+  });
+
+  inboundLog("inbound_accepted", {
+    channel: args.channel,
+    distributor_id: args.distributorId,
+    duplicate: false,
+    line_count: workspace.rfq_lines.length,
+  });
+
+  return {
+    ok: true,
+    channel: args.channel,
+    rfq_id: workspace.rfq.id,
+    duplicate: false,
+    thread_rfq_id: threadRfqId,
+    line_count: workspace.rfq_lines.length,
+  };
+}
+
+export async function handleInboundEmail(payload: unknown): Promise<InboundAcceptResult> {
+  const email = parseInboundEmailPayload(payload);
+  assertSenderAllowed(email.sender);
+  const distributorId = await resolveInboundDistributor({ recipients: email.recipients });
+  const bom = await extractInboundBom(email);
+  return acceptInbound({
+    channel: "EMAIL",
+    distributorId,
+    providerMessageId: email.messageId,
+    inReplyTo: email.inReplyTo,
+    pasted_text: bom.pasted_text,
+    files: bom.files,
+    title: "RFQ email",
+  });
+}
+
+export async function handleInboundWhatsApp(
+  payload: unknown,
+  extractors?: WhatsAppExtractors,
+): Promise<{ ok: true; results: InboundAcceptResult[]; ignored: number }> {
+  const parsed = parseWhatsAppWebhook(payload);
+  if (parsed.messages.length === 0) {
+    return { ok: true, results: [], ignored: parsed.ignoredStatuses };
+  }
+
+  const results: InboundAcceptResult[] = [];
+  for (const message of parsed.messages) {
+    if (!message.phoneNumberId) {
+      throw new ApiError(400, "VALIDATION_ERROR", "El webhook de WhatsApp no incluye phone_number_id");
+    }
+    const distributorId = await resolveInboundDistributor({ phoneNumberId: message.phoneNumberId });
+    const existing = await lookupInboundMessage("WHATSAPP", distributorId, message.messageId);
+    if (existing) {
+      results.push({
+        ok: true,
+        channel: "WHATSAPP",
+        rfq_id: existing.rfq_id,
+        duplicate: true,
+        thread_rfq_id: existing.thread_rfq_id,
+        line_count: null,
+      });
+      continue;
+    }
+    const bom = await extractWhatsAppBom(message, extractors);
+    results.push(
+      await acceptInbound({
+        channel: "WHATSAPP",
+        distributorId,
+        providerMessageId: message.messageId,
+        inReplyTo: null,
+        pasted_text: bom.pasted_text,
+        files: bom.files,
+        title: "RFQ WhatsApp",
+      }),
+    );
+  }
+  return { ok: true, results, ignored: parsed.ignoredStatuses };
+}
