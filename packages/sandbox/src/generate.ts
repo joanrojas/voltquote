@@ -26,10 +26,12 @@ export async function generateSandbox(options: GenerateOptions) {
   const rng = new Rng(SANDBOX_SEED);
   const catalog = generateCatalog(rng, options.skuCount ?? 2500);
   forceEvalStock(catalog.stock, catalog.skus.map((s) => s.erp_sku_id));
+  const staleTrap = catalog.prices.find((p) => p.erp_sku_id === "IUSA-THW10-AZ-RLL100");
+  if (staleTrap) staleTrap.price_updated_at = "2026-12-14T09:00:00-06:00";
   const customers = generateCustomers();
   const equivalents = generateBrandEquivalents(catalog.skus);
-  if (equivalents.length < 300 || equivalents.length > 500) {
-    throw new Error(`BrandEquivalent seed must be 300–500 rows, got ${equivalents.length}`);
+  if (equivalents.length < 400 || equivalents.length > 550) {
+    throw new Error(`BrandEquivalent seed must be 400–550 rows, got ${equivalents.length}`);
   }
 
   const golden = await generateGoldenRfqs({
@@ -55,7 +57,7 @@ export async function generateSandbox(options: GenerateOptions) {
         legal_name: SANDBOX_LEGAL_NAME,
         seed: SANDBOX_SEED,
         sku_count: catalog.skus.length,
-        duplicate_sku_count: catalog.skus.filter((s) => /-DUP\d+$/.test(s.erp_sku_id)).length,
+        duplicate_sku_count: catalog.duplicateSkuIds.length,
         copper_sku_count: catalog.skus.filter((s) => s.is_copper_indexed).length,
         stale_copper_count: catalog.prices.filter((p) => p.price_updated_at.startsWith("2026-12-14")).length,
         customer_count: customers.length,
@@ -142,7 +144,7 @@ function forceEvalStock(
 ) {
   // Keep a deterministic OOS breaker for trap RFQs, and ensure hero SKUs used
   // by Golden RFQs have sellable stock so matching evals are not dominated by ZERO_STOCK.
-  const oosId = skuIds.find((id) => id === "BR120") ?? skuIds.find((id) => id.startsWith("BR1") && !id.includes("DUP")) ?? skuIds[0]!;
+  const oosId = skuIds.find((id) => id === "BR120") ?? skuIds.find((id) => id.startsWith("BR1")) ?? skuIds[0]!;
   const hero = new Set([
     "QO120",
     "QO230",
@@ -152,6 +154,14 @@ function forceEvalStock(
     "LEV-DUP-COM-BLA",
     "LEV-CAN-25X16-BLA",
     "SQD-HDL3100",
+    "SIE-3VA100",
+    "ABB-TMAX100",
+    "LC1D18-220",
+    "3RT18-220",
+    "BUS-FRS-R-30",
+    "MER-TRS-R-30",
+    "GAB-NEMA1-303020",
+    "LED-T8-18W",
   ]);
   for (const row of stock) {
     if (row.erp_sku_id === oosId) {
@@ -162,10 +172,16 @@ function forceEvalStock(
     }
     const isHero =
       hero.has(row.erp_sku_id) ||
-      row.erp_sku_id.includes("THW12") ||
-      row.erp_sku_id.includes("THW-") ||
-      row.erp_sku_id.startsWith("CDMX-THW12") ||
-      row.erp_sku_id.startsWith("VKN-THW12");
+      row.erp_sku_id.includes("THW") ||
+      row.erp_sku_id.startsWith("QO") ||
+      row.erp_sku_id.startsWith("QOB") ||
+      row.erp_sku_id.startsWith("POL-") ||
+      row.erp_sku_id.startsWith("PDG-") ||
+      row.erp_sku_id.startsWith("LEV-") ||
+      row.erp_sku_id.startsWith("LC1D") ||
+      row.erp_sku_id.startsWith("BUS-") ||
+      row.erp_sku_id.startsWith("GAB-") ||
+      row.erp_sku_id.startsWith("LED-");
     if (isHero && row.qty_available < 25) {
       row.qty_on_hand = 40;
       row.qty_committed = 2;

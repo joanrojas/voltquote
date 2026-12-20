@@ -7,7 +7,7 @@ Working tenant for demos and evals: **Distribuidora Eléctrica del Norte — Dem
 ## Architectural rules
 
 1. **Zero LLM math.** List prices, customer discount tiers, USD/MXN FX, 16% IVA, UoM conversions (`M` / `RLL100` / `CAR1000` / `PZA` / `CJA10` / `TRM3M`), 48h copper-price freshness, branch stock, and margin floors run only in `@voltquote/pricing` using `decimal.js`.
-2. **One-hop enrichment.** Each distributor ERP SKU is enriched in place into the canonical tenant-scoped schema. There is no scraped global master SKU table. Cross-references live in a surgical `BrandEquivalent` seed (~300–500 high-velocity Mexican pairs) with physical mounting flags (a Siemens QP breaker is **not** a drop-in for a Square D QO panel).
+2. **One-hop enrichment.** Each distributor ERP SKU is enriched in place into the canonical tenant-scoped schema. There is no scraped global master SKU table. Cross-references live in a surgical `BrandEquivalent` seed (~400–550 high-velocity Mexican pairs) with physical mounting flags (a Siemens QP breaker is **not** a drop-in for a Square D QO panel).
 3. **Canonical ingestion.** CSV/Excel today, Windows agents and SAP B1/Odoo later, all emit `CanonicalSkuRecord`, `CanonicalPriceRecord`, `CanonicalStockRecord`, and `CanonicalCustomerRecord`.
 
 ## Repo layout
@@ -15,7 +15,7 @@ Working tenant for demos and evals: **Distribuidora Eléctrica del Norte — Dem
 ```
 packages/schema          Locked TypeScript contracts, Zod validators, Postgres + pgvector migrations (RLS by distributor_id)
 packages/pricing         Deterministic decimal pricing, UoM, copper TTL, stock, margin-floor engine
-packages/sandbox         Seed generator: 2,500 SKUs, equivalents, 50+ Golden RFQs, ERP CSV/Excel fixtures
+packages/sandbox         Seed generator: 2,500 SKUs, equivalents, 55+ Golden RFQs, ERP CSV/Excel fixtures
 services/ai-matching     One-hop enrichment, slang dictionary, BM25/trigram hybrid matcher, eval harness
 services/erp-connectors  Canonical ingest API, Tier 1 CSV/Excel/Microsip mapper, outbound ERP quote templates
 agents/windows-sync-agent  Tier 2 Go Windows sync agent scaffold (read-only views, HTTPS push)
@@ -62,7 +62,7 @@ npm run test:e2e
 # Generate the sandbox ERP + Golden RFQs (single command)
 npm run seed
 
-# Run the automated eval harness against 50+ Golden RFQs
+# Run the automated eval harness against 55+ Golden RFQs
 npm run eval
 
 # Lint SQL migrations for pgvector / RLS coverage
@@ -79,7 +79,7 @@ npm run test:go
 
 - `data/sandbox/skus.jsonl` — 2,500 messy ALL-CAPS Mexican electrical SKUs (~5% duplicates, mixed UoMs, 3 branches)
 - `data/sandbox/prices.jsonl` / `stock.jsonl` / `customers.jsonl`
-- `data/sandbox/brand_equivalents.json` — 300–500 curated pairs
+- `data/sandbox/brand_equivalents.json` — 400–550 curated pairs
 - `data/sandbox/golden_rfqs.json` + `data/sandbox/golden_rfqs/*.xlsx`
 - `data/sandbox/erp_exports/` — CSV and Excel files for the Tier 1 connector
 

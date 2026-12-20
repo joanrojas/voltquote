@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { enrichSku } from "../src/enrich.js";
 import { HybridSkuMatcher } from "../src/match.js";
 import { parseMexicanElectricalQuery } from "../src/slang.js";
-import { extractWhatsAppLines } from "../src/extract.js";
+import { extractCsvBom, extractExcelBom, extractWhatsAppLines, parseBomQty } from "../src/extract.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import ExcelJS from "exceljs";
 import { priceLine } from "@voltquote/pricing";
 import type {
   BrandEquivalent,
@@ -44,11 +48,12 @@ const qo: CanonicalSkuRecord = {
 
 const qoDup: CanonicalSkuRecord = {
   ...qo,
-  erp_sku_id: "QO120-DUP1",
-  erp_code: "SQD-QO120-D",
+  erp_sku_id: "SAE200001",
+  erp_code: "SQD-QO120-B",
+  manufacturer_part_number: "*",
   raw_description: "INTERRUPTOR TERMOMAG QO 1P 20A SQD *",
-  is_active: true,
-  updated_at: "2026-12-19T08:00:00-06:00",
+  is_active: false,
+  updated_at: "2026-11-02T08:00:00-06:00",
 };
 
 const qp: CanonicalSkuRecord = {
@@ -245,11 +250,28 @@ describe("Mexican slang + hybrid matcher", () => {
 
 describe("Wave 1.1 matcher regressions", () => {
   it("E1: duplicate SKU tie-break prefers the canonical active in-stock row", () => {
-    const stock = [...stockRows("QO120", 40), ...stockRows("QO120-DUP1", 80)];
+    const stock = [...stockRows("QO120", 40), ...stockRows("SAE200001", 0)];
     const matcher = new HybridSkuMatcher([enrichSku(qoDup), enrichSku(qo)], equivalents, stock);
     const hit = matcher.match("INT TERM QO 1P 20A SQD");
     expect(hit.top?.sku.erp_sku_id).toBe("QO120");
     expect(hit.candidates[0]?.sku.erp_sku_id).toBe("QO120");
+  });
+
+  it("E1: resolves duplicates even when the alternate ERP id has no -DUP suffix", () => {
+    const twin: CanonicalSkuRecord = {
+      ...qo,
+      erp_sku_id: "ALT10442",
+      erp_code: "400442",
+      manufacturer_part_number: "QO120",
+      raw_description: "INT TERM QO 1P 20A SQD",
+      is_active: true,
+      updated_at: "2026-11-02T08:00:00-06:00",
+    };
+    const stock = [...stockRows("QO120", 40), ...stockRows("ALT10442", 0)];
+    const matcher = new HybridSkuMatcher([enrichSku(twin), enrichSku(qo)], equivalents, stock);
+    const hit = matcher.match("pastilla Square D QO 1P 20A");
+    expect(hit.top?.sku.erp_sku_id).toBe("QO120");
+    expect(hit.top?.sku.erp_sku_id).not.toMatch(/DUP/);
   });
 
   it("E2: ranks RLL100 over the per-meter twin and prices 100 m as 1 roll, never 100 rolls", () => {
@@ -409,6 +431,70 @@ describe("Wave 1.1 matcher regressions", () => {
     const parsed = parseMexicanElectricalQuery("pastilla Square D QO 1P 20A");
     expect(parsed.specs.poles).toBe(1);
     expect(parsed.specs.amps).toBe(20);
+  });
+
+  it("parses Mexican thousands-grouped and decimal-comma BOM quantities", () => {
+    expect(parseBomQty("1,200")).toBe(1200);
+    expect(parseBomQty("1,200.50")).toBe(1200.5);
+    expect(parseBomQty("2,5")).toBe(2.5);
+    expect(parseBomQty("10,000")).toBe(10000);
+
+    const lines = extractCsvBom(
+      'Cantidad;U.M.;Descripción\n"1,200";M;CAB CU THW-LS CAL 12 NG VIAKON\n"1,200.50";M;CAB CU THW-LS CAL 12 RJ VIAKON\n"2,5";M;POLIDUCTO NARANJA 3/4 IN\n',
+    );
+    expect(lines.map((line) => line.parsed_qty)).toEqual([1200, 1200.5, 2.5]);
+  });
+
+  it("extracts multi-sheet Excel BOMs with MARCA/CLAVE/MPN columns", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vq-xlsx-"));
+    const path = join(dir, "bom.xlsx");
+    try {
+      const wb = new ExcelJS.Workbook();
+      const fuerza = wb.addWorksheet("FUERZA");
+      fuerza.mergeCells("A1:G1");
+      fuerza.getCell("A1").value = "SOLICITUD DE COTIZACION";
+      fuerza.addRow([]);
+      fuerza.addRow(["Partida", "Cant", "U.M.", "Marca", "Clave", "MPN", "Descripción"]);
+      fuerza.addRow([1, 4, "PZA", "SQD", "QO120", "QO120", "INT TERM QO 1P 20A SQD"]);
+      fuerza.addRow(["", "", "", "", "", "", "SUBTOTAL"]);
+      const control = wb.addWorksheet("CONTROL");
+      control.getCell("A1").value = "Hoja de control";
+      control.addRow([]);
+      control.addRow(["Cantidad", "U.M.", "Marca", "Código", "No. Parte", "Concepto"]);
+      control.addRow([2, "PZA", "BUSSMANN", "BUS-FRS-R-30", "FRS-R30", "FUSIBLE FRS-R 30A BUSSMANN 600V"]);
+      await wb.xlsx.writeFile(path);
+
+      const lines = await extractExcelBom(path);
+      expect(lines).toHaveLength(2);
+      expect(lines[0]?.source_ref.sheet).toBe("FUERZA");
+      expect(lines[0]?.parsed_sku).toBe("QO120");
+      expect(lines[0]?.parsed_brand).toBe("SQD");
+      expect(lines[1]?.source_ref.sheet).toBe("CONTROL");
+      expect(lines[1]?.parsed_mpn).toBe("FRS-R30");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("extracts CSV BOMs with accented headers, semicolon delimiters, and Latin-1", () => {
+    const utf8 = [
+      "Solicitud de cotización",
+      "Partida;Cantidad;U.M.;Marca;Clave;MPN;Descripción",
+      "1;3;PZA;VIAKON;VKN-THW12-RJ-RLL100;VKN-THW12-RJ-RLL100;CAB CU THW-2-LS CAL 12 RJ R/100M VIAKON 600V",
+      ";;;TOTAL",
+    ].join("\n");
+    const lines = extractCsvBom(utf8);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.parsed_qty).toBe(3);
+    expect(lines[0]?.parsed_brand).toBe("VIAKON");
+    expect(lines[0]?.parsed_sku).toBe("VKN-THW12-RJ-RLL100");
+
+    const latin1 = Buffer.from(
+      "Partida;Cantidad;U.M.;Descripción\n1;2;PZA;INT TERM QO 1P 20A SQD\n",
+      "latin1",
+    );
+    const latinLines = extractCsvBom(latin1);
+    expect(latinLines[0]?.raw_text).toContain("QO 1P 20A");
   });
 });
 

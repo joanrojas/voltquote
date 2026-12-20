@@ -183,9 +183,44 @@ describe("Tier 3 security hardening", () => {
         },
         "idem-temp-cleanup",
       ),
-    ).rejects.toBeTruthy();
+    ).rejects.toMatchObject({ status: 400, code: "VALIDATION_ERROR" });
     const leaked = vqTempDirs().filter((name) => !before.has(name));
     expect(leaked).toEqual([]);
+  });
+
+  it("returns 400 VALIDATION_ERROR for headerless or unrecognized CSV and Excel BOMs", async () => {
+    const tenant = await sandboxTenant();
+    await expect(
+      createRfq(
+        tenant,
+        {
+          files: [
+            {
+              name: "bom.csv",
+              mime: "text/csv",
+              buffer: Buffer.from("10,PZA,pastilla QO 1P 20A\n", "utf8"),
+            },
+          ],
+        },
+        "idem-headerless-csv",
+      ),
+    ).rejects.toMatchObject({ status: 400, code: "VALIDATION_ERROR" } satisfies Partial<ApiError>);
+
+    await expect(
+      createRfq(
+        tenant,
+        {
+          files: [
+            {
+              name: "bom.xlsx",
+              mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+              buffer: Buffer.from("not-an-excel-file"),
+            },
+          ],
+        },
+        "idem-unrecognized-xlsx",
+      ),
+    ).rejects.toMatchObject({ status: 400, code: "VALIDATION_ERROR" } satisfies Partial<ApiError>);
   });
 
   it("attributes AuditEvent.actor_id to the resolved viewer instead of a hardcoded sandbox rep", async () => {

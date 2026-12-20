@@ -23,6 +23,7 @@ export interface GeneratedCatalog {
   skus: CatalogSku[];
   prices: CanonicalPriceRecord[];
   stock: CanonicalStockRecord[];
+  duplicateSkuIds: string[];
 }
 
 const SNAPSHOT_AT = "2026-12-20T08:00:00-06:00";
@@ -146,6 +147,7 @@ export function generateCatalog(rng: Rng, targetCount = 2500): GeneratedCatalog 
   const unique: CatalogSku[] = [];
   unique.push(...generateCables());
   unique.push(...generateBreakers());
+  unique.push(...generateMccbs());
   unique.push(...generateLoadCenters());
   unique.push(...generateContactors());
   unique.push(...generateFuses());
@@ -161,14 +163,24 @@ export function generateCatalog(rng: Rng, targetCount = 2500): GeneratedCatalog 
 
   const duplicateTarget = targetCount - unique.length;
   const duplicates: CatalogSku[] = [];
+  const duplicateSkuIds: string[] = [];
   const pool = rng.shuffle(unique).slice(0, Math.max(duplicateTarget, 0));
+  const usedIds = new Set(unique.map((s) => s.erp_sku_id));
   for (let i = 0; i < duplicateTarget; i++) {
     const src = pool[i % pool.length]!;
+    const erp_sku_id = realisticDuplicateId(src, i, usedIds);
+    usedIds.add(erp_sku_id);
+    duplicateSkuIds.push(erp_sku_id);
+    const sparse = i % 3 === 0;
     duplicates.push({
       ...src,
-      erp_sku_id: `${src.erp_sku_id}-DUP${i + 1}`,
-      erp_code: `${src.erp_code}-D`,
+      erp_sku_id,
+      erp_code: realisticDuplicateCode(src, i),
+      manufacturer_part_number: sparse ? "*" : src.manufacturer_part_number,
       raw_description: messierDuplicate(src.raw_description, rng),
+      is_active: i % 2 === 0 ? false : src.is_active,
+      updated_at: "2026-11-02T08:00:00-06:00",
+      structured_specs: sparse ? sparseDuplicateSpecs(src.structured_specs) : { ...src.structured_specs },
     });
   }
 
@@ -177,13 +189,16 @@ export function generateCatalog(rng: Rng, targetCount = 2500): GeneratedCatalog 
     throw new Error(`Expected ${targetCount} SKUs, generated ${skus.length}`);
   }
 
-  const copperIds = skus.filter((s) => s.is_copper_indexed).map((s) => s.erp_sku_id);
+  const copperIds = skus.filter((s) => s.is_copper_indexed && s.is_active).map((s) => s.erp_sku_id);
   const staleCount = Math.round(copperIds.length * 0.08);
   const staleSet = new Set(rng.shuffle(copperIds).slice(0, staleCount));
 
+  const duplicateSet = new Set(duplicateSkuIds);
   const prices: CanonicalPriceRecord[] = skus.map((sku) => priceFor(sku, staleSet.has(sku.erp_sku_id), rng));
-  const stock: CanonicalStockRecord[] = skus.flatMap((sku) => stockFor(sku, rng));
-  return { skus, prices, stock };
+  const stock: CanonicalStockRecord[] = skus.flatMap((sku) =>
+    duplicateSet.has(sku.erp_sku_id) ? stockForDuplicate(sku) : stockFor(sku, rng),
+  );
+  return { skus, prices, stock, duplicateSkuIds };
 }
 
 function generateCables(): CatalogSku[] {
@@ -306,36 +321,70 @@ function generateBreakers(): CatalogSku[] {
     }
   }
 
-  // Molded-case PowerPact / 3VA-like industrial
-  for (const amps of [100, 125, 150, 200, 225, 250]) {
-    const mpn = `HDL36100`.replace("100", String(amps));
-    const id = `SQD-HDL3${amps}`;
-    out.push({
-      erp_sku_id: id,
-      erp_code: id,
-      manufacturer_part_number: mpn,
-      raw_description: `INT TERM CAJA MOLDEADA POWERPACT 3P ${amps}A SQD 18KA`,
+  return out;
+}
+
+function generateMccbs(): CatalogSku[] {
+  const out: CatalogSku[] = [];
+  const families = [
+    {
       brand_raw: "SQD",
-      category_raw: "INTERRUPTORES TERMOMAGNETICOS",
-      selling_uom: "PZA",
-      base_uom: "PZA",
-      pack_conversion_factor: 1,
-      is_copper_indexed: false,
-      is_active: true,
-      sat_clave_prod_serv: "39121004",
-      updated_at: SNAPSHOT_AT,
-      category: "breaker",
       canonical_brand: "Schneider Electric / Square D",
-      structured_specs: {
-        poles: 3,
-        amps,
-        voltage_v: 600,
-        kaic: 18,
-        mount: "atornillable",
-        series: "POWERPACT",
-        busbar_family: "POWERPACT",
-      },
-    });
+      series: "POWERPACT",
+      busbar_family: "POWERPACT",
+      prefix: "SQD-HDL3",
+      mpn: (amps: number) => `HDL3${amps}`,
+      desc: (amps: number) => `INT TERM CAJA MOLDEADA POWERPACT 3P ${amps}A SQD 18KA`,
+    },
+    {
+      brand_raw: "SIEMENS",
+      canonical_brand: "Siemens",
+      series: "3VA",
+      busbar_family: "3VA",
+      prefix: "SIE-3VA",
+      mpn: (amps: number) => `3VA13${amps}`,
+      desc: (amps: number) => `INT TERM CAJA MOLDEADA SENTRON 3VA 3P ${amps}A SIEMENS 25KA`,
+    },
+    {
+      brand_raw: "ABB",
+      canonical_brand: "ABB",
+      series: "TMAX",
+      busbar_family: "TMAX",
+      prefix: "ABB-TMAX",
+      mpn: (amps: number) => `TMAXT3${amps}`,
+      desc: (amps: number) => `INT TERM CAJA MOLDEADA TMAX T3 3P ${amps}A ABB 25KA`,
+    },
+  ];
+  for (const fam of families) {
+    for (const amps of [100, 125, 150, 200, 225, 250]) {
+      const id = `${fam.prefix}${amps}`;
+      out.push({
+        erp_sku_id: id,
+        erp_code: id,
+        manufacturer_part_number: fam.mpn(amps),
+        raw_description: fam.desc(amps),
+        brand_raw: fam.brand_raw,
+        category_raw: "INTERRUPTORES TERMOMAGNETICOS",
+        selling_uom: "PZA",
+        base_uom: "PZA",
+        pack_conversion_factor: 1,
+        is_copper_indexed: false,
+        is_active: true,
+        sat_clave_prod_serv: "39121004",
+        updated_at: SNAPSHOT_AT,
+        category: "breaker",
+        canonical_brand: fam.canonical_brand,
+        structured_specs: {
+          poles: 3,
+          amps,
+          voltage_v: 600,
+          kaic: fam.series === "POWERPACT" ? 18 : 25,
+          mount: "atornillable",
+          series: fam.series,
+          busbar_family: fam.busbar_family,
+        },
+      });
+    }
   }
   return out;
 }
@@ -438,27 +487,34 @@ function generateContactors(): CatalogSku[] {
 
 function generateFuses(): CatalogSku[] {
   const out: CatalogSku[] = [];
-  for (const amps of [5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 125, 150, 200]) {
-    for (const cls of ["FRS-R", "LPJ", "KTN-R"]) {
-      const id = `BUS-${cls}-${amps}`;
-      out.push({
-        erp_sku_id: id,
-        erp_code: id,
-        manufacturer_part_number: `${cls}${amps}`,
-        raw_description: `FUSIBLE ${cls} ${amps}A BUSSMANN 600V`,
-        brand_raw: "BUSSMANN",
-        category_raw: "FUSIBLES",
-        selling_uom: "PZA",
-        base_uom: "PZA",
-        pack_conversion_factor: 1,
-        is_copper_indexed: false,
-        is_active: true,
-        sat_clave_prod_serv: "39121610",
-        updated_at: SNAPSHOT_AT,
-        category: "fuse",
-        canonical_brand: "Eaton / Bussmann",
-        structured_specs: { amps, fuse_class: cls, voltage_v: 600 },
-      });
+  const families = [
+    { brand_raw: "BUSSMANN", canonical_brand: "Eaton / Bussmann", prefix: "BUS", classes: ["FRS-R", "LPJ", "KTN-R", "LPN-RK"] },
+    { brand_raw: "MERSEN", canonical_brand: "Mersen", prefix: "MER", classes: ["TRS-R", "A6D"] },
+  ];
+  for (const fam of families) {
+    for (const amps of [5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 125, 150, 200]) {
+      for (const cls of fam.classes) {
+        const id = `${fam.prefix}-${cls}-${amps}`;
+        const voltage = cls === "LPN-RK" || cls === "A6D" ? 250 : 600;
+        out.push({
+          erp_sku_id: id,
+          erp_code: id,
+          manufacturer_part_number: `${cls}${amps}`,
+          raw_description: `FUSIBLE ${cls} ${amps}A ${fam.brand_raw} ${voltage}V`,
+          brand_raw: fam.brand_raw,
+          category_raw: "FUSIBLES",
+          selling_uom: "PZA",
+          base_uom: "PZA",
+          pack_conversion_factor: 1,
+          is_copper_indexed: false,
+          is_active: true,
+          sat_clave_prod_serv: "39121610",
+          updated_at: SNAPSHOT_AT,
+          category: "fuse",
+          canonical_brand: fam.canonical_brand,
+          structured_specs: { amps, fuse_class: cls, voltage_v: voltage },
+        });
+      }
     }
   }
   return out;
@@ -726,6 +782,44 @@ function basePriceMxn(sku: CatalogSku, rng: Rng): number {
   return 50 * jitter;
 }
 
+function realisticDuplicateId(src: CatalogSku, i: number, used: Set<string>): string {
+  const candidates = [
+    `ALT${String(10000 + i)}`,
+    `SAE${String(200000 + i)}`,
+    `${src.erp_code.replace(/[^A-Z0-9]/gi, "").slice(0, 12)}B${i + 1}`,
+  ];
+  for (const id of candidates) {
+    if (!used.has(id)) return id;
+  }
+  return `ERP${String(300000 + i)}`;
+}
+
+function realisticDuplicateCode(src: CatalogSku, i: number): string {
+  if (i % 3 === 0) return `${src.erp_code}-B`;
+  if (i % 3 === 1) return String(400000 + i);
+  return `CPQ-${String(500000 + i)}`;
+}
+
+function sparseDuplicateSpecs(specs: CatalogSku["structured_specs"]): CatalogSku["structured_specs"] {
+  const next = { ...specs };
+  delete next.kaic;
+  delete next.nom_standard;
+  delete next.voltage_v;
+  return next;
+}
+
+function stockForDuplicate(sku: CatalogSku): CanonicalStockRecord[] {
+  return BRANCHES.map((branch) => ({
+    erp_sku_id: sku.erp_sku_id,
+    branch_code: branch.branch_code,
+    branch_name: branch.branch_name,
+    qty_on_hand: 0,
+    qty_committed: 0,
+    qty_available: 0,
+    snapshot_at: SNAPSHOT_AT,
+  }));
+}
+
 function stockFor(sku: CatalogSku, rng: Rng): CanonicalStockRecord[] {
   // ~4% of SKUs fully out of stock to exercise Red / equivalent paths.
   const oos = rng.chance(0.04);
@@ -748,13 +842,13 @@ function round4(n: number): number {
   return Math.round(n * 10000) / 10000;
 }
 
-export function isDuplicateSkuId(erpSkuId: string): boolean {
-  return /-DUP\d+$/.test(erpSkuId);
+export function isCanonicalCatalogSku(sku: CatalogSku): boolean {
+  return sku.is_active && Boolean(sku.manufacturer_part_number) && sku.updated_at >= "2026-12-01";
 }
 
 export function findSku(
   skus: CatalogSku[],
   pred: (s: CatalogSku) => boolean,
 ): CatalogSku | undefined {
-  return skus.find((s) => !isDuplicateSkuId(s.erp_sku_id) && pred(s));
+  return skus.find((s) => isCanonicalCatalogSku(s) && pred(s));
 }

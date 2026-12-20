@@ -1,7 +1,8 @@
 import ExcelJS from "exceljs";
+import { readFileSync } from "node:fs";
 import type { RfqSourceRef } from "@voltquote/schema";
 import { parseMexicanElectricalQuery } from "./slang.js";
-import { stripAccents } from "./normalize.js";
+import { normalizeMpn, stripAccents } from "./normalize.js";
 
 export interface ExtractedLine {
   line_number: number;
@@ -9,15 +10,47 @@ export interface ExtractedLine {
   source_ref: RfqSourceRef;
   parsed_qty: number | null;
   parsed_uom: string | null;
+  parsed_brand: string | null;
+  parsed_mpn: string | null;
+  parsed_sku: string | null;
 }
 
-const HEADER_HINTS = ["CANT", "CANTIDAD", "QTY", "DESCRIP", "CONCEPTO", "U.M", "UM", "PARTIDA"];
+const HEADER_HINTS = [
+  "CANT",
+  "CANTIDAD",
+  "QTY",
+  "DESCRIP",
+  "CONCEPTO",
+  "U.M",
+  "UM",
+  "PARTIDA",
+  "MARCA",
+  "CLAVE",
+  "CODIGO",
+  "SKU",
+  "MPN",
+  "PARTE",
+  "CATALOGO",
+];
 
 const PRODUCT_HINT =
-  /\b(cable|cables|cab|thw|xhhw|pastilla|pastillas|pastillitas|interruptor|breaker|qo|qp|qod|qob|tubo|tubos|conduit|poliducto|contacto|contactos|duplex|rollo|rollos|centro|tablero|canaleta|poliducto|calibre|cal)\b/i;
+  /\b(cable|cables|cab|thw|xhhw|pastilla|pastillas|pastillitas|interruptor|breaker|qo|qp|qod|qob|tubo|tubos|conduit|poliducto|contacto|contactos|duplex|rollo|rollos|centro|tablero|canaleta|calibre|cal|contactor|fusible|gabinete|luminaria|lampara)\b/i;
 
 const CHATTER_ONLY =
   /^(hola|hey|buenas?|buen(?:os)?(?:\s+d[ií]as|\s+tardes|\s+noches)?|inge|ingeniero|gracias|saludos|porfa|por favor|urgente|me cotizas?n?|cot[ií]zame|[eé]chame|echame|ok|vale|listo)[:\s!¡¿?.,]*$/i;
+
+const FOOTER_ROW =
+  /^(sub)?total\b|^suma\b|^iva\b|^gran total\b|favor de cotizar|existencia y tiempo|condiciones de pago|tiempo de entrega/i;
+
+interface ColumnMap {
+  headerRow: number;
+  descCol: number;
+  qtyCol: number;
+  uomCol: number;
+  brandCol: number;
+  skuCol: number;
+  mpnCol: number;
+}
 
 export function extractWhatsAppLines(message: string): ExtractedLine[] {
   const lines: ExtractedLine[] = [];
@@ -36,6 +69,9 @@ export function extractWhatsAppLines(message: string): ExtractedLine[] {
         source_ref: { message_line: idx + 1 },
         parsed_qty: parsed.qty,
         parsed_uom: parsed.uom,
+        parsed_brand: parsed.brand,
+        parsed_mpn: explicitMpn(text, parsed.mpn_guess),
+        parsed_sku: null,
       });
     }
   });
@@ -96,50 +132,286 @@ function stripGreetingAndClosing(text: string): string {
 export async function extractExcelBom(path: string): Promise<ExtractedLine[]> {
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.readFile(path);
-  const sheet = wb.worksheets[0];
-  if (!sheet) return [];
+  const out: ExtractedLine[] = [];
+  let sawHeader = false;
 
-  let headerRow = 0;
-  let descCol = 0;
-  let qtyCol = 0;
-  let uomCol = 0;
-
-  sheet.eachRow((row, rowNumber) => {
-    if (headerRow) return;
-    const values = row.values as Array<string | number | undefined>;
-    const joined = values.map((v) => String(v ?? "").toUpperCase()).join(" | ");
-    const hits = HEADER_HINTS.filter((h) => joined.includes(h)).length;
-    if (hits >= 2) {
-      headerRow = rowNumber;
-      values.forEach((v, idx) => {
-        const cell = String(v ?? "").toUpperCase();
-        if (!descCol && (cell.includes("DESCRIP") || cell.includes("CONCEPTO"))) descCol = idx;
-        if (!qtyCol && (cell.includes("CANT") || cell === "QTY")) qtyCol = idx;
-        if (!uomCol && (cell.includes("U.M") || cell === "UM" || cell.includes("UNIDAD"))) uomCol = idx;
+  for (const sheet of wb.worksheets) {
+    if (!sheet || sheet.rowCount === 0) continue;
+    const table = worksheetTable(sheet);
+    if (table.length === 0) continue;
+    const columns = detectHeader(table);
+    if (!columns) continue;
+    sawHeader = true;
+    for (let r = columns.headerRow + 1; r < table.length; r++) {
+      const row = table[r] ?? [];
+      const extracted = lineFromColumns(row, columns, {
+        file: path,
+        sheet: sheet.name,
+        row: r + 1,
       });
+      if (!extracted) continue;
+      out.push({ ...extracted, line_number: out.length + 1 });
     }
-  });
-
-  if (!headerRow || !descCol) {
-    throw new Error(`No se detectó encabezado de BOM en ${path}`);
   }
 
-  const out: ExtractedLine[] = [];
-  sheet.eachRow((row, rowNumber) => {
-    if (rowNumber <= headerRow) return;
-    const desc = String(row.getCell(descCol).value ?? "").trim();
-    if (!desc) return;
-    if (/favor de cotizar|existencia y tiempo/i.test(desc)) return;
-    const qtyRaw = qtyCol ? row.getCell(qtyCol).value : null;
-    const uomRaw = uomCol ? String(row.getCell(uomCol).value ?? "").trim() : "";
-    const parsed = parseMexicanElectricalQuery(`${qtyRaw ?? ""} ${uomRaw} ${desc}`);
-    out.push({
-      line_number: out.length + 1,
-      raw_text: desc,
-      source_ref: { file: path, sheet: sheet.name, row: rowNumber },
-      parsed_qty: qtyRaw !== null && qtyRaw !== undefined && qtyRaw !== "" ? Number(qtyRaw) : parsed.qty,
-      parsed_uom: uomRaw || parsed.uom,
-    });
-  });
+  if (!sawHeader) {
+    throw new Error(`No se detectó encabezado de BOM en ${path}`);
+  }
   return out;
+}
+
+export function decodeCsvText(input: string | Buffer): string {
+  return decodeCsvBuffer(typeof input === "string" ? Buffer.from(input, "utf8") : input);
+}
+
+export function parseBomQty(raw: string): number | null {
+  const value = String(raw ?? "").trim().replace(/\s+/g, "");
+  if (!value) return null;
+  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(value)) {
+    const n = Number(value.replace(/,/g, ""));
+    return Number.isFinite(n) ? n : null;
+  }
+  if (/^\d+,\d{1,2}$/.test(value)) {
+    const n = Number(value.replace(",", "."));
+    return Number.isFinite(n) ? n : null;
+  }
+  if (/^\d+(\.\d+)?$/.test(value)) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+export function extractCsvBom(
+  input: string | Buffer,
+  options: { file?: string } = {},
+): ExtractedLine[] {
+  const text = decodeCsvText(input);
+  const delimiter = detectDelimiter(text);
+  const table = parseCsvTable(text, delimiter);
+  const columns = detectHeader(table);
+  if (!columns) {
+    throw new Error("No se detectó encabezado de BOM en el CSV");
+  }
+  const out: ExtractedLine[] = [];
+  for (let r = columns.headerRow + 1; r < table.length; r++) {
+    const extracted = lineFromColumns(table[r] ?? [], columns, {
+      file: options.file,
+      row: r + 1,
+    });
+    if (!extracted) continue;
+    out.push({ ...extracted, line_number: out.length + 1 });
+  }
+  return out;
+}
+
+export function extractCsvBomFile(path: string): ExtractedLine[] {
+  return extractCsvBom(readFileSync(path), { file: path });
+}
+
+function worksheetTable(sheet: ExcelJS.Worksheet): string[][] {
+  const table: string[][] = [];
+  const maxRow = Math.max(sheet.rowCount, sheet.actualRowCount ?? 0);
+  for (let r = 1; r <= maxRow; r++) {
+    const row = sheet.getRow(r);
+    const values: string[] = [];
+    const maxCol = Math.max(row.cellCount, sheet.columnCount, 12);
+    for (let c = 1; c <= maxCol; c++) {
+      values[c] = cellText(row.getCell(c).value);
+    }
+    table[r - 1] = values;
+  }
+  return table;
+}
+
+function detectHeader(table: string[][]): ColumnMap | null {
+  const scanLimit = Math.min(table.length, 25);
+  for (let r = 0; r < scanLimit; r++) {
+    const values = table[r] ?? [];
+    const joined = values.map((v) => foldHeader(v)).join(" | ");
+    const hits = HEADER_HINTS.filter((h) => joined.includes(h)).length;
+    if (hits < 2) continue;
+    const columns: ColumnMap = {
+      headerRow: r,
+      descCol: 0,
+      qtyCol: 0,
+      uomCol: 0,
+      brandCol: 0,
+      skuCol: 0,
+      mpnCol: 0,
+    };
+    values.forEach((v, idx) => {
+      if (!idx) return;
+      const cell = foldHeader(v);
+      if (!cell) return;
+      if (!columns.descCol && (cell.includes("DESCRIP") || cell.includes("CONCEPTO") || cell === "PARTIDA DESC")) {
+        columns.descCol = idx;
+      }
+      if (!columns.qtyCol && (cell.includes("CANT") || cell === "QTY" || cell === "CANT.")) {
+        columns.qtyCol = idx;
+      }
+      if (
+        !columns.uomCol &&
+        (cell.includes("U.M") || cell === "UM" || cell === "U M" || cell.includes("UNIDAD") || cell === "UDM")
+      ) {
+        columns.uomCol = idx;
+      }
+      if (!columns.brandCol && (cell === "MARCA" || cell.includes("MARCA") || cell === "BRAND")) {
+        columns.brandCol = idx;
+      }
+      if (
+        !columns.skuCol &&
+        (cell === "CLAVE" || cell === "CODIGO" || cell === "SKU" || cell === "CVE" || cell.includes("CLAVE"))
+      ) {
+        columns.skuCol = idx;
+      }
+      if (
+        !columns.mpnCol &&
+        (cell === "MPN" ||
+          cell.includes("NO PARTE") ||
+          cell.includes("NO. PARTE") ||
+          cell.includes("NUM PARTE") ||
+          cell.includes("CATALOGO") ||
+          cell.includes("N PARTE") ||
+          cell === "PARTE")
+      ) {
+        columns.mpnCol = idx;
+      }
+    });
+    if (columns.descCol) return columns;
+  }
+  return null;
+}
+
+function lineFromColumns(
+  row: string[],
+  columns: ColumnMap,
+  source_ref: RfqSourceRef,
+): Omit<ExtractedLine, "line_number"> | null {
+  const desc = (row[columns.descCol] ?? "").trim();
+  const sku = columns.skuCol ? (row[columns.skuCol] ?? "").trim() : "";
+  const mpn = columns.mpnCol ? (row[columns.mpnCol] ?? "").trim() : "";
+  const brand = columns.brandCol ? (row[columns.brandCol] ?? "").trim() : "";
+  if (!desc && !sku && !mpn) return null;
+  if (FOOTER_ROW.test(desc) || FOOTER_ROW.test(row.filter(Boolean).join(" "))) return null;
+  if (/^partida$/i.test(desc)) return null;
+
+  const qtyRaw = columns.qtyCol ? (row[columns.qtyCol] ?? "").trim() : "";
+  const uomRaw = columns.uomCol ? (row[columns.uomCol] ?? "").trim() : "";
+  const raw_text = desc || [brand, mpn || sku].filter(Boolean).join(" ");
+  const parsed = parseMexicanElectricalQuery(`${qtyRaw} ${uomRaw} ${brand} ${mpn} ${sku} ${raw_text}`);
+  const qtyNum = qtyRaw === "" ? parsed.qty : parseBomQty(qtyRaw);
+  return {
+    raw_text,
+    source_ref,
+    parsed_qty: qtyNum !== null && Number.isFinite(qtyNum) ? qtyNum : parsed.qty,
+    parsed_uom: uomRaw || parsed.uom,
+    parsed_brand: brand || parsed.brand,
+    parsed_mpn: mpn || explicitMpn(raw_text, parsed.mpn_guess),
+    parsed_sku: sku || null,
+  };
+}
+
+function explicitMpn(text: string, guess: string | null): string | null {
+  if (!guess) return null;
+  return normalizeMpn(text).includes(normalizeMpn(guess)) ? guess : null;
+}
+
+function foldHeader(value: string): string {
+  return stripAccents(String(value ?? ""))
+    .toUpperCase()
+    .replace(/[^A-Z0-9.]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function cellText(value: ExcelJS.CellValue): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+    return String(value).trim();
+  }
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === "object") {
+    const rich = value as { text?: string; result?: unknown; richText?: Array<{ text?: string }>; hyperlink?: string };
+    if (Array.isArray(rich.richText)) return rich.richText.map((part) => part.text ?? "").join("").trim();
+    if (rich.text) return String(rich.text).trim();
+    if (rich.result !== undefined && rich.result !== null) return String(rich.result).trim();
+  }
+  return String(value).trim();
+}
+
+function decodeCsvBuffer(buffer: Buffer): string {
+  if (buffer.length >= 3 && buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf) {
+    return buffer.subarray(3).toString("utf8");
+  }
+  const utf8 = buffer.toString("utf8");
+  if (!utf8.includes("\uFFFD") && isValidUtf8(buffer)) return utf8;
+  return buffer.toString("latin1");
+}
+
+function isValidUtf8(buffer: Buffer): boolean {
+  try {
+    const decoded = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    return decoded.length >= 0;
+  } catch {
+    return false;
+  }
+}
+
+function detectDelimiter(text: string): string {
+  const sample = text.split(/\r?\n/).slice(0, 12).join("\n");
+  const counts = [
+    { d: ";", n: (sample.match(/;/g) ?? []).length },
+    { d: "\t", n: (sample.match(/\t/g) ?? []).length },
+    { d: ",", n: (sample.match(/,/g) ?? []).length },
+  ].sort((a, b) => b.n - a.n);
+  return counts[0]!.n > 0 ? counts[0]!.d : ",";
+}
+
+function parseCsvTable(text: string, delimiter: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [""];
+  let cell = "";
+  let inQuotes = false;
+  const pushCell = () => {
+    row.push(cell.trim());
+    cell = "";
+  };
+  const pushRow = () => {
+    pushCell();
+    if (row.some((c, idx) => idx > 0 && c)) rows.push(row);
+    row = [""];
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += ch;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inQuotes = true;
+      continue;
+    }
+    if (ch === delimiter) {
+      pushCell();
+      continue;
+    }
+    if (ch === "\n") {
+      pushRow();
+      continue;
+    }
+    if (ch === "\r") continue;
+    cell += ch;
+  }
+  if (cell || row.length > 1) pushRow();
+  return rows;
 }

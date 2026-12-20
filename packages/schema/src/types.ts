@@ -486,10 +486,11 @@ export interface GoldenRfq {
   id: string;
   title: string;
   channel: RfqChannel;
-  source_kind: "EXCEL" | "WHATSAPP_TEXT" | "MIXED";
+  source_kind: "EXCEL" | "WHATSAPP_TEXT" | "MIXED" | "CSV";
   customer_erp_id: string;
   raw_message: string | null;
   excel_path?: string;
+  csv_path?: string;
   lines: GoldenRfqLine[];
   expected_subtotal: number;
   expected_iva: number;
