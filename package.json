@@ -13,6 +13,7 @@
   },
   "scripts": {
     "build": "npm run build -w @voltquote/schema && npm run build -w @voltquote/pricing && npm run build -w @voltquote/sandbox && npm run build -w @voltquote/ai-matching && npm run build -w @voltquote/erp-connectors && npm run build -w @voltquote/web",
+    "start": "npm run start -w @voltquote/web",
     "typecheck": "npm run build -w @voltquote/schema && npm run build -w @voltquote/pricing && npm run build -w @voltquote/sandbox && npm run build -w @voltquote/ai-matching && npm run build -w @voltquote/erp-connectors && npm run typecheck --workspaces --if-present",
     "test": "npm run build -w @voltquote/schema && npm run build -w @voltquote/pricing && npm run build -w @voltquote/sandbox && npm run build -w @voltquote/ai-matching && npm run build -w @voltquote/erp-connectors && npm run test --workspaces --if-present && npm run test:go",
     "test:go": "cd agents/windows-sync-agent && go test ./... && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/voltquote-sync.exe ./cmd/voltquote-sync",
