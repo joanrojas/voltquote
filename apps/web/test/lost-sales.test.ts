@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { POST as lostRoute } from "../../../app/api/rfqs/[id]/lost/route";
 import { POST as sendRoute } from "../../../app/api/rfqs/[id]/send/route";
 import { GET as summaryRoute } from "../../../app/api/lost-sales/summary/route";
+import { createCustomer } from "../src/lib/customer-service";
 import { approveQuote, createRfq, getWorkspace, patchQuoteLine } from "../src/lib/quote-service";
 import { markQuoteWon } from "../src/lib/erp-order-export";
 import {
@@ -221,6 +222,38 @@ describe("lost-sale tracking", () => {
     const other = await getLostSalesSummary(tenantB());
     expect(other.total_lost_centavos).toBe(0);
     expect(getStore(TENANT_B_ID).lostSaleEvents).toEqual([]);
+  });
+
+  it("attributes lost-sale summaries to tenant directory buyers", async () => {
+    const tenant = await sandboxTenant();
+    const buyer = await createCustomer(tenant, {
+      commercial_name: "Constructora Sierra Madre",
+      commercial_terms: "CONTADO",
+      default_discount_pct: 4,
+    });
+    const created = await createRfq(
+      tenant,
+      { pasted_text: "3 pastillas QO de 20", customer_id: buyer.id },
+      `idem-buyer-${crypto.randomUUID()}`,
+    );
+    let version = created.quote.version;
+    for (const line of created.quote_lines) {
+      version = await clearLineGates(tenant, created.rfq.id, line, version);
+    }
+    const approved = await approveQuote(tenant, created.rfq.id, version, `approve-buyer-${crypto.randomUUID()}`);
+    await markQuoteSent(tenant, approved.rfq.id, `send-buyer-${crypto.randomUUID()}`);
+    const recorded = await recordLostSale(
+      tenant,
+      approved.rfq.id,
+      { scope: "QUOTE", reason: "PRECIO" },
+      `lost-buyer-${crypto.randomUUID()}`,
+    );
+    expect(recorded.event.buyer_key).toBe(buyer.erp_customer_id);
+    expect(recorded.event.buyer_name).toBe("Constructora Sierra Madre");
+    const summary = await getLostSalesSummary(tenant);
+    expect(summary.buyers.find((row) => row.buyer_key === buyer.erp_customer_id)?.buyer_name).toBe(
+      "Constructora Sierra Madre",
+    );
   });
 
   it("validates the lost API, requires Idempotency-Key, and fails closed in hosted mode", async () => {

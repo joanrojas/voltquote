@@ -7,6 +7,7 @@ import {
 import { D, money2 } from "@voltquote/pricing";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
+import { ensureSeededCustomers, resolveStoredCustomer } from "./customer-service";
 import { ensureSeededInbox } from "./quote-service";
 import { loadSandboxCatalog } from "./sandbox-data";
 import {
@@ -269,6 +270,7 @@ export async function recordLostSale(
 ): Promise<RecordLostSaleResult> {
   await hydrateStore(tenant.distributor_id);
   await ensureSeededInbox(tenant);
+  await ensureSeededCustomers(tenant);
   const route = `POST /api/rfqs/${rfqId}/lost`;
   const cached = readIdempotent(tenant.distributor_id, route, idempotency);
   if (cached) return cached as RecordLostSaleResult;
@@ -443,6 +445,7 @@ export async function recordLostSale(
 export async function getLostSalesSummary(tenant: TenantContext): Promise<LostSalesSummary> {
   await hydrateStore(tenant.distributor_id);
   await ensureSeededInbox(tenant);
+  await ensureSeededCustomers(tenant);
   const store = getStore(tenant.distributor_id);
   const events = (await readLostSaleEvents(tenant.distributor_id)).filter(
     (event) => event.distributor_id === tenant.distributor_id,
@@ -509,6 +512,13 @@ async function buyerFromStored(stored: StoredRfq): Promise<{ buyer_key: string; 
   const key = stored.rfq.customer_id?.trim() || "MOSTRADOR";
   if (!stored.rfq.customer_id) {
     return { buyer_key: "MOSTRADOR", buyer_name: "Mostrador" };
+  }
+  const storedCustomer = resolveStoredCustomer(stored.rfq.distributor_id, stored.rfq.customer_id);
+  if (storedCustomer) {
+    return {
+      buyer_key: storedCustomer.erp_customer_id,
+      buyer_name: storedCustomer.commercial_name,
+    };
   }
   const catalog = await loadSandboxCatalog();
   const customer =
