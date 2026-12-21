@@ -128,7 +128,7 @@ function splitAddresses(value: string | string[] | undefined): string[] {
   return parts.map((part) => extractEmailAddress(part)).filter(Boolean);
 }
 
-function stripHtml(html: string): string {
+export function stripHtml(html: string): string {
   return html
     .replace(/<style[\s\S]*?<\/style>/gi, " ")
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
