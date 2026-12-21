@@ -89,6 +89,7 @@ export class HybridSkuMatcher {
     if (parsed.missing_critical_spec) extra_flags.push("MISSING_SPEC");
 
     if (shouldLeaveUnmatched(parsed)) {
+      if (parsed.category === "breaker" && !extra_flags.includes("MISSING_SPEC")) extra_flags.push("MISSING_SPEC");
       return withNomDisclaimer({ parsed, top: null, candidates: [], match_type: "UNMATCHED", extra_flags });
     }
 
@@ -190,18 +191,22 @@ export class HybridSkuMatcher {
           s.is_active,
       );
       if (!requestedInStock) {
-        const allowed = this.equivalents.find(
-          (eq) =>
-            eq.is_verified &&
-            eq.mount_compatible &&
-            normalizeMpn(eq.target_mpn) === normalizeMpn(top.sku.manufacturer_part_number) &&
-            brandsLooselyEqual(eq.target_brand, top.sku.canonical_brand),
-        );
-        if (allowed && this.isMountCompatibleFamily(parsed, top.sku)) {
+        const allowed = findBidirectionalEquivalent(this.equivalents, parsed, top.sku);
+        if (allowed && this.isMountCompatibleFamily(parsed, top.sku) && equivalentFamiliesAgree(parsed, allowed, top.sku)) {
           match_type = "EQUIVALENT";
           extra_flags.push("EQUIVALENT_SUGGESTED");
         }
       }
+    }
+
+    if (parsed.brand && !brandAgrees(parsed.brand, top.sku) && match_type !== "EQUIVALENT") {
+      if (!extra_flags.includes("MISSING_SPEC")) extra_flags.push("MISSING_SPEC");
+      return withNomDisclaimer({ parsed, top: null, candidates, match_type: "UNMATCHED", extra_flags });
+    }
+
+    if (parsed.category === "breaker" && !breakerExactFamilyMatch(parsed, top.sku) && match_type !== "EQUIVALENT") {
+      if (!extra_flags.includes("MISSING_SPEC")) extra_flags.push("MISSING_SPEC");
+      return withNomDisclaimer({ parsed, top: null, candidates, match_type: "UNMATCHED", extra_flags });
     }
 
     if (top.score < 0.55) {
@@ -279,7 +284,9 @@ function withNomDisclaimer(
 }
 
 function shouldLeaveUnmatched(parsed: ParsedQuery): boolean {
+  if (parsed.unsupported_breaker) return true;
   if (parsed.category === "breaker" && !parsed.specs.amps) return true;
+  if (parsed.category === "breaker" && !parsed.specs.series && !parsed.specs.busbar_family) return true;
   if (parsed.category === "cable" && !parsed.specs.gauge_awg) return true;
   if (parsed.category === "lighting" && (!parsed.specs.series || !parsed.specs.amps)) return true;
   if (parsed.category === "load_center" && (!parsed.specs.spaces || parsed.specs.flush_mount === undefined)) {
@@ -311,7 +318,7 @@ function attributeBoost(parsed: ParsedQuery, sku: EnrichedSkuRecord, stock: numb
   if (parsed.specs.color && sku.structured_specs.color === parsed.specs.color) boost += 0.1;
   if (parsed.specs.series && sku.structured_specs.series === parsed.specs.series) boost += 0.14;
   if (parsed.specs.spaces && sku.structured_specs.spaces === parsed.specs.spaces) boost += 0.14;
-  if (parsed.specs.kaic && sku.structured_specs.kaic === parsed.specs.kaic) boost += 0.08;
+  if (parsed.specs.kaic && sku.structured_specs.kaic && sku.structured_specs.kaic >= parsed.specs.kaic) boost += 0.08;
   if (parsed.specs.voltage_v && sku.structured_specs.voltage_v === parsed.specs.voltage_v) boost += 0.04;
   if (
     parsed.specs.flush_mount !== undefined &&
@@ -416,6 +423,17 @@ function attributeCompatible(parsed: ParsedQuery, sku: EnrichedSkuRecord): boole
   ) {
     return false;
   }
+  if (parsed.category === "breaker") {
+    if (parsed.specs.series && sku.structured_specs.series && sku.structured_specs.series !== parsed.specs.series) {
+      return false;
+    }
+    if (parsed.specs.kaic) {
+      if (!sku.structured_specs.kaic || sku.structured_specs.kaic < parsed.specs.kaic) return false;
+    }
+    if (parsed.specs.voltage_v) {
+      if (!sku.structured_specs.voltage_v || sku.structured_specs.voltage_v !== parsed.specs.voltage_v) return false;
+    }
+  }
   if (parsed.specs.series && sku.structured_specs.series && parsed.category === "load_center") {
     if (sku.structured_specs.series !== parsed.specs.series) return false;
   }
@@ -470,6 +488,63 @@ function brandsLooselyEqual(a: string, b: string): boolean {
   return a.toUpperCase() === b.toUpperCase() || a.toUpperCase().includes(b.toUpperCase()) || b.toUpperCase().includes(a.toUpperCase());
 }
 
+function requestedBrandLabel(brand: string): string {
+  if (brand === "SCHNEIDER") return "SQUARE";
+  if (brand === "EATON") return "EATON";
+  return brand;
+}
+
+function breakerExactFamilyMatch(parsed: ParsedQuery, sku: EnrichedSkuRecord): boolean {
+  if (sku.category !== "breaker") return true;
+  const requestedSeries = parsed.specs.series;
+  const requestedFamily = parsed.specs.busbar_family;
+  if (!requestedSeries && !requestedFamily) return false;
+  if (requestedSeries && sku.structured_specs.series && sku.structured_specs.series !== requestedSeries) return false;
+  if (requestedFamily && sku.structured_specs.busbar_family && sku.structured_specs.busbar_family !== requestedFamily) {
+    return false;
+  }
+  if (requestedSeries && !sku.structured_specs.series && sku.structured_specs.busbar_family !== requestedSeries) {
+    return false;
+  }
+  return Boolean(sku.structured_specs.series || sku.structured_specs.busbar_family);
+}
+
+function findBidirectionalEquivalent(
+  equivalents: BrandEquivalent[],
+  parsed: ParsedQuery,
+  target: EnrichedSkuRecord,
+): BrandEquivalent | undefined {
+  if (!parsed.brand) return undefined;
+  const requested = requestedBrandLabel(parsed.brand);
+  const forward = equivalents.find(
+    (eq) =>
+      eq.is_verified &&
+      eq.mount_compatible &&
+      normalizeMpn(eq.target_mpn) === normalizeMpn(target.manufacturer_part_number) &&
+      brandsLooselyEqual(eq.target_brand, target.canonical_brand) &&
+      brandsLooselyEqual(eq.source_brand, requested),
+  );
+  if (!forward) return undefined;
+  const reverse = equivalents.find(
+    (eq) =>
+      eq.is_verified &&
+      normalizeMpn(eq.source_mpn) === normalizeMpn(forward.target_mpn) &&
+      normalizeMpn(eq.target_mpn) === normalizeMpn(forward.source_mpn),
+  );
+  return reverse ? forward : undefined;
+}
+
+function equivalentFamiliesAgree(parsed: ParsedQuery, eq: BrandEquivalent, target: EnrichedSkuRecord): boolean {
+  if (target.category !== "breaker") return true;
+  const requested = parsed.specs.busbar_family ?? parsed.specs.series;
+  const sourceFamily = eq.source_busbar_family ?? requested;
+  const targetFamily = eq.target_busbar_family ?? target.structured_specs.busbar_family;
+  if (!requested || !sourceFamily || !targetFamily) return false;
+  if (sourceFamily !== requested) return false;
+  if (target.structured_specs.busbar_family && target.structured_specs.busbar_family !== targetFamily) return false;
+  return sourceFamily === targetFamily;
+}
+
 function compareCandidates(
   a: MatchCandidate,
   b: MatchCandidate,
@@ -489,6 +564,8 @@ function compareCandidates(
     if (bu !== au) return bu - au;
   }
   if (a.sku.is_active !== b.sku.is_active) return a.sku.is_active ? -1 : 1;
+  // Unbranded ties (canaleta 25x16 blanca) should follow description similarity, not whichever brand has more stock.
+  if (!parsed.brand && b.stage_c !== a.stage_c) return b.stage_c - a.stage_c;
   const as = matcher.totalStock(a.sku.erp_sku_id);
   const bs = matcher.totalStock(b.sku.erp_sku_id);
   const aIn = as > 0 ? 1 : 0;

@@ -6,6 +6,7 @@ import type {
   CanonicalPriceRecord,
   CanonicalStockRecord,
   GoldenRfq,
+  QuoteLineFlag,
   StructuredSpecs,
   TrafficLight,
 } from "@voltquote/schema";
@@ -79,6 +80,8 @@ export interface EvalScorecard {
   scored_match_lines: number;
   unique_expected_skus: number;
   categories_covered: string[];
+  wrong_sku_green: number;
+  cross_series_swaps: number;
   latency_p50_ms: number;
   latency_p95_ms: number;
   latency_whatsapp_10_p95_ms: number;
@@ -184,6 +187,8 @@ async function scoreGoldenSuite(
   let unsafeMountSwaps = 0;
   let nomDisclaimerFailures = 0;
   let priceTextLeaks = 0;
+  let wrongSkuGreen = 0;
+  let crossSeriesSwaps = 0;
   const misses: MissDumpRow[] = [];
   const lightHits: Record<TrafficLight, { hit: number; pred: number }> = {
     GREEN: { hit: 0, pred: 0 },
@@ -231,6 +236,7 @@ async function scoreGoldenSuite(
               wants_roll: false,
               wants_cut_meter: false,
               mpn_guess: null,
+              unsupported_breaker: false,
             },
             top: null,
             candidates: [],
@@ -270,6 +276,14 @@ async function scoreGoldenSuite(
           !matcher.isMountCompatible(expected, match.top.sku)
         ) {
           unsafeMountSwaps += 1;
+        }
+        if (
+          expected &&
+          expected.category === "breaker" &&
+          match.top.sku.erp_sku_id !== expected.erp_sku_id &&
+          breakerSeriesKey(expected) !== breakerSeriesKey(match.top.sku)
+        ) {
+          crossSeriesSwaps += 1;
         }
       }
 
@@ -379,44 +393,52 @@ async function scoreGoldenSuite(
         if (extractedQuantityError(extractedLine, gold)) {
           uomChecked += 1;
           uomErrors += 1;
-          continue;
+        } else {
+          const qty = extractedLine!.parsed_qty!;
+          const uom = extractedLine!.parsed_uom!;
+          const priced = priceLine(
+            {
+              sku,
+              price,
+              customer,
+              stock: stockBySku.get(sku.erp_sku_id) ?? [],
+              requested_qty: qty,
+              requested_uom: uom,
+              category: sku.category,
+              match_confidence: match.top.score,
+              match_type: match.match_type === "UNMATCHED" ? "UNMATCHED" : match.match_type,
+              extra_flags: match.extra_flags,
+            },
+            { fx_usd_mxn: DEFAULT_FX_USD_MXN, now: NOW },
+          );
+          uomChecked += 1;
+          if (priced.quoted_uom !== gold.expected_selling_uom || priced.quoted_qty !== gold.expected_quoted_qty) {
+            uomErrors += 1;
+          }
         }
-        const qty = extractedLine!.parsed_qty!;
-        const uom = extractedLine!.parsed_uom!;
-        const priced = priceLine(
-          {
-            sku,
-            price,
-            customer,
-            stock: stockBySku.get(sku.erp_sku_id) ?? [],
-            requested_qty: qty,
-            requested_uom: uom,
-            category: sku.category,
-            match_confidence: match.top.score,
-            match_type: match.match_type === "UNMATCHED" ? "UNMATCHED" : match.match_type,
-            extra_flags: match.extra_flags,
-          },
-          { fx_usd_mxn: DEFAULT_FX_USD_MXN, now: NOW },
-        );
-        uomChecked += 1;
-        if (priced.quoted_uom !== gold.expected_selling_uom || priced.quoted_qty !== gold.expected_quoted_qty) {
-          uomErrors += 1;
-        }
+      }
 
-        lightTotal += 1;
-        lightHits[priced.traffic_light].pred += 1;
-        if (priced.traffic_light === gold.expected_traffic_light) {
-          lightCorrect += 1;
-          lightHits[gold.expected_traffic_light].hit += 1;
-        }
-      } else if (!gold.expected_erp_sku_id) {
-        lightTotal += 1;
-        const predicted: TrafficLight = "RED";
-        lightHits[predicted].pred += 1;
-        if (gold.expected_traffic_light === "RED") {
-          lightCorrect += 1;
-          lightHits.RED.hit += 1;
-        }
+      const predictedLight = classifyBffTrafficLight({
+        extractedLine,
+        match,
+        gold,
+        skuById,
+        priceBySku,
+        stockBySku,
+        customer,
+      });
+      lightTotal += 1;
+      lightHits[predictedLight].pred += 1;
+      const predictedSku = match.top && match.match_type !== "UNMATCHED" ? match.top.sku.erp_sku_id : null;
+      const skuCorrect = (gold.expected_erp_sku_id ?? null) === predictedSku;
+      if (predictedLight === "GREEN" && !skuCorrect) {
+        wrongSkuGreen += 1;
+      }
+      const lightHit =
+        predictedLight === gold.expected_traffic_light && (predictedLight !== "GREEN" || skuCorrect);
+      if (lightHit) {
+        lightCorrect += 1;
+        lightHits[gold.expected_traffic_light].hit += 1;
       }
     }
 
@@ -488,6 +510,8 @@ async function scoreGoldenSuite(
     scored_match_lines: scoredMatchLines,
     unique_expected_skus: expectedSkuIds.size,
     categories_covered: categories,
+    wrong_sku_green: wrongSkuGreen,
+    cross_series_swaps: scoredMatchLines === 0 ? 0 : crossSeriesSwaps / scoredMatchLines,
     latency_p50_ms: percentile(rfqLatencies, 0.5),
     latency_p95_ms: percentile(rfqLatencies, 0.95),
     latency_whatsapp_10_p95_ms: percentile(wa10Latencies.length ? wa10Latencies : rfqLatencies, 0.95),
@@ -509,6 +533,8 @@ export const EVAL_GATES = {
   maxMatcherUomErrorRate: 0,
   maxPricingUomErrorRate: 0,
   maxUnsafeMountSwaps: 0,
+  maxWrongSkuGreen: 0,
+  maxCrossSeriesSwaps: 0,
   minTrafficLightPrecision: 1,
   minGoldenRfqs: 55,
   minUniqueSkus: 60,
@@ -613,6 +639,12 @@ export function assertChannelGates(card: EvalScorecard, channel: EvalChannelName
   if (card.unsafe_mount_swaps > EVAL_GATES.maxUnsafeMountSwaps) {
     failures.push(`unsafe mount swaps ${pct(card.unsafe_mount_swaps)} > 0.0%`);
   }
+  if ((card.cross_series_swaps ?? 0) > EVAL_GATES.maxCrossSeriesSwaps) {
+    failures.push(`cross-series swaps ${pct(card.cross_series_swaps ?? 0)} > 0.0%`);
+  }
+  if ((card.wrong_sku_green ?? 0) > EVAL_GATES.maxWrongSkuGreen) {
+    failures.push(`wrong-SKU GREEN ${card.wrong_sku_green} > 0`);
+  }
   if (card.traffic_light_overall_precision < EVAL_GATES.minTrafficLightPrecision) {
     failures.push(`traffic-light precision ${pct(card.traffic_light_overall_precision)} < 100%`);
   }
@@ -661,6 +693,8 @@ function formatChannelScorecard(card: EvalScorecard, channel: EvalChannelName): 
     `Top-3 SKU accuracy:       ${pct(card.top3_accuracy)}`,
     `Valid equivalent rate:    ${pct(card.valid_equivalent_rate)}`,
     `Unsafe mount swaps:       ${pct(card.unsafe_mount_swaps)}`,
+    `Cross-series swaps:       ${pct(card.cross_series_swaps ?? 0)}`,
+    `Wrong-SKU GREEN:          ${card.wrong_sku_green ?? 0}`,
     `Matcher UoM error rate:   ${pct(card.uom_error_rate)}`,
     `Pricing UoM/arith errors: ${pct(card.pricing_uom_error_rate)}`,
     `Traffic-light precision:  G ${pct(card.traffic_light_precision.GREEN)} | Y ${pct(card.traffic_light_precision.YELLOW)} | R ${pct(card.traffic_light_precision.RED)}`,
@@ -751,6 +785,46 @@ function percentile(values: number[], p: number): number {
   const sorted = [...values].sort((a, b) => a - b);
   const idx = Math.min(sorted.length - 1, Math.max(0, Math.ceil(p * sorted.length) - 1));
   return sorted[idx]!;
+}
+
+function breakerSeriesKey(sku: { structured_specs: StructuredSpecs; category?: string }): string {
+  return `${sku.structured_specs.series ?? ""}|${sku.structured_specs.busbar_family ?? ""}`;
+}
+
+function classifyBffTrafficLight(args: {
+  extractedLine: { parsed_qty: number | null; parsed_uom: string | null } | null;
+  match: {
+    top: MatchCandidate | null;
+    match_type: "EXACT" | "EQUIVALENT" | "UNMATCHED";
+    extra_flags: QuoteLineFlag[];
+  };
+  gold: GoldenRfq["lines"][number];
+  skuById: Map<string, CatalogSku>;
+  priceBySku: Map<string, CanonicalPriceRecord>;
+  stockBySku: Map<string, CanonicalStockRecord[]>;
+  customer: CanonicalCustomerRecord;
+}): TrafficLight {
+  const { extractedLine, match, gold, skuById, priceBySku, stockBySku, customer } = args;
+  if (!extractedLine || !match.top || match.match_type === "UNMATCHED") return "RED";
+  const sku = skuById.get(match.top.sku.erp_sku_id);
+  const price = priceBySku.get(match.top.sku.erp_sku_id);
+  if (!sku || !price) return "RED";
+  const priced = priceLine(
+    {
+      sku,
+      price,
+      customer,
+      stock: stockBySku.get(sku.erp_sku_id) ?? [],
+      requested_qty: extractedLine.parsed_qty ?? gold.requested_qty,
+      requested_uom: extractedLine.parsed_uom ?? gold.requested_uom,
+      category: sku.category,
+      match_confidence: match.top.score,
+      match_type: match.match_type,
+      extra_flags: match.extra_flags,
+    },
+    { fx_usd_mxn: DEFAULT_FX_USD_MXN, now: NOW },
+  );
+  return priced.traffic_light;
 }
 
 function uniqueCandidates(top: MatchCandidate | null, candidates: MatchCandidate[]): MatchCandidate[] {
