@@ -1,0 +1,266 @@
+"use client";
+
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
+import { api } from "@/lib/api-client";
+import type { CustomerView } from "@/lib/types";
+import { ActionButton } from "@/components/ui/action-button";
+import { AlertBanner, InlineNotice } from "@/components/ui/feedback";
+
+export interface IntakeCreatePayload {
+  golden_rfq_id?: string;
+  pasted_text?: string;
+  files?: File[];
+  customer_id?: string;
+  project_name?: string;
+}
+
+export function IntakePanel({
+  customers,
+  customersError,
+  creating,
+  createError,
+  notice,
+  goldenOptions,
+  onCreate,
+  onNotice,
+}: {
+  customers: CustomerView[];
+  customersError?: string | null;
+  creating: boolean;
+  createError?: string | null;
+  notice?: string | null;
+  goldenOptions: Array<{ id: string; title: string }>;
+  onCreate: (payload: IntakeCreatePayload) => void;
+  onNotice: (message: string) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [paste, setPaste] = useState("");
+  const [dragOver, setDragOver] = useState(false);
+  const [goldenId, setGoldenId] = useState("GOLD-TRAP-01");
+  const [customerId, setCustomerId] = useState("");
+  const [projectName, setProjectName] = useState("");
+  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickName, setQuickName] = useState("");
+  const [quickRfc, setQuickRfc] = useState("");
+  const [quickTerms, setQuickTerms] = useState("CONTADO");
+  const [quickDiscount, setQuickDiscount] = useState("4");
+  const [quickContact, setQuickContact] = useState("");
+  const [quickPhone, setQuickPhone] = useState("");
+
+  const createCustomer = useMutation({
+    mutationFn: () =>
+      api<CustomerView>("/api/customers", {
+        method: "POST",
+        body: JSON.stringify({
+          commercial_name: quickName,
+          rfc: quickRfc || null,
+          commercial_terms: quickTerms,
+          default_discount_pct: Number(quickDiscount),
+          contact_name: quickContact || null,
+          whatsapp_phone: quickPhone || null,
+        }),
+      }),
+    onSuccess: async (created) => {
+      setCustomerId(created.id);
+      setQuickOpen(false);
+      setQuickName("");
+      onNotice(`Comprador ${created.commercial_name} creado`);
+      await queryClient.invalidateQueries({ queryKey: ["customers"] });
+    },
+    onError: (error: Error) => {
+      onNotice(error.message || "No se pudo crear el comprador");
+    },
+  });
+
+  function submitFiles(files: File[]) {
+    onCreate({
+      files,
+      customer_id: customerId || undefined,
+      project_name: projectName.trim() || undefined,
+    });
+  }
+
+  return (
+    <aside className="min-w-0 space-y-4" data-testid="intake-panel">
+      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Nueva cotización</h2>
+        <p className="mt-1 text-sm text-slate-600">
+          Arrastra Excel .xlsx o CSV (máx. 4 MB) o pega un chat de WhatsApp / correo. PDF, imágenes y .xls aún no se
+          extraen aquí.
+        </p>
+        <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="intake-customer">
+          Comprador de la nueva RFQ
+        </label>
+        <select
+          id="intake-customer"
+          className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"
+          value={customerId}
+          onChange={(e) => setCustomerId(e.target.value)}
+        >
+          <option value="">Cliente predeterminado del sandbox</option>
+          {customers.map((customer) => (
+            <option key={customer.id} value={customer.id}>
+              {customer.commercial_name}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="mt-2 text-sm text-copper-700 underline"
+          onClick={() => setQuickOpen((open) => !open)}
+        >
+          {quickOpen ? "Cerrar alta rápida" : "Alta rápida de comprador"}
+        </button>
+        {quickOpen ? (
+          <div className="mt-2 space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2">
+            <input
+              className="w-full rounded border px-2 py-1 text-sm"
+              placeholder="Nombre comercial"
+              value={quickName}
+              onChange={(e) => setQuickName(e.target.value)}
+            />
+            <input
+              className="w-full rounded border px-2 py-1 text-sm"
+              placeholder="RFC (opcional)"
+              value={quickRfc}
+              onChange={(e) => setQuickRfc(e.target.value)}
+            />
+            <select
+              className="w-full rounded border px-2 py-1 text-sm"
+              value={quickTerms}
+              onChange={(e) => setQuickTerms(e.target.value)}
+            >
+              <option value="CONTADO">Contado</option>
+              <option value="CREDITO_15D">Crédito 15 días</option>
+              <option value="CREDITO_30D">Crédito 30 días</option>
+              <option value="EN_REVISION">En revisión</option>
+            </select>
+            <input
+              className="w-full rounded border px-2 py-1 text-sm"
+              placeholder="Descuento predeterminado %"
+              value={quickDiscount}
+              onChange={(e) => setQuickDiscount(e.target.value)}
+            />
+            <input
+              className="w-full rounded border px-2 py-1 text-sm"
+              placeholder="Contacto (opcional)"
+              value={quickContact}
+              onChange={(e) => setQuickContact(e.target.value)}
+            />
+            <input
+              className="w-full rounded border px-2 py-1 text-sm"
+              placeholder="WhatsApp (opcional)"
+              value={quickPhone}
+              onChange={(e) => setQuickPhone(e.target.value)}
+            />
+            <ActionButton
+              className="w-full"
+              disabled={!quickName.trim()}
+              busy={createCustomer.isPending}
+              busyLabel="Guardando comprador…"
+              onClick={() => createCustomer.mutate()}
+            >
+              Guardar comprador
+            </ActionButton>
+            {createCustomer.error ? (
+              <p className="text-xs text-rose-700">{(createCustomer.error as Error).message}</p>
+            ) : null}
+          </div>
+        ) : null}
+        <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="intake-project">
+          Obra / Proyecto
+        </label>
+        <input
+          id="intake-project"
+          className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"
+          placeholder="Ej. Nave Apodaca etapa 2"
+          value={projectName}
+          onChange={(e) => setProjectName(e.target.value)}
+        />
+        <label
+          className={`mt-3 flex h-28 cursor-pointer items-center justify-center rounded-lg border-2 border-dashed text-sm ${
+            dragOver ? "border-orange-500 bg-orange-50" : "border-slate-300 bg-slate-50"
+          }`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragOver(true);
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOver(false);
+            const files = [...e.dataTransfer.files];
+            if (files.length) submitFiles(files);
+          }}
+        >
+          <input
+            type="file"
+            className="hidden"
+            multiple
+            accept=".xlsx,.csv"
+            onChange={(e) => {
+              const files = [...(e.target.files ?? [])];
+              if (files.length) submitFiles(files);
+            }}
+          />
+          Soltar archivos o hacer clic
+        </label>
+        <textarea
+          className="mt-3 h-28 w-full rounded-lg border border-slate-300 p-2 text-sm"
+          placeholder="Pega aquí el BOM o el mensaje del cliente…"
+          value={paste}
+          onChange={(e) => setPaste(e.target.value)}
+        />
+        <ActionButton
+          className="mt-2 w-full"
+          disabled={!paste.trim()}
+          busy={creating}
+          busyLabel="Creando cotización…"
+          onClick={() =>
+            onCreate({
+              pasted_text: paste,
+              customer_id: customerId || undefined,
+              project_name: projectName.trim() || undefined,
+            })
+          }
+        >
+          Crear desde texto
+        </ActionButton>
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
+        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Golden RFQ Sandbox</h2>
+        <select
+          className="mt-3 w-full rounded-lg border border-slate-300 p-2 text-sm"
+          value={goldenId}
+          onChange={(e) => setGoldenId(e.target.value)}
+        >
+          {goldenOptions.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.id} · {item.title}
+            </option>
+          ))}
+        </select>
+        <ActionButton
+          variant="copper"
+          className="mt-2 w-full"
+          busy={creating}
+          busyLabel="Cargando Golden RFQ…"
+          onClick={() =>
+            onCreate({
+              golden_rfq_id: goldenId,
+              customer_id: customerId || undefined,
+              project_name: projectName.trim() || undefined,
+            })
+          }
+        >
+          Cargar Golden RFQ
+        </ActionButton>
+      </section>
+      {notice ? <InlineNotice>{notice}</InlineNotice> : null}
+      {createError ? <AlertBanner>{createError}</AlertBanner> : null}
+      {customersError ? <AlertBanner>{customersError}</AlertBanner> : null}
+    </aside>
+  );
+}

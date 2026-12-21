@@ -1,0 +1,346 @@
+"use client";
+
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { ExamplePicker, type DemoExample } from "@/components/demo/example-picker";
+import { IntakePanel, type IntakeCreatePayload } from "@/components/inbox/intake-panel";
+import { ActionButton } from "@/components/ui/action-button";
+import { AlertBanner, EmptyState } from "@/components/ui/feedback";
+import { MoneyCell } from "@/components/ui/money-cell";
+import { TableSkeleton } from "@/components/ui/skeleton";
+import { StatusBadge, quoteStatusTone } from "@/components/ui/status-badge";
+import { api, newIdempotencyKey } from "@/lib/api-client";
+import { inboxItemHasExceptions } from "@/lib/exception-review";
+import { copperTtlLabel } from "@/lib/money";
+import type { CustomerView, RfqListItem, RfqWorkspaceResponse } from "@/lib/types";
+import { CLIENT_UPLOAD_GUARD_BYTES, UNSUPPORTED_RFQ_UPLOAD_MESSAGE } from "@/lib/upload-limits";
+
+interface GoldenItem {
+  id: string;
+  title: string;
+  channel: string;
+  source_kind: string;
+  line_count: number;
+}
+
+const STATUS_FILTERS = [
+  ["", "Cualquier estado"],
+  ["DRAFT", "Borrador"],
+  ["APPROVED", "Aprobada"],
+  ["SENT", "Enviada"],
+  ["WON", "Ganada"],
+  ["LOST", "Perdida"],
+] as const;
+
+const STATUS_LABEL: Record<string, string> = {
+  DRAFT: "Borrador",
+  APPROVED: "Aprobada",
+  SENT: "Enviada",
+  WON: "Ganada",
+  LOST: "Perdida",
+};
+
+export const INBOX_SLA_MINUTES = 3;
+
+export function slaSnapshot(receivedAt: string, now = Date.now()) {
+  const elapsedMs = Math.max(0, now - new Date(receivedAt).getTime());
+  const elapsedMin = elapsedMs / 60000;
+  const remaining = INBOX_SLA_MINUTES - elapsedMin;
+  if (remaining > 1) {
+    return { tone: "sla-ok" as const, label: `SLA ${Math.ceil(remaining)} min`, breached: false, elapsedMin };
+  }
+  if (remaining > 0) {
+    return { tone: "sla-warn" as const, label: "SLA < 1 min", breached: false, elapsedMin };
+  }
+  const overdue = Math.max(1, Math.round(elapsedMin - INBOX_SLA_MINUTES));
+  return {
+    tone: "sla-breach" as const,
+    label: `SLA 3 min vencido · ${overdue} min`,
+    breached: true,
+    elapsedMin,
+  };
+}
+
+function exceptionScore(item: RfqListItem): number {
+  return item.traffic.red * 100 + item.traffic.yellow * 10 + item.traffic.por_cotizar;
+}
+
+export function prioritizeInbox(items: RfqListItem[], now = Date.now()): RfqListItem[] {
+  return [...items].sort((a, b) => {
+    const slaA = slaSnapshot(a.rfq.received_at, now);
+    const slaB = slaSnapshot(b.rfq.received_at, now);
+    if (slaA.breached !== slaB.breached) return slaA.breached ? -1 : 1;
+    const scoreDiff = exceptionScore(b) - exceptionScore(a);
+    if (scoreDiff !== 0) return scoreDiff;
+    return new Date(a.rfq.received_at).getTime() - new Date(b.rfq.received_at).getTime();
+  });
+}
+
+export function QuoteQueue() {
+  const queryClient = useQueryClient();
+  const [notice, setNotice] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState("");
+  const [inboxView, setInboxView] = useState<"exceptions" | "all">("exceptions");
+  const [buyerFilter, setBuyerFilter] = useState("");
+  const [obraQuery, setObraQuery] = useState("");
+
+  const customers = useQuery({
+    queryKey: ["customers"],
+    queryFn: () => api<{ items: CustomerView[] }>("/api/customers"),
+  });
+
+  const inboxParams = useMemo(() => {
+    const params = new URLSearchParams();
+    if (statusFilter) params.set("quote_status", statusFilter);
+    if (buyerFilter) params.set("customer_id", buyerFilter);
+    if (obraQuery.trim()) params.set("project", obraQuery.trim());
+    const qs = params.toString();
+    return qs ? `/api/rfqs?${qs}` : "/api/rfqs";
+  }, [buyerFilter, obraQuery, statusFilter]);
+
+  const inbox = useQuery({
+    queryKey: ["rfqs", statusFilter, buyerFilter, obraQuery],
+    queryFn: () => api<{ items: RfqListItem[] }>(inboxParams),
+  });
+  const goldens = useQuery({
+    queryKey: ["golden"],
+    queryFn: () => api<{ items: GoldenItem[] }>("/api/sandbox/golden"),
+  });
+
+  const create = useMutation({
+    mutationFn: async (payload: IntakeCreatePayload) => {
+      if (payload.files?.length) {
+        const unsupported = payload.files.find((file) => !/\.(xlsx|csv)$/i.test(file.name));
+        if (unsupported) {
+          throw new Error(UNSUPPORTED_RFQ_UPLOAD_MESSAGE);
+        }
+        const oversized = payload.files.find((file) => file.size > CLIENT_UPLOAD_GUARD_BYTES);
+        if (oversized) {
+          throw new Error(
+            `El archivo ${oversized.name} supera 4 MB. Reduce el Excel/CSV o pega el texto; el servidor acepta hasta 5 MB.`,
+          );
+        }
+        const form = new FormData();
+        payload.files.forEach((file) => form.append("files", file));
+        if (payload.pasted_text) form.append("pasted_text", payload.pasted_text);
+        if (payload.customer_id) form.append("customer_id", payload.customer_id);
+        if (payload.project_name) form.append("project_name", payload.project_name);
+        return api<RfqWorkspaceResponse>("/api/rfqs", {
+          method: "POST",
+          headers: { "Idempotency-Key": newIdempotencyKey() },
+          body: form,
+        });
+      }
+      return api<RfqWorkspaceResponse>("/api/rfqs", {
+        method: "POST",
+        headers: { "Idempotency-Key": newIdempotencyKey() },
+        body: JSON.stringify({
+          golden_rfq_id: payload.golden_rfq_id,
+          pasted_text: payload.pasted_text,
+          customer_id: payload.customer_id,
+          project_name: payload.project_name,
+        }),
+      });
+    },
+    onSuccess: async (workspace) => {
+      setNotice(`RFQ ${workspace.quote.folio} creada`);
+      await queryClient.invalidateQueries({ queryKey: ["rfqs"] });
+      window.location.href = `/rfqs/${workspace.rfq.id}`;
+    },
+    onError: (error: Error) => {
+      setNotice(error.message || "No se pudo crear la RFQ");
+    },
+  });
+
+  const items = inbox.data?.items ?? [];
+  const visibleItems = useMemo(() => {
+    const filtered = inboxView === "all" ? items : items.filter((item) => inboxItemHasExceptions(item.traffic));
+    return prioritizeInbox(filtered);
+  }, [inboxView, items]);
+  const counts = useMemo(
+    () => ({
+      total: visibleItems.length,
+      review: visibleItems.filter((i) => i.quote_status === "DRAFT").length,
+      hidden: items.length - visibleItems.length,
+    }),
+    [items.length, visibleItems],
+  );
+
+  function loadExample(example: DemoExample) {
+    create.mutate({
+      pasted_text: example.pastedText,
+      project_name: example.projectName,
+    });
+  }
+
+  return (
+    <main className="mx-auto grid w-full max-w-[1600px] gap-4 overflow-x-hidden px-4 py-5 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <IntakePanel
+        customers={customers.data?.items ?? []}
+        customersError={customers.error ? (customers.error as Error).message : null}
+        creating={create.isPending}
+        createError={create.error ? (create.error as Error).message : null}
+        notice={notice}
+        goldenOptions={goldens.data?.items ?? []}
+        onCreate={(payload) => create.mutate(payload)}
+        onNotice={setNotice}
+      />
+
+      <section className="min-w-0 rounded-xl border border-slate-200 bg-white shadow-panel" data-testid="quote-queue">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
+          <div>
+            <h2 className="text-lg font-semibold">Bandeja de RFQs</h2>
+            <p className="text-sm text-slate-500">
+              {counts.total} {counts.total === 1 ? "solicitud" : "solicitudes"} · {counts.review} en borrador
+              {inboxView === "exceptions" ? " · solo excepciones (Rojo, Amarillo, Por Cotizar)" : ""}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <ExamplePicker disabled={create.isPending} busy={create.isPending} onPick={loadExample} />
+            <Link href="/clientes" className="text-sm text-copper-700 underline">
+              Directorio de compradores
+            </Link>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2 border-b border-slate-100 px-4 py-3 text-xs">
+          <ActionButton
+            variant={inboxView === "exceptions" ? "primary" : "secondary"}
+            className="px-2 py-1 text-xs"
+            onClick={() => setInboxView("exceptions")}
+          >
+            Excepciones
+          </ActionButton>
+          <ActionButton
+            variant={inboxView === "all" ? "primary" : "secondary"}
+            className="px-2 py-1 text-xs"
+            onClick={() => setInboxView("all")}
+          >
+            Todos
+          </ActionButton>
+          {STATUS_FILTERS.map(([value, label]) => (
+            <ActionButton
+              key={label}
+              variant={statusFilter === value ? "primary" : "secondary"}
+              className="px-2 py-1 text-xs"
+              onClick={() => setStatusFilter(value)}
+            >
+              {label}
+            </ActionButton>
+          ))}
+          <select
+            className="rounded border border-slate-300 px-2 py-1"
+            value={buyerFilter}
+            onChange={(e) => setBuyerFilter(e.target.value)}
+            aria-label="Comprador"
+          >
+            <option value="">Comprador: todos</option>
+            {(customers.data?.items ?? []).map((customer) => (
+              <option key={customer.id} value={customer.id}>
+                {customer.commercial_name}
+              </option>
+            ))}
+          </select>
+          <input
+            className="min-w-[180px] flex-1 rounded border border-slate-300 px-2 py-1"
+            placeholder="Buscar Obra / Proyecto"
+            value={obraQuery}
+            onChange={(e) => setObraQuery(e.target.value)}
+          />
+        </div>
+        {inbox.error ? (
+          <div className="px-4 py-3">
+            <AlertBanner>{(inbox.error as Error).message}</AlertBanner>
+          </div>
+        ) : null}
+        <div className="max-w-full overflow-x-auto">
+          {inbox.isLoading ? (
+            <TableSkeleton rows={6} columns={6} />
+          ) : (
+            <table className="min-w-[760px] w-full text-left text-sm" data-testid="quote-queue-table">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-3 py-2">Folio</th>
+                  <th className="px-3 py-2">Comprador</th>
+                  <th className="px-3 py-2">Obra</th>
+                  <th className="px-3 py-2">Total MXN</th>
+                  <th className="px-3 py-2">Semáforo</th>
+                  <th className="px-3 py-2">Estado</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleItems.length === 0 ? (
+                  <tr>
+                    <td className="px-3 py-6 text-slate-500" colSpan={6}>
+                      <EmptyState
+                        title={
+                          inboxView === "exceptions"
+                            ? "No hay RFQs con excepciones."
+                            : "No hay RFQs con esos filtros."
+                        }
+                        detail={
+                          inboxView === "exceptions"
+                            ? "Cambia a Todos para ver las cotizaciones en verde, o ajusta estado, comprador u obra."
+                            : "Cambia el estado, el comprador o la obra."
+                        }
+                      />
+                    </td>
+                  </tr>
+                ) : (
+                  visibleItems.map((item) => {
+                    const sla = slaSnapshot(item.rfq.received_at);
+                    return (
+                      <tr key={item.rfq.id} className="border-t border-slate-100 hover:bg-orange-50/40">
+                        <td className="px-3 py-2">
+                          <Link className="whitespace-nowrap font-mono text-xs text-copper-600 underline" href={`/rfqs/${item.rfq.id}`}>
+                            {item.folio}
+                          </Link>
+                          <div className="mt-1 text-[11px] text-slate-500">{item.line_count} líneas</div>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="font-medium">{item.customer_name}</div>
+                          {item.title && item.title !== item.project_name ? (
+                            <div className="text-xs text-slate-500">{item.title}</div>
+                          ) : null}
+                        </td>
+                        <td className="px-3 py-2 text-xs">{item.project_name ?? "—"}</td>
+                        <td className="px-3 py-2">
+                          <MoneyCell amount={item.estimated_total_mxn} />
+                          <div className="mt-1 text-[11px] text-slate-500">
+                            {item.copper_age_hours === null
+                              ? "Sin cobre"
+                              : copperTtlLabel(item.copper_age_hours, item.copper_ttl_hours)}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 text-xs">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <StatusBadge tone="red">{item.traffic.red}</StatusBadge>
+                            <StatusBadge tone="yellow">{item.traffic.yellow}</StatusBadge>
+                            <StatusBadge tone="green">{item.traffic.green}</StatusBadge>
+                            {item.traffic.por_cotizar > 0 ? (
+                              <StatusBadge tone="neutral">PC {item.traffic.por_cotizar}</StatusBadge>
+                            ) : null}
+                          </div>
+                          <div className="mt-1">
+                            <StatusBadge tone={sla.tone} title="SLA de primera respuesta: 3 minutos">
+                              {sla.label}
+                            </StatusBadge>
+                          </div>
+                        </td>
+                        <td className="px-3 py-2">
+                          <StatusBadge tone={quoteStatusTone(item.quote_status)}>
+                            {STATUS_LABEL[item.quote_status] ?? item.quote_status}
+                          </StatusBadge>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+    </main>
+  );
+}

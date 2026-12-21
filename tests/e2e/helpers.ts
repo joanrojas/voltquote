@@ -4,6 +4,7 @@ export async function waitForInbox(page: Page) {
   await page.goto("/");
   await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
   await page.getByText("Cargando sandbox").waitFor({ state: "hidden", timeout: 60_000 }).catch(() => undefined);
+  await page.getByTestId("quote-queue-table").waitFor({ timeout: 60_000 });
   await page.locator("table tbody tr").first().waitFor({ timeout: 60_000 });
 }
 
@@ -31,4 +32,14 @@ export async function apiJson<T>(
     ? ((await response.json()) as T)
     : ((await response.text()) as T);
   return { status: response.status(), body, headers };
+}
+
+export function collectUnauthorizedApiCalls(page: Page): string[] {
+  const unauthorized: string[] = [];
+  page.on("response", (response) => {
+    if (response.status() === 401 && /\/api\//.test(response.url())) {
+      unauthorized.push(`${response.request().method()} ${response.url()}`);
+    }
+  });
+  return unauthorized;
 }

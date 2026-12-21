@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { collectUnauthorizedApiCalls } from "./helpers";
 
 const accessCode = process.env.VOLTQUOTE_DEMO_ACCESS_CODE?.trim() || "hosted-e2e-access-code";
 
@@ -9,10 +10,14 @@ test.describe("Hosted Vercel demo entry", () => {
     page,
     request,
   }) => {
+    const unauthorized = collectUnauthorizedApiCalls(page);
     const home = await page.goto("/");
     expect(home?.status()).toBe(200);
     await expect(page.getByText("Sin sesión")).toBeVisible();
-    await expect(page.getByRole("link", { name: "Entrar a la demo" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Entrar a la demo" }).first()).toBeVisible();
+    await expect(page.getByTestId("inbox-signed-out")).toBeVisible();
+    await page.waitForTimeout(750);
+    expect(unauthorized, "signed-out home must not call authenticated APIs").toEqual([]);
 
     const rfqs = await request.get("/api/rfqs");
     expect(rfqs.status()).toBe(401);
