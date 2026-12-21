@@ -13,6 +13,9 @@ import {
   LostSaleEventSchema,
   LostSaleReasonSchema,
   RecordLostSaleRequestSchema,
+  ChannelRouteSchema,
+  InboundEventSchema,
+  InboundChannelSchema,
 } from "../src/index.js";
 
 describe("canonical Zod validators", () => {
@@ -259,5 +262,53 @@ describe("canonical Zod validators", () => {
         competitor_price_centavos: Number.MAX_SAFE_INTEGER + 1,
       }),
     ).toThrow();
+  });
+
+  it("accepts inbound channel routes and events and rejects unknown channels", () => {
+    expect(InboundChannelSchema.parse("email")).toBe("email");
+    expect(() => InboundChannelSchema.parse("EMAIL")).toThrow();
+    const route = ChannelRouteSchema.parse({
+      id: "route-1",
+      distributor_id: "d1",
+      channel: "whatsapp",
+      address_or_phone_id: "1234567890",
+      active: true,
+      created_at: "2026-12-21T08:00:00-06:00",
+      updated_at: "2026-12-21T08:00:00-06:00",
+    });
+    expect(route.address_or_phone_id).toBe("1234567890");
+    const event = InboundEventSchema.parse({
+      id: "evt-1",
+      distributor_id: "d1",
+      channel: "email",
+      external_message_id: "<rfq-1@contractor.mx>",
+      sender_handle: "compras@obra.mx",
+      subject: "Lista de materiales",
+      payload_jsonb: { provider: "postmark" },
+      status: "RECEIVED",
+      rfq_id: null,
+      received_at: "2026-12-21T08:00:00-06:00",
+      processed_at: null,
+      error_message: null,
+    });
+    expect(event.external_message_id).toBe("<rfq-1@contractor.mx>");
+    expect(() =>
+      ChannelRouteSchema.parse({
+        ...route,
+        address_or_phone_id: "   ",
+      }),
+    ).toThrow();
+    expect(() =>
+      ChannelRouteSchema.parse({
+        ...route,
+        address_or_phone_id: "ABC123",
+      }),
+    ).toThrow();
+    expect(
+      InboundEventSchema.parse({
+        ...event,
+        external_message_id: "  wamid.CASE  ",
+      }).external_message_id,
+    ).toBe("wamid.CASE");
   });
 });

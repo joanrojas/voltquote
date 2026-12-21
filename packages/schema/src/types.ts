@@ -91,6 +91,19 @@ export type UserRole = (typeof USER_ROLES)[number];
 export const RFQ_CHANNELS = ["WEB", "EMAIL", "WHATSAPP"] as const;
 export type RfqChannel = (typeof RFQ_CHANNELS)[number];
 
+/** Inbound webhook routing channels stored on channel_routes / inbound_events. */
+export const INBOUND_CHANNELS = ["email", "whatsapp"] as const;
+export type InboundChannel = (typeof INBOUND_CHANNELS)[number];
+
+export const INBOUND_EVENT_STATUSES = [
+  "RECEIVED",
+  "PROCESSING",
+  "PROCESSED",
+  "FAILED",
+  "IGNORED",
+] as const;
+export type InboundEventStatus = (typeof INBOUND_EVENT_STATUSES)[number];
+
 export const RFQ_STATUSES = [
   "NEW",
   "PARSING",
@@ -467,6 +480,40 @@ export interface LostSaleEvent {
   family: string | null;
   buyer_key: string;
   buyer_name: string;
+}
+
+/**
+ * Maps an inbound email alias or WhatsApp phone-number ID to a tenant.
+ * Unique on (channel, address_or_phone_id) so a route cannot belong to two distributors.
+ */
+export interface ChannelRoute {
+  id: string;
+  distributor_id: string;
+  channel: InboundChannel;
+  address_or_phone_id: string;
+  active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Normalized inbound webhook payload. Unique on
+ * (distributor_id, channel, external_message_id) so provider retries are idempotent.
+ * external_message_id is the email Message-ID or WhatsApp wamid (BACKLOG: provider_message_id).
+ */
+export interface InboundEvent {
+  id: string;
+  distributor_id: string;
+  channel: InboundChannel;
+  external_message_id: string;
+  sender_handle: string | null;
+  subject: string | null;
+  payload_jsonb: Record<string, unknown>;
+  status: InboundEventStatus;
+  rfq_id: string | null;
+  received_at: string;
+  processed_at: string | null;
+  error_message: string | null;
 }
 
 export interface AuditEvent {

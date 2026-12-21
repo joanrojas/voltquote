@@ -47,6 +47,8 @@ const rlsTables = [
   "ingest_chunk_receipt",
   "workspace_snapshot",
   "lost_sale_events",
+  "channel_routes",
+  "inbound_events",
 ];
 
 for (const table of rlsTables) {
