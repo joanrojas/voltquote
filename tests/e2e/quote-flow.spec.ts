@@ -256,6 +256,8 @@ test.describe("VoltQuote E2E quote flow", () => {
       mimeType: "application/pdf",
       buffer: Buffer.from("%PDF-1.4 fake"),
     });
-    await expect(page.getByRole("alert")).toHaveText("Por ahora aceptamos Excel .xlsx, CSV o texto pegado");
+    await expect(page.locator("p[role='alert']")).toHaveText(
+      "Por ahora aceptamos Excel .xlsx, CSV o texto pegado",
+    );
   });
 });
