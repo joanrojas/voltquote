@@ -1,6 +1,7 @@
 import type { SkuCategory, StructuredSpecs } from "@voltquote/schema";
 import { normalizeUom } from "@voltquote/pricing";
 import { normalizeMpn, normalizeText } from "./normalize.js";
+import { prepareElectricalQuery } from "./preprocess.js";
 
 export interface ParsedQuery {
   raw: string;
@@ -61,7 +62,8 @@ const COLOR_CODES: Record<string, string> = {
 };
 
 export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
-  const text = normalizeText(raw);
+  const prepared = prepareElectricalQuery(raw);
+  const text = normalizeText(prepared);
   const tokens = text.split(" ").filter(Boolean);
   const packUom = extractPackUom(text);
   const qtyUom = extractQtyUom(text, packUom);
@@ -89,8 +91,12 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   const ampMatch =
     text.match(/\b(\d{1,3})\s*A\b/) ||
     text.match(/\bDE\s+(\d{1,3})\b/) ||
-    text.match(/\b(\d{1,3})\s*AMP/);
+    text.match(/\b(\d{1,3})\s*AMP/) ||
+    text.match(/\b(?:QO|QOB|QP|BR|SH200)\s+(\d{1,3})\b/);
   if (!specs.amps && ampMatch) specs.amps = Number(ampMatch[1]);
+  const qoCompact = compact.match(/QO[B]?([123])(\d{2,3})/);
+  if (!specs.amps && qoCompact?.[2]) specs.amps = Number(qoCompact[2]);
+  if (!specs.poles && qoCompact?.[1]) specs.poles = Number(qoCompact[1]);
 
   const cal =
     text.match(/\b(?:CAL(?:IBRE)?\.?|AWG|#)\s*([0-9]{1,2}(?:\/0)?)\b/) ||
@@ -231,7 +237,7 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     if (/\bT8\b/.test(text) || /\bTUBO LED\b/.test(text)) specs.series = "LED-T8";
     if (/\bHIGH\s*BAY\b/.test(text) || /\bHB\b/.test(text) || /\bCAMPANA\b/.test(text)) specs.series = "LED-HB";
     if (/\bREFLECTORES?\b/.test(text) || /\bREF\b/.test(text)) specs.series = "LED-REF";
-    const watts = text.match(/\b(\d{2})\s*W\b/);
+    const watts = text.match(/\b(\d{2})\s*W(?:ATTS?)?\b/);
     if (watts) specs.amps = Number(watts[1]);
   }
   if (/\bLC1D\d+/.test(compact) || /\bTESYS\b/.test(text)) specs.series = specs.series ?? "TESYS-D";
@@ -268,7 +274,7 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     tokens,
     poles_unconfirmed,
     missing_critical_spec,
-    wants_roll: packUom === "RLL100" || /\b(ROLLO|ROLLOS|RLL)\b/.test(text),
+    wants_roll: packUom === "RLL100" || /\b(ROLLO|ROLLOS|RLLOS|RLLS|RLL)\b/.test(text),
     wants_cut_meter:
       packUom === "M" ||
       (/\b(METRO|METROS|MTS)\b/.test(text) &&
@@ -351,18 +357,24 @@ function extractQtyUom(text: string, packUom: string | null): { qty: number | nu
   // Roll/carrete counts must win over the 100 m pack length in phrases like
   // "3 rollos de 100 m"; otherwise the meter regex under-quotes by 3×.
   const rollWithPackLength = sanitized.match(
-    /\b(\d+(?:\.\d+)?)\s*(?:ROLLOS?|RLL)\s*(?:DE\s+)?100\s*(?:M|MTS|METROS?)?\b/,
+    /\b(\d+(?:\.\d+)?)\s*(?:ROLLOS?|RLLOS|RLLS|RLL)\s*(?:DE\s+)?100\s*(?:M|MTS|METROS?)?\b/,
   );
   if (rollWithPackLength) {
     return { qty: Number(rollWithPackLength[1]), uom: packUom ?? "RLL100" };
   }
+  const carreteWithPackLength = sanitized.match(
+    /\b(\d+(?:\.\d+)?)\s*(?:CARRETES?|CAR)\s*(?:DE\s+)?1000\s*(?:M|MTS|METROS?)?\b/,
+  );
+  if (carreteWithPackLength) {
+    return { qty: Number(carreteWithPackLength[1]), uom: packUom ?? "CAR1000" };
+  }
   const patterns: Array<{ re: RegExp; uom: string }> = [
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:ROLLOS?|RLL|RLL100)\b/, uom: "RLL100" },
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:CARRETES?|CAR1000)\b/, uom: "CAR1000" },
+    { re: /\b(\d+(?:\.\d+)?)\s*(?:ROLLOS?|RLLOS|RLLS|RLL|RLL100)\b/, uom: "RLL100" },
+    { re: /\b(\d+(?:\.\d+)?)\s*(?:CARRETES?|CAR|CAR1000)\b/, uom: "CAR1000" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:M|MTS|METROS?)\b/, uom: "M" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:TRAMOS?|TRM3M)\b/, uom: "TRM3M" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:CAJAS|CJA10)\b/, uom: "CJA10" },
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:PZA|PZAS|PIEZAS?|PZ)\b/, uom: "PZA" },
+    { re: /\b(\d+(?:\.\d+)?)\s*(?:PZA|PZAS|PZS|PIEZAS?|PZ)\b/, uom: "PZA" },
   ];
   for (const p of patterns) {
     const m = sanitized.match(p.re);

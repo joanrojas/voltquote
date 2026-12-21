@@ -3,6 +3,12 @@ import { readFileSync } from "node:fs";
 import type { RfqSourceRef } from "@voltquote/schema";
 import { parseMexicanElectricalQuery } from "./slang.js";
 import { normalizeMpn, stripAccents } from "./normalize.js";
+import {
+  looksLikeHeaderOrFooter,
+  splitHandwrittenTranscript,
+  splitVoiceTranscript,
+  stripPriceAnnotations,
+} from "./preprocess.js";
 
 export interface ExtractedLine {
   line_number: number;
@@ -53,14 +59,27 @@ interface ColumnMap {
 }
 
 export function extractWhatsAppLines(message: string): ExtractedLine[] {
+  return extractPreparedLines(message, (raw) => splitRfqProse(raw));
+}
+
+export function extractVoiceTranscriptLines(message: string): ExtractedLine[] {
+  const chunks = splitVoiceTranscript(message);
+  return linesFromChunks(chunks.length > 0 ? chunks : splitVoiceTranscript(message.replace(/,/g, "\n")));
+}
+
+export function extractHandwrittenPhotoLines(message: string): ExtractedLine[] {
+  return linesFromChunks(splitHandwrittenTranscript(message));
+}
+
+function extractPreparedLines(message: string, splitLine: (raw: string) => string[]): ExtractedLine[] {
   const lines: ExtractedLine[] = [];
   const rawLines = message.split(/\r?\n/);
   let n = 0;
   rawLines.forEach((raw, idx) => {
-    const chunks = splitRfqProse(raw);
+    const chunks = splitLine(raw);
     for (const chunk of chunks) {
-      const text = chunk.trim().replace(/[.;:]+$/g, "").trim();
-      if (!text || isChatFiller(text)) continue;
+      const text = stripPriceAnnotations(chunk).trim().replace(/[.;:]+$/g, "").trim();
+      if (!text || isChatFiller(text) || looksLikeHeaderOrFooter(text)) continue;
       n += 1;
       const parsed = parseMexicanElectricalQuery(text);
       lines.push({
@@ -74,6 +93,35 @@ export function extractWhatsAppLines(message: string): ExtractedLine[] {
         parsed_sku: null,
       });
     }
+  });
+  return lines;
+}
+
+function linesFromChunks(chunks: string[]): ExtractedLine[] {
+  const lines: ExtractedLine[] = [];
+  chunks.forEach((chunk, idx) => {
+    const text = stripPriceAnnotations(chunk).trim().replace(/[.;:]+$/g, "").trim();
+    if (!text || isChatFiller(text) || looksLikeHeaderOrFooter(text)) return;
+    if (
+      !/\d/.test(text) &&
+      !/\b(cable|pastilla|rollo|poliducto|conduit|contacto|fusible|gabinete|luminaria|qo|thw|codo|cople|tubo)\b/i.test(text)
+    ) {
+      return;
+    }
+    if (/\bdel\s+\d+\b/i.test(text) && /\b(?:no es calibre|tampoco)\b/i.test(text)) {
+      return;
+    }
+    const parsed = parseMexicanElectricalQuery(text);
+    lines.push({
+      line_number: lines.length + 1,
+      raw_text: text,
+      source_ref: { message_line: idx + 1 },
+      parsed_qty: parsed.qty,
+      parsed_uom: parsed.uom,
+      parsed_brand: parsed.brand,
+      parsed_mpn: explicitMpn(text, parsed.mpn_guess),
+      parsed_sku: null,
+    });
   });
   return lines;
 }
