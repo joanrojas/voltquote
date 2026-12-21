@@ -5,3 +5,4 @@ export * from "./equivalents.js";
 export * from "./generate.js";
 export * from "./golden.js";
 export * from "./golden-wa04.js";
+export * from "./channel-routes.js";

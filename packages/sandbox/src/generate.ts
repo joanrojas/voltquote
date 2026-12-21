@@ -11,6 +11,7 @@ import { generateBrandEquivalents } from "./equivalents.js";
 import { writeCatalogExcel } from "./excel.js";
 import { generateGoldenRfqs } from "./golden.js";
 import { generateWa04GoldenRfqs } from "./golden-wa04.js";
+import { demoChannelRoutes } from "./channel-routes.js";
 import { Rng, SANDBOX_SEED } from "./rng.js";
 
 export interface GenerateOptions {
@@ -52,6 +53,7 @@ export async function generateSandbox(options: GenerateOptions) {
   writeFileSync(join(outDir, "brand_equivalents.json"), JSON.stringify(equivalents, null, 2));
   writeFileSync(join(outDir, "golden_rfqs.json"), JSON.stringify(golden, null, 2));
   writeFileSync(join(outDir, "golden_rfqs_wa04.json"), JSON.stringify(wa04Golden, null, 2));
+  writeFileSync(join(outDir, "channel_routes.json"), JSON.stringify(demoChannelRoutes(), null, 2));
   writeFileSync(
     join(outDir, "manifest.json"),
     JSON.stringify(
