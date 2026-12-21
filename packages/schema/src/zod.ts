@@ -374,7 +374,7 @@ export const InboundEventSchema = z.object({
   id: z.string().min(1),
   distributor_id: z.string().min(1),
   channel: InboundChannelSchema,
-  external_message_id: z.string().trim().min(1),
+  provider_message_id: z.string().trim().min(1),
   sender_handle: z.string().nullable(),
   subject: z.string().nullable(),
   payload_jsonb: z.record(z.unknown()),

@@ -324,6 +324,53 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
     ).toBe("t\nt");
   });
 
+  it("renames inbound_events.external_message_id to provider_message_id and rolls 009 back", () => {
+    resetTestDatabase();
+    applyMigrations({ through: "008_inbound_channel_events.sql" });
+
+    expect(
+      query(`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_name = 'inbound_events' AND column_name = 'external_message_id';
+      `),
+    ).toBe("external_message_id");
+
+    const migrationSql = readFileSync(join(migrationsDir, "009_inbound_provider_message_id.sql"), "utf8");
+    query(`
+      BEGIN;
+      ${migrationSql}
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_name = 'inbound_events' AND column_name = 'provider_message_id';
+      ROLLBACK;
+    `);
+
+    expect(
+      query(`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_name = 'inbound_events' AND column_name = 'external_message_id';
+      `),
+    ).toBe("external_message_id");
+
+    applyMigrationFile("009_inbound_provider_message_id.sql");
+    expect(
+      query(`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_name = 'inbound_events' AND column_name = 'provider_message_id';
+      `),
+    ).toBe("provider_message_id");
+    expect(
+      query(`
+        SELECT indexname
+        FROM pg_indexes
+        WHERE tablename = 'inbound_events' AND indexname = 'inbound_events_provider_message_uidx';
+      `),
+    ).toBe("inbound_events_provider_message_uidx");
+  });
+
   it("isolates channel_routes and inbound_events by distributor_id under voltquote_app", () => {
     resetTestDatabase();
     applyMigrations();
@@ -335,14 +382,14 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
       tenantA,
       `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
        VALUES ('${tenantA}', 'email', 'cotizaciones+norte@inbound.voltquote.mx');
-       INSERT INTO inbound_events (distributor_id, channel, external_message_id, sender_handle, subject, payload_jsonb)
+       INSERT INTO inbound_events (distributor_id, channel, provider_message_id, sender_handle, subject, payload_jsonb)
        VALUES ('${tenantA}', 'email', '<msg-a@obra.mx>', 'compras@obra.mx', 'RFQ A', '{"ok":true}'::jsonb);`,
     );
     asAppLocal(
       tenantB,
       `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
        VALUES ('${tenantB}', 'whatsapp', '109876543210');
-       INSERT INTO inbound_events (distributor_id, channel, external_message_id, sender_handle, payload_jsonb)
+       INSERT INTO inbound_events (distributor_id, channel, provider_message_id, sender_handle, payload_jsonb)
        VALUES ('${tenantB}', 'whatsapp', 'wamid.tenant-b-1', '5218111111111', '{"ok":true}'::jsonb);`,
     );
 
@@ -350,8 +397,8 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
       "cotizaciones+norte@inbound.voltquote.mx",
     );
     expect(asAppLocal(tenantB, "SELECT address_or_phone_id FROM channel_routes;")).toBe("109876543210");
-    expect(asAppLocal(tenantA, "SELECT external_message_id FROM inbound_events;")).toBe("<msg-a@obra.mx>");
-    expect(asAppLocal(tenantB, "SELECT external_message_id FROM inbound_events;")).toBe("wamid.tenant-b-1");
+    expect(asAppLocal(tenantA, "SELECT provider_message_id FROM inbound_events;")).toBe("<msg-a@obra.mx>");
+    expect(asAppLocal(tenantB, "SELECT provider_message_id FROM inbound_events;")).toBe("wamid.tenant-b-1");
 
     expect(asAppLocal(tenantA, "SELECT count(*) FROM channel_routes WHERE distributor_id = '" + tenantB + "';")).toBe(
       "0",
@@ -370,7 +417,7 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
     expect(() =>
       asAppLocal(
         tenantA,
-        `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+        `INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
          VALUES ('${tenantB}', 'email', '<hack@obra.mx>', '{}'::jsonb);`,
       ),
     ).toThrow();
@@ -395,7 +442,7 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
       tenantA,
       `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
        VALUES ('${tenantA}', 'email', 'cotizaciones@inbound.voltquote.mx');
-       INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+       INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
        VALUES ('${tenantA}', 'email', '<unset-check@obra.mx>', '{}'::jsonb);`,
     );
 
@@ -412,7 +459,7 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
     expect(() =>
       asAppLocal(
         null,
-        `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+        `INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
          VALUES ('${tenantA}', 'email', '<denied@obra.mx>', '{}'::jsonb);`,
       ),
     ).toThrow();
@@ -421,7 +468,7 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
     expect(asAppLocal(tenantA, "SELECT count(*) FROM inbound_events;")).toBe("1");
   });
 
-  it("rejects duplicate inbound_events retries for the same distributor, channel, and external_message_id", () => {
+  it("rejects duplicate inbound_events retries for the same distributor, channel, and provider_message_id", () => {
     resetTestDatabase();
     applyMigrations();
 
@@ -431,14 +478,14 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
 
     asAppLocal(
       tenantA,
-      `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+      `INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
        VALUES ('${tenantA}', 'email', '${messageId}', '{"attempt":1}'::jsonb);`,
     );
 
     expect(() =>
       asAppLocal(
         tenantA,
-        `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+        `INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
          VALUES ('${tenantA}', 'email', '${messageId}', '{"attempt":2}'::jsonb);`,
       ),
     ).toThrow();
@@ -448,12 +495,12 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
 
     asAppLocal(
       tenantA,
-      `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+      `INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
        VALUES ('${tenantA}', 'whatsapp', '${messageId}', '{"attempt":1}'::jsonb);`,
     );
     asAppLocal(
       tenantB,
-      `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+      `INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
        VALUES ('${tenantB}', 'email', '${messageId}', '{"attempt":1}'::jsonb);`,
     );
     expect(asAppLocal(tenantA, "SELECT count(*) FROM inbound_events;")).toBe("2");
@@ -462,10 +509,10 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
     query(`
       DO $$
       BEGIN
-        INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+        INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
         VALUES ('${tenantA}', 'email', '<rollback@obra.mx>', '{"attempt":1}'::jsonb);
         BEGIN
-          INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+          INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
           VALUES ('${tenantA}', 'email', '<rollback@obra.mx>', '{"attempt":2}'::jsonb);
           RAISE EXCEPTION 'duplicate inbound retry should have failed';
         EXCEPTION
@@ -475,10 +522,10 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
       END $$;
     `);
     expect(
-      query(`SELECT count(*) FROM inbound_events WHERE external_message_id = '<rollback@obra.mx>';`),
+      query(`SELECT count(*) FROM inbound_events WHERE provider_message_id = '<rollback@obra.mx>';`),
     ).toBe("1");
     expect(
-      query(`SELECT payload_jsonb->>'attempt' FROM inbound_events WHERE external_message_id = '<rollback@obra.mx>';`),
+      query(`SELECT payload_jsonb->>'attempt' FROM inbound_events WHERE provider_message_id = '<rollback@obra.mx>';`),
     ).toBe("1");
   });
 
@@ -522,19 +569,19 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
     expect(() =>
       asAppLocal(
         tenantA,
-        `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+        `INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
          VALUES ('${tenantA}', 'email', ' <retry-ws@obra.mx> ', '{}'::jsonb);`,
       ),
     ).toThrow();
 
     asAppLocal(
       tenantA,
-      `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+      `INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
        VALUES ('${tenantA}', 'whatsapp', 'wamid.CASE', '{}'::jsonb);`,
     );
     asAppLocal(
       tenantA,
-      `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+      `INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
        VALUES ('${tenantA}', 'whatsapp', 'wamid.case', '{}'::jsonb);`,
     );
 
@@ -554,7 +601,7 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
       tenantA,
       `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
        VALUES ('${tenantA}', 'email', 'cotizaciones@inbound.voltquote.mx');
-       INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+       INSERT INTO inbound_events (distributor_id, channel, provider_message_id, payload_jsonb)
        VALUES ('${tenantA}', 'email', '<keep@obra.mx>', '{}'::jsonb);`,
     );
 

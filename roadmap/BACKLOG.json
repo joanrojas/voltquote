@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-21T11:38:34Z"
+    "updated_at": "2026-12-21T15:20:00Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -460,7 +460,7 @@
       "depends_on": ["W2-UX"],
       "gates": [],
       "status": "todo",
-      "pr_url": "https://github.com/joanrojas/voltquote/pull/16",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/30",
       "context": "The hosted demo must accept inbound email and official WhatsApp events on a $0 Vercel Hobby + Supabase Postgres tier. UI and API routes stay fail-closed for viewers, while /api/webhooks/* authenticate with cryptographic provider signatures.",
       "decision": "Keep hosted viewer auth fail-closed on UI and API. Authenticate /api/webhooks/* with provider signatures only. SSR pages never return HTTP 401. Demo hosting stays on the $0 Vercel Hobby + Supabase tier.",
       "acceptance": [
@@ -481,7 +481,8 @@
       "rollback": "Disable public webhook routes and keep RFQ intake on paste/upload; do not reopen anonymous UI or API access.",
       "evidence": [
         "PR #16 — Signed email and Meta endpoints are on main. The $0 Vercel Hobby and Supabase deployment and signed vs unsigned demo request log remain unverified.",
-        "PR #20 — Fail-closed Vercel demo login and hosted entry parity on https://voltquote-hazel.vercel.app. Signed vs unsigned webhook request log remains unverified."
+        "PR #20 — Fail-closed Vercel demo login and hosted entry parity on https://voltquote-hazel.vercel.app. Signed vs unsigned webhook request log remains unverified.",
+        "PR #30 — Public signed webhook ingress hardening on hosted Vercel: signature-only /api/webhooks/*, Meta GET challenge 403, middleware never returns HTTP 401. Signed vs unsigned demo request log remains unverified."
       ],
       "blocked_reason": ""
     },
