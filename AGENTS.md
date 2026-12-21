@@ -14,12 +14,12 @@ Live app: https://voltquote.apps.grok.bot
 | `services/ai-matching` | One-hop enrichment, slang dictionary, BM25/trigram matcher, eval harness. LLMs may extract or rank text only. |
 | `services/erp-connectors` | Read-only canonical ingest API, Tier 1 CSV/Excel/Microsip mapper, outbound ERP quote templates. CFDI fields are pass-through metadata. |
 | `agents/windows-sync-agent` | Tier 2 Go Windows sync agent: read-only ERP views, HTTPS push. Run Go tests and the `windows/amd64` build when this tree changes. |
-| `app/` | Next.js App Router pages and route handlers (`app/api/**`, `app/rfqs/**`). SSR pages must render; they must never return HTTP 401. |
-| `src/` | Shared web libraries and UI (`src/lib/**`, `src/components/**`): tenant/viewer identity, PIN lockout, upload caps, BFF quote service, PDF, money display helpers. |
+| `app/` | Next.js App Router pages and route handlers (`app/api/**`, `app/rfqs/**`, `app/clientes/**`, `app/perdidas/**`, `app/catalog/import/**`, `app/api/webhooks/**`). SSR pages must render; they must never return HTTP 401. |
+| `src/` | Shared web libraries and UI (`src/lib/**`, `src/components/**`): tenant/viewer identity, PIN lockout, upload caps, BFF quote service, PDF, money display helpers, signed inbound email & WhatsApp Cloud API intake (`src/lib/inbound/**`), customer directory (`customer-service.ts`), lost-sale tracking (`lost-sales.ts`), ERP order export (`erp-order-export.ts`), and catalog import (`catalog-import.ts`). |
 | `apps/web` | Workspace wrapper. `apps/web/app` and `apps/web/src` symlink to the root `app/` and `src/` trees. Vitest lives in `apps/web/test/`. |
 | `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`, `ci-path-filter.mjs`, `roadmap.mjs`, `dev-board.mjs`). Prefer scripts over prose-only checks. |
 | `roadmap/` | Structured backlog source of truth (`BACKLOG.json`, `BACKLOG.schema.json`) and the offline viewer `Mapa_VoltQuote.html`. |
-| `tests/` | Playwright E2E (`tests/e2e/`) and roadmap unit tests (`tests/roadmap.test.mjs`). Production-parity runs use `npm run build` + `next start`, not `next dev`. |
+| `tests/` | Playwright E2E (`tests/e2e/`), roadmap unit tests (`tests/roadmap.test.mjs`), and `tests/dev-board.test.ts`. Production-parity runs use `npm run build` + `next start`, not `next dev`. |
 | `.github/workflows/` | CI (`ci.yml`) and QA-approved auto-merge (`auto-merge.yml`). |
 | Live app | https://voltquote.apps.grok.bot — hosted Next.js production surface used for Fresh-Eyes audits. |
 
@@ -42,6 +42,7 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 - Excel/CSV uploads are capped at 5 MB. Enforce the cap even when `Content-Length` is absent (chunked bodies included). See `src/lib/upload-limits.ts`.
 - `actor_id` is the opaque viewer identity key. It is separate from the ERP `app_user` UUID. Persist `actor_id` on audit events; do not overload ERP user ids.
 - Never write PII, secrets, PINs, tokens, or raw identity headers to logs.
+- Inbound webhooks (`app/api/webhooks/email/inbound/route.ts`, `app/api/webhooks/whatsapp/route.ts`) are fail-closed. They must verify signatures with `crypto.timingSafeEqual` (`src/lib/inbound/verify.ts`: Postmark HMAC/shared-secret, Resend/Svix replay-window, Meta `X-Hub-Signature-256`), enforce 5 MB attachment and spreadsheet zip-bomb/row-expansion caps (`src/lib/inbound/limits.ts`), and deduplicate deliveries (`src/lib/inbound/idempotency.ts`).
 
 ### Postgres BFF Persistence Invariant
 
