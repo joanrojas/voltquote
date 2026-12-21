@@ -12,7 +12,8 @@ test.describe("VoltQuote E2E quote flow", () => {
     await expect(exceptionRows.first()).toBeVisible();
     expect(await exceptionRows.count()).toBeGreaterThan(0);
     await expect(page.locator("table tbody").getByText("Trampa mixta").first()).toBeVisible();
-    await expect(page.locator("table tbody").getByText(/PC /).first()).toBeVisible();
+    await expect(page.locator("table tbody .traffic-red").first()).toBeVisible();
+    await expect(page.locator("table tbody .traffic-yellow").first()).toBeVisible();
 
     await page.getByRole("button", { name: "Todos", exact: true }).click();
     const rows = page.locator("table tbody tr");
@@ -225,8 +226,11 @@ test.describe("VoltQuote E2E quote flow", () => {
       page.getByRole("heading", { name: `${approved.body.quote.folio} · APPROVED` }),
     ).toBeVisible();
     await expect(page.getByRole("heading", { name: "Resumen para WhatsApp" })).toBeVisible();
-    await expect(page.getByText(/Vigencia:/)).toBeVisible();
-    await expect(page.getByText(/IVA \(16%\)/)).toBeVisible();
+    await expect(page.getByText(/Vigencia:/).first()).toBeVisible();
+    await expect(page.getByText(/IVA \(16%\)/).first()).toBeVisible();
+    await expect(page.locator("textarea").filter({ hasText: "IVA (16%):" })).toBeVisible();
+    await expect(page.locator("textarea").filter({ hasText: "Vigencia:" })).toBeVisible();
+    await expect(page.locator("textarea").filter({ hasText: "PDF pendiente" })).toBeVisible();
     await page.getByRole("button", { name: "Copiar resumen para WhatsApp" }).click();
     await expect(page.getByRole("button", { name: "Copiado" })).toBeVisible();
 
@@ -253,6 +257,8 @@ test.describe("VoltQuote E2E quote flow", () => {
       mimeType: "application/pdf",
       buffer: Buffer.from("%PDF-1.4 fake"),
     });
-    await expect(page.getByText("Por ahora aceptamos Excel .xlsx, CSV o texto pegado")).toBeVisible();
+    await expect(page.locator("p.text-rose-700")).toHaveText(
+      "Por ahora aceptamos Excel .xlsx, CSV o texto pegado",
+    );
   });
 });
