@@ -41,8 +41,10 @@ describe("Tier 1 CSV parser", () => {
 
   it("keeps thousands-separated integers and unambiguous decimal commas distinct", () => {
     expect(asNumber("1,200")).toBe(1200);
+    expect(asNumber("1,250")).toBe(1250);
     expect(asNumber("1,000")).toBe(1000);
     expect(asNumber("1,250,000")).toBe(1250000);
+    expect(asNumber("1,000,000")).toBe(1000000);
     expect(asNumber("1,850.00")).toBe(1850);
     expect(asNumber("12,50")).toBe(12.5);
   });
