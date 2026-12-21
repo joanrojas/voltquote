@@ -6,6 +6,12 @@ import { z } from "zod";
 import { ApiError } from "../errors";
 import { assertSpreadsheetSafe } from "./email-parser";
 import {
+  assertSenderAllowed,
+  lookupInboundMessage,
+  recordInboundMessage,
+  resolveInboundDistributor,
+} from "./idempotency";
+import {
   getResendReceivingClient,
   type FetchedResendEmail,
   type ResendEmailReceivedEvent,
@@ -73,24 +79,10 @@ export interface NormalizedInboundEmailRfq {
   warnings: string[];
 }
 
-export interface NormalizedInboundEmailSummary {
+export interface ResendInboundAck {
   ok: true;
-  channel: "EMAIL";
-  external_message_id: string;
-  recipient_address: string;
-  sender_email: string;
-  subject: string;
-  raw_text: string;
-  stripped_text: string;
-  warnings: string[];
-  spreadsheet: {
-    name: string;
-    mime: string;
-    kind: "xlsx" | "csv";
-    byte_length: number;
-    row_count: number;
-    rows: SpreadsheetIntakeRow[];
-  } | null;
+  id: string;
+  deduplicated: boolean;
 }
 
 export type ResendWebhookDecision =
@@ -108,6 +100,20 @@ function firstAddress(value: string | string[] | { email?: string } | undefined)
   if (typeof value === "object" && !Array.isArray(value)) return extractEmailAddress(value.email ?? "");
   const parts = Array.isArray(value) ? value : value.split(/[,;]/);
   return extractEmailAddress(String(parts[0] ?? ""));
+}
+
+function allAddresses(value: string | string[] | { email?: string } | undefined): string[] {
+  if (!value) return [];
+  if (typeof value === "object" && !Array.isArray(value)) {
+    const email = extractEmailAddress(value.email ?? "");
+    return email ? [email] : [];
+  }
+  const parts = Array.isArray(value) ? value : value.split(/[,;]/);
+  return [...new Set(parts.map((part) => extractEmailAddress(String(part))).filter(Boolean))];
+}
+
+function inboundDedupeId(event: ResendEmailReceivedEvent): string {
+  return event.email_id.trim();
 }
 
 export function parseResendWebhookDecision(payload: unknown): ResendWebhookDecision {
@@ -205,7 +211,13 @@ export async function normalizeInboundEmailRfq(email: FetchedResendEmail): Promi
 
   const raw_text = email.plain_text.trim();
   const stripped_text = stripQuotedEmailReply(raw_text);
-  const fetched = email.attachments.find((attachment) => attachment.status === "fetched" && attachment.buffer);
+  const fetchedAttachments = email.attachments.filter((attachment) => attachment.status === "fetched" && attachment.buffer);
+  const fetched = fetchedAttachments[0];
+  if (fetchedAttachments.length > 1) {
+    warnings.push(
+      `Se recibió más de un Excel/CSV. Se usó ${fetched?.filename ?? "el primero"} y se omitieron los adjuntos adicionales.`,
+    );
+  }
   let spreadsheet: NormalizedInboundEmailRfq["spreadsheet"];
 
   if (fetched?.buffer) {
@@ -245,43 +257,55 @@ export async function normalizeInboundEmailRfq(email: FetchedResendEmail): Promi
   };
 }
 
-export function summarizeNormalizedInboundEmail(intake: NormalizedInboundEmailRfq): NormalizedInboundEmailSummary {
-  return {
-    ok: true,
-    channel: "EMAIL",
-    external_message_id: intake.external_message_id,
-    recipient_address: intake.recipient_address,
-    sender_email: intake.sender_email,
-    subject: intake.subject,
-    raw_text: intake.raw_text,
-    stripped_text: intake.stripped_text,
-    warnings: intake.warnings,
-    spreadsheet: intake.spreadsheet
-      ? {
-          name: intake.spreadsheet.name,
-          mime: intake.spreadsheet.mime,
-          kind: intake.spreadsheet.kind,
-          byte_length: intake.spreadsheet.buffer.byteLength,
-          row_count: intake.spreadsheet.rows.length,
-          rows: intake.spreadsheet.rows,
-        }
-      : null,
-  };
+export function summarizeNormalizedInboundEmail(intake: NormalizedInboundEmailRfq): NormalizedInboundEmailRfq {
+  return intake;
+}
+
+function ackFor(id: string, deduplicated: boolean): ResendInboundAck {
+  return { ok: true, id, deduplicated };
 }
 
 export async function handleResendReceivedEmail(
   event: ResendEmailReceivedEvent,
   client: ResendReceivingClient = getResendReceivingClient(),
-): Promise<NormalizedInboundEmailSummary> {
+): Promise<ResendInboundAck> {
+  const webhookSender = firstAddress(event.from);
+  const webhookRecipients = allAddresses(event.to);
+  if (webhookSender) assertSenderAllowed(webhookSender);
+
+  let distributorId: string | null = null;
+  if (webhookRecipients.length > 0) {
+    distributorId = await resolveInboundDistributor({ recipients: webhookRecipients });
+    const existing = await lookupInboundMessage("EMAIL", distributorId, inboundDedupeId(event));
+    if (existing) return ackFor(event.email_id, true);
+  }
+
   const fetched = await client.fetchReceivedEmail(event);
-  if (!fetched.from) {
-    fetched.from = firstAddress(event.from);
-  }
-  if (fetched.to.length === 0) {
-    const recipient = firstAddress(event.to);
-    if (recipient) fetched.to = [recipient];
-  }
+  if (!fetched.from) fetched.from = webhookSender;
+  if (fetched.to.length === 0) fetched.to = webhookRecipients;
   if (!fetched.subject && event.subject) fetched.subject = event.subject;
-  const intake = await normalizeInboundEmailRfq(fetched);
-  return summarizeNormalizedInboundEmail(intake);
+
+  if (!fetched.from) {
+    throw new ApiError(400, "VALIDATION_ERROR", "El correo inbound no trae remitente, destinatario o Message-ID");
+  }
+  assertSenderAllowed(fetched.from);
+  if (fetched.to.length === 0) {
+    throw new ApiError(400, "VALIDATION_ERROR", "El correo inbound no trae remitente, destinatario o Message-ID");
+  }
+
+  distributorId = await resolveInboundDistributor({ recipients: fetched.to });
+  const existing = await lookupInboundMessage("EMAIL", distributorId, inboundDedupeId(event));
+  if (existing) return ackFor(event.email_id, true);
+
+  await normalizeInboundEmailRfq(fetched);
+  await recordInboundMessage({
+    channel: "EMAIL",
+    distributor_id: distributorId,
+    provider_message_id: inboundDedupeId(event),
+    rfq_id: event.email_id,
+    in_reply_to: null,
+    thread_rfq_id: null,
+    created_at: Date.now(),
+  });
+  return ackFor(event.email_id, false);
 }

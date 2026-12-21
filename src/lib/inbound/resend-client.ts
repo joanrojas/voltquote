@@ -392,8 +392,12 @@ export class HttpResendReceivingClient implements ResendReceivingClient {
     }
 
     const allowedUrl = assertAllowedResendDownloadUrl(downloadUrl);
+    const downloadHeaders: Record<string, string> = {};
+    if (allowedUrl.origin === new URL(args.baseUrl).origin) {
+      downloadHeaders.Authorization = `Bearer ${args.apiKey}`;
+    }
     const downloadResponse = await fetchWithTimeout(args.fetchImpl, allowedUrl.toString(), {
-      headers: { Authorization: `Bearer ${args.apiKey}` },
+      headers: downloadHeaders,
     });
     if (!downloadResponse.ok) {
       await cancelBody(downloadResponse);

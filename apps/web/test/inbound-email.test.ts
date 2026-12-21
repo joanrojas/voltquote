@@ -2,7 +2,11 @@ import { createHmac } from "node:crypto";
 import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { POST as emailPost } from "../../app/api/webhooks/email/inbound/route";
-import { stripQuotedEmailReply } from "../src/lib/inbound/email-intake";
+import {
+  handleResendReceivedEmail,
+  normalizeInboundEmailRfq,
+  stripQuotedEmailReply,
+} from "../src/lib/inbound/email-intake";
 import {
   HttpResendReceivingClient,
   readResponseBytesWithinCap,
@@ -17,11 +21,14 @@ const RESEND_SECRET = `whsec_${RESEND_SECRET_BYTES.toString("base64")}`;
 const RESEND_API_KEY = "re_test_inbound_email_key";
 const EMAIL_ID = "56761188-7520-42d8-8898-ff6fc54ce618";
 const ATTACHMENT_ID = "2a0c9ce0-3112-4728-976e-47ddcd16a318";
+const SANDBOX_RECIPIENT = "cotizaciones+electrica-del-norte-demo@inbound.voltquote.mx";
 
 const ORIGINAL_ENV = {
   RESEND_WEBHOOK_SECRET: process.env.RESEND_WEBHOOK_SECRET,
   RESEND_API_KEY: process.env.RESEND_API_KEY,
   POSTMARK_WEBHOOK_SECRET: process.env.POSTMARK_WEBHOOK_SECRET,
+  INBOUND_SENDER_ALLOWLIST: process.env.INBOUND_SENDER_ALLOWLIST,
+  INBOUND_DEFAULT_DISTRIBUTOR_ID: process.env.INBOUND_DEFAULT_DISTRIBUTOR_ID,
 };
 
 function restoreEnv(name: string, value: string | undefined) {
@@ -54,7 +61,7 @@ function receivedEvent(overrides: Record<string, unknown> = {}) {
     data: {
       email_id: EMAIL_ID,
       from: "compras@cliente.mx",
-      to: ["cotizaciones+electrica-del-norte-demo@inbound.voltquote.mx"],
+      to: [SANDBOX_RECIPIENT],
       subject: "RFQ obra",
       message_id: "<rfq-em02@cliente.mx>",
       attachments: [],
@@ -91,16 +98,17 @@ function mockResendFetch(options: {
   text?: string | null;
   html?: string | null;
   attachments?: Array<{ id: string; filename: string; content_type: string; size?: number }>;
+  downloadUrl?: (id: string) => string;
   download?: (filename: string) => Response | Promise<Response>;
 }) {
   const originalFetch = globalThis.fetch;
-  const seen: string[] = [];
+  const seen: Array<{ url: string; authorization: string | null }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    seen.push(url);
-    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    const authorization = new Headers(init?.headers).get("authorization");
+    seen.push({ url, authorization });
     if (url.startsWith("https://api.resend.com/")) {
-      expect(auth).toBe(`Bearer ${RESEND_API_KEY}`);
+      expect(authorization).toBe(`Bearer ${RESEND_API_KEY}`);
     }
     if (url === `https://api.resend.com/emails/receiving/${EMAIL_ID}`) {
       return new Response(
@@ -108,7 +116,7 @@ function mockResendFetch(options: {
           object: "email",
           id: EMAIL_ID,
           from: "compras@cliente.mx",
-          to: ["cotizaciones+electrica-del-norte-demo@inbound.voltquote.mx"],
+          to: [SANDBOX_RECIPIENT],
           subject: "RFQ obra",
           text: options.text ?? null,
           html: options.html ?? null,
@@ -131,12 +139,14 @@ function mockResendFetch(options: {
           filename: meta?.filename ?? "adjunto.bin",
           size: meta?.size ?? 32,
           content_type: meta?.content_type ?? "application/octet-stream",
-          download_url: `https://cdn.resend.app/${EMAIL_ID}/attachments/${id}?signature=sig-test`,
+          download_url:
+            options.downloadUrl?.(id) ?? `https://cdn.resend.app/${EMAIL_ID}/attachments/${id}?signature=sig-test`,
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
     }
-    if (url.startsWith("https://cdn.resend.app/")) {
+    if (url.startsWith("https://cdn.resend.app/") || url.includes(".cloudfront.net/")) {
+      expect(authorization).toBeNull();
       const filename = (options.attachments ?? [])[0]?.filename ?? "adjunto.bin";
       if (options.download) return options.download(filename);
       return new Response(Buffer.from("unused"), { status: 200 });
@@ -151,6 +161,16 @@ function mockResendFetch(options: {
   };
 }
 
+function expectMinimalAck(json: unknown, deduplicated: boolean) {
+  expect(json).toEqual({ ok: true, id: EMAIL_ID, deduplicated });
+  const serialized = JSON.stringify(json);
+  expect(serialized).not.toContain("compras@cliente.mx");
+  expect(serialized).not.toContain(SANDBOX_RECIPIENT);
+  expect(serialized).not.toContain("RFQ obra");
+  expect(serialized).not.toContain("pastillas QO");
+  expect(serialized).not.toContain(RESEND_API_KEY);
+}
+
 describe("EM-02 Resend inbound email fetcher and RFQ intake", () => {
   beforeEach(() => {
     resetAll();
@@ -158,6 +178,8 @@ describe("EM-02 Resend inbound email fetcher and RFQ intake", () => {
     process.env.RESEND_WEBHOOK_SECRET = RESEND_SECRET;
     process.env.RESEND_API_KEY = RESEND_API_KEY;
     process.env.POSTMARK_WEBHOOK_SECRET = "postmark-test-secret";
+    delete process.env.INBOUND_SENDER_ALLOWLIST;
+    delete process.env.INBOUND_DEFAULT_DISTRIBUTOR_ID;
   });
 
   afterEach(() => {
@@ -251,21 +273,15 @@ describe("EM-02 Resend inbound email fetcher and RFQ intake", () => {
       const body = JSON.stringify(receivedEvent());
       const response = await emailPost(jsonRequest(body, svixHeaders(body)));
       expect(response.status).toBe(200);
-      const json = (await response.json()) as {
-        ok: boolean;
-        channel: string;
-        raw_text: string;
-        stripped_text: string;
-        sender_email: string;
-        external_message_id: string;
-      };
-      expect(json.ok).toBe(true);
-      expect(json.channel).toBe("EMAIL");
-      expect(json.raw_text).toContain("pastillas QO");
-      expect(json.stripped_text).toContain("cable 12");
-      expect(json.sender_email).toBe("compras@cliente.mx");
-      expect(json.external_message_id).toBe("<rfq-em02@cliente.mx>");
-      expect(JSON.stringify(json)).not.toContain(RESEND_API_KEY);
+      expectMinimalAck(await response.json(), false);
+
+      const fetched = await new HttpResendReceivingClient({ apiKey: RESEND_API_KEY }).fetchReceivedEmail({
+        email_id: EMAIL_ID,
+      });
+      const intake = await normalizeInboundEmailRfq(fetched);
+      expect(intake.channel).toBe("EMAIL");
+      expect(intake.raw_text).toContain("pastillas QO");
+      expect(intake.stripped_text).toContain("cable 12");
     } finally {
       mock.restore();
     }
@@ -283,12 +299,13 @@ describe("EM-02 Resend inbound email fetcher and RFQ intake", () => {
 
     const mock = mockResendFetch({ text: raw });
     try {
-      const body = JSON.stringify(receivedEvent());
-      const response = await emailPost(jsonRequest(body, svixHeaders(body)));
-      const json = (await response.json()) as { raw_text: string; stripped_text: string };
-      expect(json.raw_text).toContain("cable viejo");
-      expect(json.stripped_text).toBe("3 pastillas QO de 20");
-      expect(json.stripped_text).not.toContain("cable viejo");
+      const fetched = await new HttpResendReceivingClient({ apiKey: RESEND_API_KEY }).fetchReceivedEmail({
+        email_id: EMAIL_ID,
+      });
+      const intake = await normalizeInboundEmailRfq(fetched);
+      expect(intake.raw_text).toContain("cable viejo");
+      expect(intake.stripped_text).toBe("3 pastillas QO de 20");
+      expect(intake.stripped_text).not.toContain("cable viejo");
     } finally {
       mock.restore();
     }
@@ -322,14 +339,22 @@ describe("EM-02 Resend inbound email fetcher and RFQ intake", () => {
       );
       const response = await emailPost(jsonRequest(body, svixHeaders(body)));
       expect(response.status).toBe(200);
-      const json = (await response.json()) as {
-        spreadsheet: { kind: string; row_count: number; rows: Array<{ raw_text: string }> } | null;
-        raw_text: string;
-      };
-      expect(json.raw_text).toContain("Adjunto lista de obra");
-      expect(json.spreadsheet?.kind).toBe("xlsx");
-      expect(json.spreadsheet?.row_count).toBeGreaterThan(0);
-      expect(json.spreadsheet?.rows.some((row) => /QO/i.test(row.raw_text))).toBe(true);
+      expectMinimalAck(await response.json(), false);
+
+      const fetched = await new HttpResendReceivingClient({ apiKey: RESEND_API_KEY }).fetchReceivedEmail({
+        email_id: EMAIL_ID,
+        attachments: [
+          {
+            id: ATTACHMENT_ID,
+            filename: "lista.xlsx",
+            content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          },
+        ],
+      });
+      const intake = await normalizeInboundEmailRfq(fetched);
+      expect(intake.raw_text).toContain("Adjunto lista de obra");
+      expect(intake.spreadsheet?.kind).toBe("xlsx");
+      expect(intake.spreadsheet?.rows.some((row) => /QO/i.test(row.raw_text))).toBe(true);
     } finally {
       mock.restore();
     }
@@ -344,20 +369,38 @@ describe("EM-02 Resend inbound email fetcher and RFQ intake", () => {
       download: () => new Response(csv, { status: 200 }),
     });
     try {
-      const body = JSON.stringify(
-        receivedEvent({
-          attachments: [{ id: ATTACHMENT_ID, filename: "lista.csv", content_type: "text/csv" }],
-        }),
-      );
-      const response = await emailPost(jsonRequest(body, svixHeaders(body)));
-      expect(response.status).toBe(200);
-      const json = (await response.json()) as {
-        raw_text: string;
-        spreadsheet: { kind: string; rows: Array<{ raw_text: string }> } | null;
-      };
-      expect(json.raw_text).toContain("Ver CSV adjunto");
-      expect(json.spreadsheet?.kind).toBe("csv");
-      expect(json.spreadsheet?.rows.some((row) => /cable 12/i.test(row.raw_text))).toBe(true);
+      const fetched = await new HttpResendReceivingClient({ apiKey: RESEND_API_KEY }).fetchReceivedEmail({
+        email_id: EMAIL_ID,
+        attachments: [{ id: ATTACHMENT_ID, filename: "lista.csv", content_type: "text/csv" }],
+      });
+      const intake = await normalizeInboundEmailRfq(fetched);
+      expect(intake.raw_text).toContain("Ver CSV adjunto");
+      expect(intake.spreadsheet?.kind).toBe("csv");
+      expect(intake.spreadsheet?.rows.some((row) => /cable 12/i.test(row.raw_text))).toBe(true);
+    } finally {
+      mock.restore();
+    }
+  });
+
+  it("omits Authorization on CDN and CloudFront attachment downloads", async () => {
+    const csv = Buffer.from("Cantidad,U.M.,Descripcion\n3,PZA,pastilla QO 20A\n");
+    const mock = mockResendFetch({
+      text: "lista adjunta",
+      attachments: [{ id: ATTACHMENT_ID, filename: "lista.csv", content_type: "text/csv", size: csv.byteLength }],
+      downloadUrl: (id) => `https://d111111abcdef8.cloudfront.net/${EMAIL_ID}/attachments/${id}?signature=sig-test`,
+      download: () => new Response(csv, { status: 200 }),
+    });
+    try {
+      await new HttpResendReceivingClient({ apiKey: RESEND_API_KEY }).fetchReceivedEmail({
+        email_id: EMAIL_ID,
+        attachments: [{ id: ATTACHMENT_ID, filename: "lista.csv", content_type: "text/csv" }],
+      });
+      const apiCalls = mock.seen.filter((entry) => entry.url.startsWith("https://api.resend.com/"));
+      const cdnCalls = mock.seen.filter((entry) => entry.url.includes(".cloudfront.net/"));
+      expect(apiCalls.length).toBeGreaterThan(0);
+      expect(apiCalls.every((entry) => entry.authorization === `Bearer ${RESEND_API_KEY}`)).toBe(true);
+      expect(cdnCalls).toHaveLength(1);
+      expect(cdnCalls[0]?.authorization).toBeNull();
     } finally {
       mock.restore();
     }
@@ -418,23 +461,20 @@ describe("EM-02 Resend inbound email fetcher and RFQ intake", () => {
       ],
     });
     try {
-      const body = JSON.stringify(
-        receivedEvent({
-          attachments: [
-            { id: "pdf-1", filename: "lista.pdf", content_type: "application/pdf" },
-            { id: "img-1", filename: "foto.png", content_type: "image/png" },
-          ],
-        }),
-      );
-      const response = await emailPost(jsonRequest(body, svixHeaders(body)));
-      expect(response.status).toBe(200);
-      const json = (await response.json()) as { raw_text: string; warnings: string[]; spreadsheet: unknown };
-      expect(json.raw_text).toContain("pastillas QO");
-      expect(json.spreadsheet).toBeNull();
-      expect(json.warnings.join(" ")).toMatch(/lista\.pdf/);
-      expect(json.warnings.join(" ")).toMatch(/foto\.png/);
-      expect(json.warnings.join(" ")).toMatch(/xlsx|CSV/i);
-      expect(mock.seen.some((url) => url.includes("/attachments/"))).toBe(false);
+      const fetched = await new HttpResendReceivingClient({ apiKey: RESEND_API_KEY }).fetchReceivedEmail({
+        email_id: EMAIL_ID,
+        attachments: [
+          { id: "pdf-1", filename: "lista.pdf", content_type: "application/pdf" },
+          { id: "img-1", filename: "foto.png", content_type: "image/png" },
+        ],
+      });
+      const intake = await normalizeInboundEmailRfq(fetched);
+      expect(intake.raw_text).toContain("pastillas QO");
+      expect(intake.spreadsheet).toBeUndefined();
+      expect(intake.warnings.join(" ")).toMatch(/lista\.pdf/);
+      expect(intake.warnings.join(" ")).toMatch(/foto\.png/);
+      expect(intake.warnings.join(" ")).toMatch(/xlsx|CSV/i);
+      expect(mock.seen.some((entry) => entry.url.includes("/attachments/"))).toBe(false);
     } finally {
       mock.restore();
     }
@@ -460,7 +500,7 @@ describe("EM-02 Resend inbound email fetcher and RFQ intake", () => {
           email_id: EMAIL_ID,
           message_id: "<injected@cliente.mx>",
           from: "compras@cliente.mx",
-          to: ["cotizaciones+electrica-del-norte-demo@inbound.voltquote.mx"],
+          to: [SANDBOX_RECIPIENT],
           subject: "RFQ inyectado",
           text: "2 pastillas QO de 20",
           html: "",
@@ -472,9 +512,60 @@ describe("EM-02 Resend inbound email fetcher and RFQ intake", () => {
     const body = JSON.stringify(receivedEvent());
     const response = await emailPost(jsonRequest(body, svixHeaders(body)));
     expect(response.status).toBe(200);
-    const json = (await response.json()) as { raw_text: string; subject: string };
-    expect(json.subject).toBe("RFQ inyectado");
-    expect(json.raw_text).toContain("pastillas QO");
+    expectMinimalAck(await response.json(), false);
+  });
+
+  it("rejects a sender excluded by INBOUND_SENDER_ALLOWLIST", async () => {
+    process.env.INBOUND_SENDER_ALLOWLIST = "autorizado@cliente.mx";
+    const body = JSON.stringify(receivedEvent({ from: "bloqueado@cliente.mx" }));
+    const response = await emailPost(jsonRequest(body, svixHeaders(body)));
+    expect(response.status).toBe(403);
+    const json = (await response.json()) as { error: { code: string } };
+    expect(json.error.code).toBe("SENDER_FORBIDDEN");
+  });
+
+  it("fails closed when the recipient is unmapped or maps to two tenants", async () => {
+    const unmapped = JSON.stringify(receivedEvent({ to: ["nadie@example.com"] }));
+    const unmappedResponse = await emailPost(jsonRequest(unmapped, svixHeaders(unmapped, undefined, "msg_unmap")));
+    expect(unmappedResponse.status).toBe(404);
+    expect(((await unmappedResponse.json()) as { error: { code: string } }).error.code).toBe("TENANT_UNMAPPED");
+
+    const multi = JSON.stringify(
+      receivedEvent({
+        to: [SANDBOX_RECIPIENT, "cotizaciones+otro-tenant-demo@inbound.voltquote.mx"],
+      }),
+    );
+    const multiResponse = await emailPost(jsonRequest(multi, svixHeaders(multi, undefined, "msg_multi")));
+    expect(multiResponse.status).toBe(403);
+    expect(((await multiResponse.json()) as { error: { code: string } }).error.code).toBe("TENANT_UNMAPPED");
+  });
+
+  it("deduplicates a repeated email.received delivery without refetching", async () => {
+    let fetches = 0;
+    setResendReceivingClient({
+      async fetchReceivedEmail() {
+        fetches += 1;
+        return {
+          email_id: EMAIL_ID,
+          message_id: "<rfq-em02@cliente.mx>",
+          from: "compras@cliente.mx",
+          to: [SANDBOX_RECIPIENT],
+          subject: "RFQ obra",
+          text: "3 pastillas QO de 20",
+          html: "",
+          plain_text: "3 pastillas QO de 20",
+          attachments: [],
+        };
+      },
+    });
+    const body = JSON.stringify(receivedEvent());
+    const first = await emailPost(jsonRequest(body, svixHeaders(body, undefined, "msg_dup_1")));
+    expect(first.status).toBe(200);
+    expectMinimalAck(await first.json(), false);
+    const second = await emailPost(jsonRequest(body, svixHeaders(body, undefined, "msg_dup_2")));
+    expect(second.status).toBe(200);
+    expectMinimalAck(await second.json(), true);
+    expect(fetches).toBe(1);
   });
 
   it("strips HTML to plain text when Resend returns a null text body", async () => {
@@ -504,5 +595,32 @@ describe("EM-02 Resend inbound email fetcher and RFQ intake", () => {
     expect(fetched.plain_text).toContain("pastillas");
     expect(fetched.plain_text).toContain("QO");
     expect(fetched.plain_text).not.toContain("<p>");
+  });
+
+  it("keeps handleResendReceivedEmail injectable for unit tests", async () => {
+    const ack = await handleResendReceivedEmail(
+      {
+        email_id: EMAIL_ID,
+        from: "compras@cliente.mx",
+        to: [SANDBOX_RECIPIENT],
+        message_id: "<direct@cliente.mx>",
+      },
+      {
+        async fetchReceivedEmail() {
+          return {
+            email_id: EMAIL_ID,
+            message_id: "<direct@cliente.mx>",
+            from: "compras@cliente.mx",
+            to: [SANDBOX_RECIPIENT],
+            subject: "RFQ",
+            text: "3 pastillas QO de 20",
+            html: "",
+            plain_text: "3 pastillas QO de 20",
+            attachments: [],
+          };
+        },
+      },
+    );
+    expect(ack).toEqual({ ok: true, id: EMAIL_ID, deduplicated: false });
   });
 });
