@@ -1,11 +1,13 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as wonRoute } from "../../../app/api/rfqs/[id]/won/route";
 import { POST as exportRoute } from "../../../app/api/rfqs/[id]/export/erp/route";
 import { approveQuote, createRfq, getWorkspace, patchQuoteLine } from "../src/lib/quote-service";
 import { exportTrafficLight, exportWonOrder, markQuoteWon } from "../src/lib/erp-order-export";
 import { getAuditTrail } from "../src/lib/quote-service";
-import { TENANT_B_ID } from "../src/lib/types";
-import { resetAll, sandboxTenant } from "./helpers";
+import { createCustomer } from "../src/lib/customer-service";
+import { getStore, idempotencyKey, persistStore, resetStore } from "../src/lib/store";
+import { TENANT_B_ID, type StoredRfq } from "../src/lib/types";
+import { resetAll, sandboxTenant, tenantB } from "./helpers";
 
 const TEST_SUPERVISOR_PIN = `pin-${crypto.randomUUID()}`;
 
@@ -52,10 +54,10 @@ async function clearLineGates(
   return version;
 }
 
-async function approvedPricedQuote(text = "3 pastillas QO de 20") {
+async function approvedPricedQuote(text = "3 pastillas QO de 20", customer_id?: string) {
   process.env.VOLTQUOTE_SUPERVISOR_PIN = TEST_SUPERVISOR_PIN;
   const tenant = await sandboxTenant();
-  const created = await createRfq(tenant, { pasted_text: text }, `idem-${crypto.randomUUID()}`);
+  const created = await createRfq(tenant, { pasted_text: text, customer_id }, `idem-${crypto.randomUUID()}`);
   let version = created.quote.version;
   for (const line of created.quote_lines) {
     version = await clearLineGates(tenant, created.rfq.id, line, version);
@@ -63,6 +65,172 @@ async function approvedPricedQuote(text = "3 pastillas QO de 20") {
   const approved = await approveQuote(tenant, created.rfq.id, version, `approve-${crypto.randomUUID()}`);
   return { tenant, approved };
 }
+
+describe("ERP export safeguards", () => {
+  let tenant: Awaited<ReturnType<typeof sandboxTenant>>;
+  let fixture: StoredRfq;
+  let stored: StoredRfq;
+  let rfqId: string;
+  const key = "guard-test";
+
+  beforeAll(async () => {
+    resetAll();
+    tenant = await sandboxTenant();
+    const { approved } = await approvedPricedQuote();
+    rfqId = approved.rfq.id;
+    await markQuoteWon(tenant, rfqId, "won-guard");
+    fixture = getStore(tenant.distributor_id).rfqs.get(rfqId)!;
+  });
+
+  beforeEach(() => {
+    resetStore(tenant.distributor_id);
+    resetStore(TENANT_B_ID);
+    stored = structuredClone(fixture);
+    getStore(tenant.distributor_id).rfqs.set(rfqId, stored);
+  });
+
+  function postExport(body: string, idempotency = key) {
+    return exportRoute(new Request(`http://voltquote.test/api/rfqs/${rfqId}/export/erp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "Idempotency-Key": idempotency },
+      body,
+    }), { params: Promise.resolve({ id: rfqId }) });
+  }
+
+  function exportState(distributorId: string) {
+    const store = getStore(distributorId);
+    return structuredClone({
+      audit: store.audit,
+      url: store.rfqs.get(rfqId)?.quote.erp_export_url,
+      cache: [...store.idempotency],
+      revision: store.revision,
+    });
+  }
+
+  async function expectBlocked(code: string, status = 422) {
+    await persistStore(tenant.distributor_id);
+    const before = exportState(tenant.distributor_id);
+    const response = await postExport(JSON.stringify({ format: "MICROSIP" }));
+    expect(response.status).toBe(status);
+    expect(response.headers.has("content-disposition")).toBe(false);
+    expect(await response.json()).toMatchObject({ error: { code } });
+    expect(exportState(tenant.distributor_id)).toEqual(before);
+  }
+
+  it.each(["DRAFT", "APPROVED", "SENT", "LOST"] as const)("rejects %s without writing an export", async (status) => {
+    stored.quote.status = status;
+    await expectBlocked("QUOTE_NOT_WON");
+  });
+
+  it("does not replay a previously cached success for an unconfirmed quote", async () => {
+    stored.quote.status = "APPROVED";
+    const route = `POST /api/rfqs/${rfqId}/export/erp:MICROSIP`;
+    const distributor_id = tenant.distributor_id;
+    getStore(distributor_id).idempotency.set(idempotencyKey(distributor_id, route, key), {
+      key, route, distributor_id, status: 200, created_at: Date.now(),
+      body: { bytes_base64: Buffer.from("stale").toString("base64") },
+    });
+    await expectBlocked("QUOTE_NOT_WON");
+  });
+
+  it("requires the approval identity even after confirmation", async () => {
+    stored.quote.approved_by_user_id = null;
+    await expectBlocked("APPROVAL_GATE_BLOCKED");
+  });
+
+  it("rejects unknown buyers instead of exporting the first catalog customer", async () => {
+    stored.rfq.customer_id = "missing-buyer";
+    await expectBlocked("CUSTOMER_NOT_RESOLVED");
+  });
+
+  it("does not resolve another tenant's RFQ or borrow the demo tenant's buyer", async () => {
+    const other = tenantB();
+    await persistStore(tenant.distributor_id);
+    const attempt = () => exportWonOrder(other, rfqId, "MICROSIP", key);
+    await expect(attempt()).rejects.toMatchObject({ status: 404, code: "NOT_FOUND" });
+    stored.rfq.distributor_id = TENANT_B_ID;
+    stored.quote.distributor_id = TENANT_B_ID;
+    getStore(TENANT_B_ID).rfqs.set(rfqId, stored);
+    await persistStore(TENANT_B_ID);
+    const before = exportState(TENANT_B_ID);
+    await expect(attempt()).rejects.toMatchObject({ status: 422, code: "CUSTOMER_NOT_RESOLVED" });
+    expect(exportState(TENANT_B_ID)).toEqual(before);
+  });
+
+  it("rejects a quote whose distributor differs from its RFQ", async () => {
+    stored.quote.distributor_id = TENANT_B_ID;
+    await expectBlocked("NOT_FOUND", 404);
+  });
+
+  it.each([
+    { status_override: "DISCARDED" },
+    { status_override: "POR_COTIZAR" },
+    { matched_sku_id: null },
+    { unit_net_price: 0 },
+    { line_total: 0 },
+    { sku: null },
+  ])("requires an active matched and priced line (%j)", async (patch) => {
+    Object.assign(stored.quote_lines[0]!, patch);
+    await expectBlocked("NO_PRICED_LINES");
+  });
+
+  it("excludes priced discarded and pending lines, and replays a valid export only once", async () => {
+    for (const status_override of ["DISCARDED", "POR_COTIZAR"] as const) {
+      const line = structuredClone(stored.quote_lines[0]!);
+      line.status_override = status_override;
+      line.sku!.erp_code = status_override;
+      stored.quote_lines.push(line);
+    }
+    await persistStore(tenant.distributor_id);
+    const download = () => exportWonOrder(tenant, rfqId, "MICROSIP", key);
+    const artifact = await download();
+    const txt = new TextDecoder("windows-1252").decode(artifact.bytes);
+    expect(txt).not.toMatch(/DISCARDED|POR_COTIZAR/);
+    expect(txt.trim().split("\r\n")).toHaveLength(2);
+    const before = exportState(tenant.distributor_id);
+    expect(before.audit).toHaveLength(1);
+    expect(await download()).toEqual(artifact);
+    expect(exportState(tenant.distributor_id)).toEqual(before);
+  });
+
+  it("leaves no writes when the connector rejects inconsistent totals", async () => {
+    stored.quote.grand_total = 0;
+    await expectBlocked("EXPORT_BLOCKED", 409);
+  });
+
+  it("validates the JSON shape, format and required idempotency header", async () => {
+    for (const body of ["{", "null", "{}", '{"format":["MICROSIP"]}', '{"format":"unsupported"}']) {
+      const response = await postExport(body);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
+    }
+    expect((await postExport('{"format":"MICROSIP"}', "")).status).toBe(400);
+  });
+
+  it("rejects an unauthenticated hosted viewer before resolving the quote", async () => {
+    vi.stubEnv("VERCEL", "1");
+    try {
+      const response = await postExport('{"format":"MICROSIP"}');
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ error: { code: "UNAUTHENTICATED" } });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ["microsip-txt", "microsip.txt"],
+    ["CONTPAQI_TXT", "contpaqi.txt"],
+    ["CONTPAQi Comercial", "contpaqi.txt"],
+    ["ASPEL", "aspel.csv"],
+    ["ASPEL_SAE_CSV", "aspel.csv"],
+  ])("keeps the %s alias", async (format, filename) => {
+    await persistStore(tenant.distributor_id);
+    const response = await postExport(JSON.stringify({ format }));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-disposition")).toContain(filename);
+  });
+});
 
 describe("Won quotes and ERP Pedido export", () => {
   beforeEach(() => {
@@ -84,6 +252,20 @@ describe("Won quotes and ERP Pedido export", () => {
         flags: ["BELOW_MARGIN_FLOOR", "ZERO_STOCK"],
       } as never),
     ).toBe("RED");
+  });
+
+  it("exports the actual manual buyer's ERP code", async () => {
+    const tenant = await sandboxTenant();
+    const buyer = await createCustomer(tenant, {
+      commercial_name: "Comprador manual",
+      commercial_terms: "CONTADO",
+      default_discount_pct: 0,
+    });
+    const { approved } = await approvedPricedQuote("3 pastillas QO de 20", buyer.id);
+    await markQuoteWon(tenant, approved.rfq.id, "won-manual");
+    const artifact = await exportWonOrder(tenant, approved.rfq.id, "MICROSIP", "exp-manual");
+    const row = new TextDecoder("windows-1252").decode(artifact.bytes).split("\r\n")[1]!;
+    expect(row.split("\t")[2]).toBe(buyer.erp_customer_id);
   });
 
   it("marks an approved quote WON and records viewer identity on the AuditEvent", async () => {

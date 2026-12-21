@@ -4,6 +4,8 @@ import {
   type ExportQuoteInput,
   type ExportQuoteLine,
 } from "@voltquote/erp-connectors";
+import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
+import { resolveCustomerRecord } from "./customer-service";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
 import { loadSandboxCatalog } from "./sandbox-data";
@@ -49,7 +51,7 @@ export function pedidoFilename(folio: string, format: ErpOrderFormat): string {
 }
 
 export function isPricedExportLine(line: WorkspaceQuoteLine): boolean {
-  if (line.status_override === "POR_COTIZAR") return false;
+  if (line.status_override !== "ACTIVE") return false;
   if (!line.matched_sku_id || !line.sku?.erp_code) return false;
   if (!(line.unit_net_price > 0) || !(line.line_total > 0)) return false;
   return true;
@@ -107,6 +109,27 @@ export async function exportWonOrder(
   idempotency: string,
 ): Promise<ErpOrderArtifact> {
   await hydrateStore(tenant.distributor_id);
+  const stored = requireTenantQuote(tenant, rfqId);
+  if (stored.quote.status !== "WON") {
+    throw new ApiError(422, "QUOTE_NOT_WON", "Confirma el pedido del comprador antes de exportarlo al ERP.");
+  }
+  if (!stored.quote.approved_by_user_id?.trim()) {
+    throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "Falta la identidad de quien aprobó la cotización. Solicita una revisión.");
+  }
+
+  // Only the demo distributor can resolve buyers from the sandbox catalog.
+  const catalog = tenant.distributor_id === SANDBOX_DISTRIBUTOR_ID
+    ? await loadSandboxCatalog()
+    : { customers: [], customerByErpId: new Map() };
+  const customer = await resolveCustomerRecord(tenant, catalog, stored.rfq.customer_id);
+  if (!customer?.erp_customer_id.trim()) {
+    throw new ApiError(422, "CUSTOMER_NOT_RESOLVED", "Verifica el comprador de la cotización antes de exportar el pedido.");
+  }
+  const priced = stored.quote_lines.filter(isPricedExportLine);
+  if (priced.length === 0) {
+    throw new ApiError(422, "NO_PRICED_LINES", "Revisa las partidas. El pedido requiere al menos una partida activa con SKU y precio.");
+  }
+
   const route = `POST /api/rfqs/${rfqId}/export/erp`;
   const cacheKey = idempotencyKey(tenant.distributor_id, `${route}:${format}`, idempotency);
   const cached = getStore(tenant.distributor_id).idempotency.get(cacheKey);
@@ -129,24 +152,7 @@ export async function exportWonOrder(
     };
   }
 
-  const stored = requireTenantQuote(tenant, rfqId);
-  if (stored.quote.status !== "APPROVED" && stored.quote.status !== "SENT" && stored.quote.status !== "WON") {
-    throw new ApiError(422, "QUOTE_NOT_APPROVED", "Exportar el pedido requiere una cotización aprobada");
-  }
-  if (!stored.quote.approved_by_user_id) {
-    throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "La cotización requiere approved_by_user_id");
-  }
-
-  const priced = stored.quote_lines.filter(isPricedExportLine);
-  if (priced.length === 0) {
-    throw new ApiError(
-      422,
-      "NO_PRICED_LINES",
-      "No hay partidas cotizadas para exportar. Las líneas Por Cotizar se omiten del pedido.",
-    );
-  }
-
-  const input = await toExportQuote(stored, priced);
+  const input = toExportQuote(stored, priced, customer);
   const spec = FORMAT_MAP[format];
   let artifact;
   try {
@@ -156,7 +162,7 @@ export async function exportWonOrder(
     throw new ApiError(
       409,
       "EXPORT_BLOCKED",
-      error instanceof Error ? error.message : "No se pudo exportar el pedido",
+      "Revisa las partidas y los totales de la cotización antes de volver a exportar.",
       reasons ? { reasons } : undefined,
     );
   }
@@ -216,15 +222,12 @@ export async function exportWonOrder(
   return result;
 }
 
-async function toExportQuote(stored: StoredRfq, priced: WorkspaceQuoteLine[]): Promise<ExportQuoteInput> {
-  const catalog = await loadSandboxCatalog();
-  const customer =
-    catalog.customers.find((c) => `cust-${c.erp_customer_id}` === stored.rfq.customer_id) ??
-    catalog.customerByErpId.get(stored.rfq.customer_id ?? "") ??
-    catalog.customers[0]!;
-
-  const lines: ExportQuoteLine[] = stored.quote_lines.map((line) => {
-    const exportable = isPricedExportLine(line);
+function toExportQuote(
+  stored: StoredRfq,
+  priced: WorkspaceQuoteLine[],
+  customer: ExportQuoteInput["customer"],
+): ExportQuoteInput {
+  const lines: ExportQuoteLine[] = priced.map((line) => {
     return {
       line_number: line.line_number,
       matched_sku_id: line.matched_sku_id,
@@ -237,8 +240,6 @@ async function toExportQuote(stored: StoredRfq, priced: WorkspaceQuoteLine[]): P
       discount_pct: line.discount_pct,
       unit_net_price: line.unit_net_price,
       line_total: line.line_total,
-      excluded: !exportable,
-      exclusion_reason: exportable ? null : "PENDING_SOURCING",
     };
   });
 
@@ -254,15 +255,7 @@ async function toExportQuote(stored: StoredRfq, priced: WorkspaceQuoteLine[]): P
     grand_total: stored.quote.grand_total,
     valid_until: stored.quote.valid_until,
     issued_at: stored.quote.approved_at ?? new Date().toISOString(),
-    customer: {
-      erp_customer_id: customer.erp_customer_id,
-      rfc: customer.rfc,
-      legal_name: customer.legal_name,
-      uso_cfdi: customer.uso_cfdi,
-      regimen_fiscal: customer.regimen_fiscal,
-      payment_terms_days: customer.payment_terms_days,
-      price_list_code: customer.price_list_code,
-    },
+    customer,
     lines,
   };
 }
@@ -280,7 +273,7 @@ export function exportTrafficLight(line: WorkspaceQuoteLine): WorkspaceQuoteLine
 
 function requireTenantQuote(tenant: TenantContext, rfqId: string): StoredRfq {
   const stored = getStore(tenant.distributor_id).rfqs.get(rfqId);
-  if (!stored || stored.rfq.distributor_id !== tenant.distributor_id) {
+  if (!stored || stored.rfq.distributor_id !== tenant.distributor_id || stored.quote.distributor_id !== tenant.distributor_id) {
     throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
   }
   return stored;
