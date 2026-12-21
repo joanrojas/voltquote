@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { deflateRawSync } from "node:zlib";
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as previewRoute } from "../../../app/api/catalog/import/preview/route";
 import { POST as commitRoute } from "../../../app/api/catalog/import/commit/route";
@@ -19,6 +20,38 @@ const IMPORT_CSV = [
   "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio",
   "VQIMP20,VQIMP20,INTERRUPTOR TERMOMAGNETICO VOLTQUOTE IMPORT 20A 1P,SQUARE D,PZA,199.90,MXN,140.00,18,CEDIS_MTY,14/12/2026",
 ].join("\n");
+
+function zipBombBuffer(): Buffer {
+  const name = Buffer.from("xl/workbook.xml");
+  const compressed = deflateRawSync(Buffer.from("tiny"));
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt16LE(0, 6);
+  local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(compressed.length, 18);
+  local.writeUInt32LE(50 * 1024 * 1024, 22);
+  local.writeUInt16LE(name.length, 26);
+  const localFull = Buffer.concat([local, name, compressed]);
+
+  const central = Buffer.alloc(46);
+  central.writeUInt32LE(0x02014b50, 0);
+  central.writeUInt16LE(20, 4);
+  central.writeUInt16LE(20, 6);
+  central.writeUInt16LE(8, 10);
+  central.writeUInt32LE(compressed.length, 20);
+  central.writeUInt32LE(50 * 1024 * 1024, 24);
+  central.writeUInt16LE(name.length, 28);
+  const centralFull = Buffer.concat([central, name]);
+
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(1, 8);
+  eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(centralFull.length, 12);
+  eocd.writeUInt32LE(localFull.length, 16);
+  return Buffer.concat([localFull, centralFull, eocd]);
+}
 
 function multipartRequest(url: string, filename: string, bytes: Buffer, extraHeaders: Record<string, string> = {}) {
   const boundary = "----voltquoteCatalog";
@@ -156,6 +189,81 @@ describe("guided catalog import", () => {
     const template = await templateRoute(new Request("http://voltquote.test/api/catalog/import/template"));
     expect(template.status).toBe(200);
     expect(template.headers.get("content-disposition")).toContain("plantilla-catalogo-voltquote.csv");
+  });
+
+  it("parses inch-mark descriptions and keeps price_updated_at when the SKU price is unchanged", async () => {
+    const tenant = await sandboxTenant();
+    const firstCsv = [
+      "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio",
+      'VQIMP12,VQIMP12,TUBO PVC 1/2",GENERICO,PZA,12.50,MXN,8.00,4,CEDIS_MTY,14/12/2026',
+    ].join("\n");
+    const preview = await previewCatalogUpload(tenant, {
+      name: "pulgadas.csv",
+      bytes: Buffer.from(firstCsv, "utf8"),
+    });
+    expect(preview.sample_rows[0]?.Descripcion).toContain('1/2"');
+    expect(preview.valid_rows).toBeGreaterThan(0);
+
+    await commitCatalogUpload(
+      tenant,
+      { name: "pulgadas.csv", bytes: Buffer.from(firstCsv, "utf8") },
+      "commit-inch-ttl-1",
+    );
+    const firstLive = livePriceSnapshot(tenant, "VQIMP12");
+    expect(firstLive?.price_updated_at.startsWith("2026-12-14")).toBe(true);
+
+    const secondCsv = [
+      "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio",
+      'VQIMP12,VQIMP12,TUBO PVC 1/2",GENERICO,PZA,12.50,MXN,8.00,4,CEDIS_MTY,20/12/2026',
+    ].join("\n");
+    const summary = await commitCatalogUpload(
+      tenant,
+      { name: "pulgadas.csv", bytes: Buffer.from(secondCsv, "utf8") },
+      "commit-inch-ttl-2",
+    );
+    expect(summary.skus_updated).toBe(1);
+    const live = livePriceSnapshot(tenant, "VQIMP12");
+    expect(live?.price_updated_at).toBe(firstLive?.price_updated_at);
+    expect(summary.prices_preserved.find((row) => row.erp_sku_id === "VQIMP12")?.price_updated_at).toBe(
+      firstLive?.price_updated_at,
+    );
+  });
+
+  it("refreshes price_updated_at when catalog import changes only currency", async () => {
+    const tenant = await sandboxTenant();
+    const firstCsv = [
+      "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio",
+      "VQIMPFX,VQIMPFX,PASTILLA IMPORT FX,GENERICO,PZA,12.50,MXN,8.00,4,CEDIS_MTY,14/12/2026",
+    ].join("\n");
+    await commitCatalogUpload(
+      tenant,
+      { name: "fx.csv", bytes: Buffer.from(firstCsv, "utf8") },
+      "commit-fx-1",
+    );
+    const firstLive = livePriceSnapshot(tenant, "VQIMPFX");
+    expect(firstLive?.currency).toBe("MXN");
+    expect(firstLive?.price_updated_at.startsWith("2026-12-14")).toBe(true);
+
+    const secondCsv = [
+      "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio",
+      "VQIMPFX,VQIMPFX,PASTILLA IMPORT FX,GENERICO,PZA,12.50,USD,8.00,4,CEDIS_MTY,20/12/2026",
+    ].join("\n");
+    await commitCatalogUpload(
+      tenant,
+      { name: "fx.csv", bytes: Buffer.from(secondCsv, "utf8") },
+      "commit-fx-2",
+    );
+    const live = livePriceSnapshot(tenant, "VQIMPFX");
+    expect(live?.currency).toBe("USD");
+    expect(live?.list_price).toBe(12.5);
+    expect(live?.price_updated_at.startsWith("2026-12-20")).toBe(true);
+  });
+
+  it("rejects a zip-bomb catalog workbook before Excel expansion", async () => {
+    const tenant = await sandboxTenant();
+    await expect(
+      previewCatalogUpload(tenant, { name: "bomba.xlsx", bytes: zipBombBuffer() }),
+    ).rejects.toMatchObject({ status: 413, code: "PAYLOAD_TOO_LARGE" });
   });
 
   it("does not use the sandbox catalog to classify another tenant's created vs updated SKUs", async () => {

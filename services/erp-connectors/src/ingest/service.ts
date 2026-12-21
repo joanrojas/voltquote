@@ -66,6 +66,16 @@ export class IngestService {
     return this.tenant(principal).live;
   }
 
+  /** Seed the in-memory live catalog so DELTA imports can merge field-by-field. */
+  hydrateLiveCatalog(principal: AuthPrincipal, live: LiveCatalog): void {
+    const tenant = this.tenant(principal);
+    tenant.live.skus = new Map(live.skus);
+    tenant.live.prices = new Map(live.prices);
+    tenant.live.stock = new Map(live.stock);
+    tenant.live.customers = new Map(live.customers);
+    tenant.live.stock_by_branch = new Map(live.stock_by_branch);
+  }
+
   openRun(principal: AuthPrincipal, input: OpenRunInput): ErpSyncRun {
     this.assertScope(principal, "ingest");
     const tenant = this.tenant(principal);
@@ -377,10 +387,11 @@ export class IngestService {
     if (staged.size === 0 && !run.entity_types.includes("SKU")) return;
     for (const rec of staged.values()) {
       const prev = tenant.live.skus.get(rec.erp_sku_id);
+      const merged = mergeSkuFields(prev, rec);
       if (!prev) run.inserted++;
-      else if (skuEqual(prev, rec)) run.unchanged++;
+      else if (skuEqual(prev, merged)) run.unchanged++;
       else run.updated++;
-      tenant.live.skus.set(rec.erp_sku_id, rec);
+      tenant.live.skus.set(rec.erp_sku_id, merged);
     }
     if (run.sync_mode === "FULL" && run.entity_types.includes("SKU")) {
       for (const [id, sku] of tenant.live.skus) {
@@ -397,15 +408,21 @@ export class IngestService {
     for (const [key, rec] of staged) {
       const prev = tenant.live.prices.get(key);
       const valueChanged =
-        !prev || !D(prev.list_price).eq(rec.list_price) || !D(prev.unit_cost).eq(rec.unit_cost);
+        !prev ||
+        !D(prev.list_price).eq(rec.list_price) ||
+        !D(prev.unit_cost).eq(rec.unit_cost) ||
+        prev.currency !== rec.currency;
       if (!prev) run.inserted++;
-      else if (!valueChanged && prev.price_updated_at === rec.price_updated_at) run.unchanged++;
+      else if (!valueChanged) run.unchanged++;
       else run.updated++;
       tenant.live.prices.set(key, {
-        ...rec,
-        // Critical: never overwrite ERP price_updated_at with synced_at.
-        price_updated_at: rec.price_updated_at,
-        last_price_value_changed_at: valueChanged ? rec.price_updated_at : (prev?.last_price_value_changed_at ?? rec.price_updated_at),
+        ...mergePriceFields(prev, rec),
+        // Copper TTL uses price_updated_at. Keep the previous observation when
+        // the list/cost values did not change, and never copy synced_at into it.
+        price_updated_at: valueChanged || !prev ? rec.price_updated_at : prev.price_updated_at,
+        last_price_value_changed_at: valueChanged
+          ? rec.price_updated_at
+          : (prev?.last_price_value_changed_at ?? rec.price_updated_at),
         synced_at: nowIso,
       });
     }
@@ -486,6 +503,62 @@ export class IngestService {
       throw err;
     }
   }
+}
+
+function keepText(next: string | null | undefined, prev: string | null | undefined): string {
+  const incoming = (next ?? "").trim();
+  if (incoming) return incoming;
+  return (prev ?? "").trim();
+}
+
+function mergeSkuFields(
+  prev: (CanonicalSkuRecord & { warnings?: string[] }) | undefined,
+  rec: CanonicalSkuRecord & { warnings?: string[] },
+): CanonicalSkuRecord & { warnings?: string[] } {
+  if (!prev) return rec;
+  return {
+    ...prev,
+    ...rec,
+    erp_code: keepText(rec.erp_code, prev.erp_code),
+    manufacturer_part_number: keepText(rec.manufacturer_part_number, prev.manufacturer_part_number),
+    raw_description: keepText(rec.raw_description, prev.raw_description),
+    brand_raw: keepText(rec.brand_raw, prev.brand_raw),
+    category_raw: keepText(rec.category_raw, prev.category_raw),
+    selling_uom: keepText(rec.selling_uom, prev.selling_uom),
+    base_uom: keepText(rec.base_uom, prev.base_uom),
+    sat_clave_prod_serv: keepText(rec.sat_clave_prod_serv, prev.sat_clave_prod_serv),
+    sat_clave_unidad: rec.sat_clave_unidad ?? prev.sat_clave_unidad ?? null,
+    pack_conversion_factor: rec.pack_conversion_factor || prev.pack_conversion_factor,
+    is_copper_indexed: rec.is_copper_indexed,
+    is_active: rec.is_active,
+    updated_at: rec.updated_at || prev.updated_at,
+  };
+}
+
+function mergePriceFields(
+  prev: (CanonicalPriceRecord & { last_price_value_changed_at: string; synced_at: string }) | undefined,
+  rec: CanonicalPriceRecord & { warnings?: string[] },
+): CanonicalPriceRecord {
+  if (!prev) {
+    return {
+      erp_sku_id: rec.erp_sku_id,
+      price_list_code: rec.price_list_code,
+      currency: rec.currency,
+      list_price: rec.list_price,
+      unit_cost: rec.unit_cost,
+      min_margin_pct: rec.min_margin_pct,
+      price_updated_at: rec.price_updated_at,
+    };
+  }
+  return {
+    erp_sku_id: rec.erp_sku_id || prev.erp_sku_id,
+    price_list_code: rec.price_list_code || prev.price_list_code,
+    currency: rec.currency || prev.currency,
+    list_price: rec.list_price,
+    unit_cost: rec.unit_cost,
+    min_margin_pct: rec.min_margin_pct ?? prev.min_margin_pct,
+    price_updated_at: rec.price_updated_at || prev.price_updated_at,
+  };
 }
 
 function skuEqual(a: CanonicalSkuRecord, b: CanonicalSkuRecord): boolean {

@@ -255,5 +255,10 @@ describe("Tier 1/2 E2E defect coverage", () => {
     expect(pdf.buffer.subarray(0, 4).toString()).toBe("%PDF");
     expect(pdf.buffer.byteLength).toBeGreaterThan(200);
     expect(pdf.whatsapp_summary).toContain("Adjuntamos PDF");
+
+    const exportEvent = getStore(tenant.distributor_id).audit.find((event) => event.action === "EXPORT_PDF");
+    expect(exportEvent?.actor_id).toBe(tenant.actor_id);
+    expect(exportEvent?.payload.actor_id).toBe(tenant.actor_id);
+    expect(exportEvent?.user_id).toBe(tenant.user.id);
   });
 });

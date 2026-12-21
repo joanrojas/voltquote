@@ -61,17 +61,24 @@ export async function renderApprovedQuotePdf(
 
   const filename = `${stored.quote.folio}.pdf`;
   stored.quote = { ...stored.quote, pdf_url: `memory://${filename}` };
-  await persistStore(tenant.distributor_id);
   appendAudit({
     id: newId(),
     distributor_id: tenant.distributor_id,
     user_id: tenant.user.id,
+    actor_id: tenant.actor_id,
     entity_type: "quote",
     entity_id: stored.quote.id,
     action: "EXPORT_PDF",
-    payload: { folio: stored.quote.folio, bytes: buffer.byteLength },
+    payload: {
+      folio: stored.quote.folio,
+      bytes: buffer.byteLength,
+      actor_id: tenant.actor_id,
+      actor_name: tenant.user.full_name,
+      viewer_mode: tenant.viewer_mode,
+    },
     created_at: new Date().toISOString(),
   });
+  await persistStore(tenant.distributor_id);
 
   const refreshed = await getWorkspace(tenant, rfqId);
   const whatsapp_summary =

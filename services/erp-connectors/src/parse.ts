@@ -1,18 +1,36 @@
 import { readFileSync } from "node:fs";
 import ExcelJS from "exceljs";
 
+/**
+ * RFC 4180-style CSV parser that treats inch marks in electrical descriptions
+ * (`1/2"`, `3/4"`) as literal characters unless the field itself is quoted.
+ * Quotes only open a field at the start of that field, so unquoted inch marks
+ * cannot swallow the following price, date, or row.
+ */
 export function parseCsv(text: string, delimiter = ","): Array<Record<string, string>> {
-  // Microsip tab exports leave inch marks (1/2") unquoted; only honor CSV quotes for comma files.
-  const honorQuotes = delimiter === ",";
+  const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const rows: string[][] = [];
   let current: string[] = [];
   let field = "";
   let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
-    if (honorQuotes && inQuotes) {
+  let atFieldStart = true;
+
+  const pushField = () => {
+    current.push(field);
+    field = "";
+    atFieldStart = true;
+  };
+  const pushRow = () => {
+    pushField();
+    if (current.some((cell) => cell.length > 0)) rows.push(current);
+    current = [];
+  };
+
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!;
+    if (inQuotes) {
       if (ch === '"') {
-        if (text[i + 1] === '"') {
+        if (source[i + 1] === '"') {
           field += '"';
           i++;
         } else {
@@ -23,29 +41,24 @@ export function parseCsv(text: string, delimiter = ","): Array<Record<string, st
       }
       continue;
     }
-    if (honorQuotes && ch === '"') {
+    if (ch === '"' && atFieldStart && field.length === 0) {
       inQuotes = true;
+      atFieldStart = false;
       continue;
     }
     if (ch === delimiter) {
-      current.push(field);
-      field = "";
+      pushField();
       continue;
     }
     if (ch === "\n") {
-      current.push(field);
-      if (current.some((c) => c.length > 0)) rows.push(current);
-      current = [];
-      field = "";
+      pushRow();
       continue;
     }
     if (ch === "\r") continue;
     field += ch;
+    atFieldStart = false;
   }
-  if (field.length || current.length) {
-    current.push(field);
-    if (current.some((c) => c.length > 0)) rows.push(current);
-  }
+  if (field.length || current.length) pushRow();
   if (rows.length === 0) return [];
   const headers = rows[0]!.map((h) => h.trim());
   return rows.slice(1).map((cols) => {
@@ -88,11 +101,18 @@ export async function readXlsxFile(path: string, headerRow = 1): Promise<Array<R
   return out;
 }
 
-function cellToString(value: ExcelJS.CellValue): string {
+export function cellToString(value: ExcelJS.CellValue): string {
   if (value === null || value === undefined) return "";
+  if (value instanceof Date) return formatExcelDate(value);
+  if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (typeof value === "object" && "text" in value && typeof value.text === "string") return value.text;
-  if (typeof value === "object" && "result" in value) return String(value.result ?? "");
+  if (typeof value === "object" && "result" in value) return cellToString(value.result as ExcelJS.CellValue);
   return String(value);
+}
+
+function formatExcelDate(value: Date): string {
+  if (Number.isNaN(value.getTime())) return "";
+  return value.toISOString();
 }
 
 export function asBool(value: string | boolean | undefined): boolean {
@@ -103,7 +123,18 @@ export function asBool(value: string | boolean | undefined): boolean {
 
 export function asNumber(value: string | number | undefined): number {
   if (typeof value === "number") return value;
-  const n = Number(String(value ?? "").replace(/,/g, ""));
+  const raw = String(value ?? "").trim();
+  const n = Number(normalizeNumericString(raw));
   if (!Number.isFinite(n)) throw new Error(`Número inválido: ${value}`);
   return n;
+}
+
+function normalizeNumericString(raw: string): string {
+  if (/^[+-]?\d{1,3}(,\d{3})+$/.test(raw) || /^[+-]?\d{1,3}(,\d{3})+\.\d+$/.test(raw)) {
+    return raw.replace(/,/g, "");
+  }
+  if (/^[+-]?\d+,\d{1,2}$/.test(raw)) {
+    return raw.replace(",", ".");
+  }
+  return raw.replace(/,/g, "");
 }

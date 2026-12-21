@@ -286,7 +286,7 @@ describe("Tier 3 security hardening", () => {
     if (previousVercel) process.env.VERCEL = previousVercel;
   });
 
-  it("bounds stored sandbox quotes after the in-memory cap", async () => {
+  it("does not silently evict stored quotes past 120 records", async () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-bound-seed");
     const template = getStore().rfqs.get(created.rfq.id)!;
@@ -302,8 +302,11 @@ describe("Tier 3 security hardening", () => {
         golden_rfq_id: null,
       });
     }
+    const before = getStore().rfqs.size;
     boundStoredQuotes();
-    expect(getStore().rfqs.size).toBeLessThanOrEqual(MAX_STORED_SANDBOX_RFQS);
+    expect(getStore().rfqs.size).toBe(before);
+    expect(getStore().rfqs.size).toBeGreaterThan(MAX_STORED_SANDBOX_RFQS);
     expect(getStore().rfqs.has(created.rfq.id)).toBe(true);
+    expect(getStore().rfqs.has("extra-0")).toBe(true);
   });
 });

@@ -104,6 +104,174 @@ describe("canonical ingest API", () => {
     expect(freshness[0]?.is_stale_copper).toBe(true);
   });
 
+  it("preserves price_updated_at when a DELTA reimport does not change the price", () => {
+    const service = new IngestService();
+    service.registerToken({ token: "tok-a", distributor_id: TENANT_A, scopes: ["ingest"] });
+    const principal = service.authenticate("Bearer tok-a");
+
+    const first = service.openRun(principal, {
+      tier: 1,
+      erp_type: "GENERIC",
+      sync_mode: "DELTA",
+      entity_types: ["SKU", "PRICE"],
+    });
+    service.stageChunk(principal, {
+      sync_run_id: first.id,
+      chunk_seq: 1,
+      entity_type: "SKU",
+      idempotency_key: `${first.id}:SKU:1`,
+      records: [sku("SLX597")],
+    });
+    service.stageChunk(principal, {
+      sync_run_id: first.id,
+      chunk_seq: 1,
+      entity_type: "PRICE",
+      idempotency_key: `${first.id}:PRICE:1`,
+      records: [price("SLX597")],
+    });
+    service.commit(principal, first.id);
+
+    const second = service.openRun(principal, {
+      tier: 1,
+      erp_type: "GENERIC",
+      sync_mode: "DELTA",
+      entity_types: ["SKU", "PRICE"],
+    });
+    service.stageChunk(principal, {
+      sync_run_id: second.id,
+      chunk_seq: 1,
+      entity_type: "SKU",
+      idempotency_key: `${second.id}:SKU:1`,
+      records: [sku("SLX597")],
+    });
+    service.stageChunk(principal, {
+      sync_run_id: second.id,
+      chunk_seq: 1,
+      entity_type: "PRICE",
+      idempotency_key: `${second.id}:PRICE:1`,
+      records: [price("SLX597", { price_updated_at: "2026-12-20T08:00:00-06:00" })],
+    });
+    service.commit(principal, second.id);
+
+    const liveSku = service.liveCatalog(principal).skus.get("SLX597");
+    const livePrice = [...service.liveCatalog(principal).prices.values()][0]!;
+    expect(liveSku?.raw_description).toBe("SKU SLX597");
+    expect(livePrice.price_updated_at).toBe("2026-12-14T09:00:00-06:00");
+    expect(livePrice.synced_at).not.toBe(livePrice.price_updated_at);
+  });
+
+  it("refreshes price_updated_at when only currency changes", () => {
+    const service = new IngestService();
+    service.registerToken({ token: "tok-a", distributor_id: TENANT_A, scopes: ["ingest"] });
+    const principal = service.authenticate("Bearer tok-a");
+
+    const first = service.openRun(principal, {
+      tier: 1,
+      erp_type: "GENERIC",
+      sync_mode: "DELTA",
+      entity_types: ["SKU", "PRICE"],
+    });
+    service.stageChunk(principal, {
+      sync_run_id: first.id,
+      chunk_seq: 1,
+      entity_type: "SKU",
+      idempotency_key: `${first.id}:SKU:1`,
+      records: [sku("SLX597")],
+    });
+    service.stageChunk(principal, {
+      sync_run_id: first.id,
+      chunk_seq: 1,
+      entity_type: "PRICE",
+      idempotency_key: `${first.id}:PRICE:1`,
+      records: [price("SLX597")],
+    });
+    service.commit(principal, first.id);
+
+    const second = service.openRun(principal, {
+      tier: 1,
+      erp_type: "GENERIC",
+      sync_mode: "DELTA",
+      entity_types: ["PRICE"],
+    });
+    service.stageChunk(principal, {
+      sync_run_id: second.id,
+      chunk_seq: 1,
+      entity_type: "PRICE",
+      idempotency_key: `${second.id}:PRICE:1`,
+      records: [price("SLX597", { currency: "USD", price_updated_at: "2026-12-20T08:00:00-06:00" })],
+    });
+    service.commit(principal, second.id);
+
+    const livePrice = [...service.liveCatalog(principal).prices.values()][0]!;
+    expect(livePrice.currency).toBe("USD");
+    expect(livePrice.list_price).toBe(8025);
+    expect(livePrice.price_updated_at).toBe("2026-12-20T08:00:00-06:00");
+  });
+
+  it("preserves price_updated_at independently for each price list of the same SKU", () => {
+    const service = new IngestService();
+    service.registerToken({ token: "tok-a", distributor_id: TENANT_A, scopes: ["ingest"] });
+    const principal = service.authenticate("Bearer tok-a");
+
+    const first = service.openRun(principal, {
+      tier: 1,
+      erp_type: "GENERIC",
+      sync_mode: "DELTA",
+      entity_types: ["SKU", "PRICE"],
+    });
+    service.stageChunk(principal, {
+      sync_run_id: first.id,
+      chunk_seq: 1,
+      entity_type: "SKU",
+      idempotency_key: `${first.id}:SKU:1`,
+      records: [sku("SLX597")],
+    });
+    service.stageChunk(principal, {
+      sync_run_id: first.id,
+      chunk_seq: 1,
+      entity_type: "PRICE",
+      idempotency_key: `${first.id}:PRICE:1`,
+      records: [
+        price("SLX597", { price_list_code: "LISTA_BASE", price_updated_at: "2026-12-14T09:00:00-06:00" }),
+        price("SLX597", {
+          price_list_code: "LISTA_MAYOREO",
+          list_price: 7500,
+          unit_cost: 6000,
+          price_updated_at: "2026-12-15T09:00:00-06:00",
+        }),
+      ],
+    });
+    service.commit(principal, first.id);
+
+    const second = service.openRun(principal, {
+      tier: 1,
+      erp_type: "GENERIC",
+      sync_mode: "DELTA",
+      entity_types: ["PRICE"],
+    });
+    service.stageChunk(principal, {
+      sync_run_id: second.id,
+      chunk_seq: 1,
+      entity_type: "PRICE",
+      idempotency_key: `${second.id}:PRICE:1`,
+      records: [
+        price("SLX597", { price_list_code: "LISTA_BASE", price_updated_at: "2026-12-20T08:00:00-06:00" }),
+        price("SLX597", {
+          price_list_code: "LISTA_MAYOREO",
+          list_price: 7400,
+          unit_cost: 5900,
+          price_updated_at: "2026-12-21T08:00:00-06:00",
+        }),
+      ],
+    });
+    service.commit(principal, second.id);
+
+    const live = service.liveCatalog(principal).prices;
+    expect(live.get("SLX597::LISTA_BASE")?.price_updated_at).toBe("2026-12-14T09:00:00-06:00");
+    expect(live.get("SLX597::LISTA_MAYOREO")?.list_price).toBe(7400);
+    expect(live.get("SLX597::LISTA_MAYOREO")?.price_updated_at).toBe("2026-12-21T08:00:00-06:00");
+  });
+
   it("isolates tenants so A cannot read or commit B runs", () => {
     const service = new IngestService();
     service.registerToken({ token: "tok-a", distributor_id: TENANT_A, scopes: ["ingest"] });
