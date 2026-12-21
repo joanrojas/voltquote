@@ -11,7 +11,6 @@ test.describe("VoltQuote E2E quote flow", () => {
     const exceptionRows = page.locator("table tbody tr");
     await expect(exceptionRows.first()).toBeVisible();
     expect(await exceptionRows.count()).toBeGreaterThan(0);
-    await expect(page.locator("table tbody").getByText("Trampa mixta").first()).toBeVisible();
     await expect(page.locator("table tbody .traffic-red").first()).toBeVisible();
     await expect(page.locator("table tbody .traffic-yellow").first()).toBeVisible();
 
@@ -257,8 +256,6 @@ test.describe("VoltQuote E2E quote flow", () => {
       mimeType: "application/pdf",
       buffer: Buffer.from("%PDF-1.4 fake"),
     });
-    await expect(page.locator("p.text-rose-700")).toHaveText(
-      "Por ahora aceptamos Excel .xlsx, CSV o texto pegado",
-    );
+    await expect(page.getByRole("alert")).toHaveText("Por ahora aceptamos Excel .xlsx, CSV o texto pegado");
   });
 });

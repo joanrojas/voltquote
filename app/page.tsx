@@ -322,9 +322,21 @@ export default function IntakeQueuePage() {
           </button>
         </section>
         {notice ? <p className="text-sm text-slate-700">{notice}</p> : null}
-        {create.error ? <p className="text-sm text-rose-700">{(create.error as Error).message}</p> : null}
-        {inbox.error ? <p className="text-sm text-rose-700">{(inbox.error as Error).message}</p> : null}
-        {customers.error ? <p className="text-sm text-rose-700">{(customers.error as Error).message}</p> : null}
+        {create.error ? (
+          <p className="text-sm text-rose-700" role="alert">
+            {(create.error as Error).message}
+          </p>
+        ) : null}
+        {inbox.error ? (
+          <p className="text-sm text-rose-700" role="alert">
+            {(inbox.error as Error).message}
+          </p>
+        ) : null}
+        {customers.error ? (
+          <p className="text-sm text-rose-700" role="alert">
+            {(customers.error as Error).message}
+          </p>
+        ) : null}
       </aside>
 
       <section className="rounded-xl border border-slate-200 bg-white shadow-sm">

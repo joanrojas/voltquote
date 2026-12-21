@@ -148,7 +148,9 @@ export default function ReviewWorkspacePage() {
         }>;
       }>(`/api/catalog/search?q=${encodeURIComponent(debouncedQ)}`),
     enabled: drawerOpen && drawerTab === "catalog",
+    placeholderData: undefined,
   });
+  const catalogItems = catalog.isFetching || catalogQ !== debouncedQ ? [] : (catalog.data?.items ?? []);
 
   const move = useCallback(
     (delta: number) => {
@@ -304,6 +306,7 @@ export default function ReviewWorkspacePage() {
       ) : null}
       {toast ? (
         <div
+          role={toast.kind === "error" ? "alert" : "status"}
           className={`border-b px-4 py-2 text-xs ${
             toast.kind === "error" ? "border-rose-200 bg-rose-50 text-rose-800" : "border-emerald-200 bg-emerald-50 text-emerald-900"
           }`}
@@ -748,31 +751,44 @@ export default function ReviewWorkspacePage() {
                 value={catalogQ}
                 onChange={(e) => setCatalogQ(e.target.value)}
               />
-              <ul className="mt-2 space-y-2 text-sm">
-                {(catalog.data?.items ?? []).map((item) => (
-                  <li key={item.erp_sku_id} className="rounded border p-2">
-                    <div className="font-medium">
-                      {item.erp_code} · {item.raw_description} · {item.canonical_brand}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {item.list_price != null ? formatMxn(item.list_price, item.currency ?? "MXN") : "—"} · Stock{" "}
-                      {item.qty_available_total}
-                    </div>
-                    <button
-                      className="mt-1 text-copper-700 underline"
-                      onClick={() =>
-                        patch.mutate({
-                          lineId: active.id,
-                          matched_sku_id: item.erp_sku_id,
-                          match_type: "MANUAL",
-                        })
-                      }
-                    >
-                      Seleccionar
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              {catalog.isFetching || catalogQ !== debouncedQ ? (
+                <p className="mt-2 text-sm text-slate-600">Buscando en el catálogo…</p>
+              ) : catalog.error ? (
+                <p className="mt-2 text-sm text-rose-700" role="alert">
+                  {(catalog.error as Error).message || "No se pudo buscar el catálogo. Reintenta."}
+                </p>
+              ) : catalogItems.length === 0 ? (
+                <p className="mt-2 text-sm text-slate-600">
+                  No hay SKUs para “{catalogQ.trim() || "esta búsqueda"}”. Prueba código, MPN o descripción.
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-2 text-sm">
+                  {catalogItems.map((item) => (
+                    <li key={item.erp_sku_id} className="rounded border p-2">
+                      <div className="font-medium">
+                        {item.erp_code} · {item.raw_description} · {item.canonical_brand}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {item.list_price != null ? formatMxn(item.list_price, item.currency ?? "MXN") : "—"} · Stock{" "}
+                        {item.qty_available_total}
+                      </div>
+                      <button
+                        className="mt-1 text-copper-700 underline"
+                        disabled={patch.isPending}
+                        onClick={() =>
+                          patch.mutate({
+                            lineId: active.id,
+                            matched_sku_id: item.erp_sku_id,
+                            match_type: "MANUAL",
+                          })
+                        }
+                      >
+                        Seleccionar
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           {requiresNomDisclaimer(active) ? (
