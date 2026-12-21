@@ -1,6 +1,8 @@
 import { readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
+import ExcelJS from "exceljs";
 import { beforeEach, describe, expect, it } from "vitest";
+import { POST } from "../app/api/rfqs/route";
 import { createRfq, getAuditTrail, getWorkspace, patchQuoteLine } from "../src/lib/quote-service";
 import { ApiError } from "../src/lib/errors";
 import { toErrorResponse } from "../src/lib/http";
@@ -24,6 +26,16 @@ const TEST_SUPERVISOR_PIN = `pin-${crypto.randomUUID()}`;
 
 function vqTempDirs(): string[] {
   return readdirSync(tmpdir()).filter((name) => name.startsWith("vq-"));
+}
+
+function uploadBom(name: string, contents: BlobPart) {
+  const form = new FormData();
+  form.append("files", new Blob([contents]), name);
+  return POST(new Request("http://voltquote.local/api/rfqs", {
+    method: "POST",
+    headers: { "Idempotency-Key": crypto.randomUUID() },
+    body: form,
+  }));
 }
 
 describe("Tier 3 security hardening", () => {
@@ -189,39 +201,32 @@ describe("Tier 3 security hardening", () => {
     expect(leaked).toEqual([]);
   });
 
-  it("returns 400 VALIDATION_ERROR for headerless or unrecognized CSV and Excel BOMs", async () => {
-    const tenant = await sandboxTenant();
-    await expect(
-      createRfq(
-        tenant,
-        {
-          files: [
-            {
-              name: "bom.csv",
-              mime: "text/csv",
-              buffer: Buffer.from("10,PZA,pastilla QO 1P 20A\n", "utf8"),
-            },
-          ],
-        },
-        "idem-headerless-csv",
-      ),
-    ).rejects.toMatchObject({ status: 400, code: "VALIDATION_ERROR" } satisfies Partial<ApiError>);
+  it("accepts a headerless quantity, unit, description CSV without dropping its first line", async () => {
+    const response = await uploadBom("bom.csv", '10,PZA,pastilla QO 1P 20A\n"1,200",M,"cable THW, negro"\n');
+    expect(response.status).toBe(201);
+    expect((await response.json()).rfq_lines).toMatchObject([
+      { parsed_qty: 10, parsed_uom: "PZA", raw_text: "pastilla QO 1P 20A", source_ref: { row: 1 } },
+      { parsed_qty: 1200, parsed_uom: "M", raw_text: "cable THW, negro", source_ref: { row: 2 } },
+    ]);
+  });
 
-    await expect(
-      createRfq(
-        tenant,
-        {
-          files: [
-            {
-              name: "bom.xlsx",
-              mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-              buffer: Buffer.from("not-an-excel-file"),
-            },
-          ],
-        },
-        "idem-unrecognized-xlsx",
-      ),
-    ).rejects.toMatchObject({ status: 400, code: "VALIDATION_ERROR" } satisfies Partial<ApiError>);
+  it.each([
+    ["unknown.csv", "foo,bar,baz\n10,PZA,pastilla\n"],
+    ["incomplete.csv", "10,PZA,pastilla\n2,M\n"],
+    ["broken.csv", 'Cantidad,U.M.,Descripción\n2,M,"cable\n'],
+    ["broken.xlsx", "not-an-excel-file"],
+  ])("returns HTTP 400 VALIDATION_ERROR for %s", async (name, contents) => {
+    const response = await uploadBom(name, contents);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
+  });
+
+  it("returns HTTP 400 VALIDATION_ERROR for a readable workbook without BOM headers", async () => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet("Datos").addRow([10, "PZA", "pastilla QO 1P 20A"]);
+    const response = await uploadBom("unknown.xlsx", await workbook.xlsx.writeBuffer());
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "VALIDATION_ERROR" } });
   });
 
   it("attributes AuditEvent.actor_id to the resolved viewer instead of a hardcoded sandbox rep", async () => {

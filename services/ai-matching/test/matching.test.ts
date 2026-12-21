@@ -597,9 +597,28 @@ describe("Wave 1.1 matcher regressions", () => {
     expect(parseBomQty("10,000")).toBe(10000);
 
     const lines = extractCsvBom(
-      'Cantidad;U.M.;Descripción\n"1,200";M;CAB CU THW-LS CAL 12 NG VIAKON\n"1,200.50";M;CAB CU THW-LS CAL 12 RJ VIAKON\n"2,5";M;POLIDUCTO NARANJA 3/4 IN\n',
+      'Cantidad;U.M.;Descripción\n"1,200";M;CAB CU THW-LS CAL 12 NG VIAKON\n"10,000";M;CABLE THW\n"1,200.50";M;CAB CU THW-LS CAL 12 RJ VIAKON\n"2,5";M;POLIDUCTO NARANJA 3/4 IN\n',
     );
-    expect(lines.map((line) => line.parsed_qty)).toEqual([1200, 1200.5, 2.5]);
+    expect(lines.map((line) => line.parsed_qty)).toEqual([1200, 10000, 1200.5, 2.5]);
+  });
+
+  it("keeps every CSV row when descriptions contain unquoted inch marks", () => {
+    const lines = extractCsvBom(
+      'Cantidad,U.M.,Descripción\n10,PZA,tubo conduit 3/4"\n5,PZA,pastilla QO 20A\n8,PZA,codo 1/2"\n3,PZA,"cople ""EMT"" 1"""\n',
+    );
+    expect(lines.map((line) => [line.parsed_qty, line.raw_text])).toEqual([
+      [10, 'tubo conduit 3/4"'],
+      [5, "pastilla QO 20A"],
+      [8, 'codo 1/2"'],
+      [3, 'cople "EMT" 1"'],
+    ]);
+  });
+
+  it("only infers headerless CSV columns for complete BOM rows with recognized units", () => {
+    const [line] = extractCsvBom('2,5;M;tubo conduit 3/4"\n');
+    expect(line).toMatchObject({ parsed_qty: 2.5, parsed_uom: "M", raw_text: 'tubo conduit 3/4"' });
+    expect(() => extractCsvBom("10,PZA,pastilla\n2,unknown,cable")).toThrow();
+    expect(() => extractCsvBom("10,PZA,pastilla\n1,200,M,cable")).toThrow();
   });
 
   it("extracts multi-sheet Excel BOMs with MARCA/CLAVE/MPN columns", async () => {
@@ -618,7 +637,7 @@ describe("Wave 1.1 matcher regressions", () => {
       control.getCell("A1").value = "Hoja de control";
       control.addRow([]);
       control.addRow(["Cantidad", "U.M.", "Marca", "Código", "No. Parte", "Concepto"]);
-      control.addRow([2, "PZA", "BUSSMANN", "BUS-FRS-R-30", "FRS-R30", "FUSIBLE FRS-R 30A BUSSMANN 600V"]);
+      control.addRow(["10,000", "PZA", "BUSSMANN", "BUS-FRS-R-30", "FRS-R30", "FUSIBLE FRS-R 30A BUSSMANN 600V"]);
       await wb.xlsx.writeFile(path);
 
       const lines = await extractExcelBom(path);
@@ -627,6 +646,7 @@ describe("Wave 1.1 matcher regressions", () => {
       expect(lines[0]?.parsed_sku).toBe("QO120");
       expect(lines[0]?.parsed_brand).toBe("SQD");
       expect(lines[1]?.source_ref.sheet).toBe("CONTROL");
+      expect(lines[1]?.parsed_qty).toBe(10000);
       expect(lines[1]?.parsed_mpn).toBe("FRS-R30");
     } finally {
       rmSync(dir, { recursive: true, force: true });
