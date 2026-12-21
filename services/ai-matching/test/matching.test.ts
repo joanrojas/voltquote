@@ -440,6 +440,7 @@ describe("Wave 1.1 matcher regressions", () => {
       expect(parsed.qty, raw).toBe(expectedQty);
       expect(parsed.uom, raw).toBe("RLL100");
       expect(parsed.wants_roll, raw).toBe(true);
+      expect(parsed.wants_cut_meter, raw).toBe(false);
     }
 
     const meters = parseMexicanElectricalQuery("100 m cable 12 negro THW Condumex");
@@ -471,6 +472,21 @@ describe("Wave 1.1 matcher regressions", () => {
 
     const missingGauge = parseMexicanElectricalQuery("cable del 12");
     expect(missingGauge.specs.gauge_awg).toBe("12");
+
+    for (const raw of ["poliducto del 2", "tubo conduit del 2"]) {
+      const parsed = parseMexicanElectricalQuery(raw);
+      expect(parsed.category, raw).toBe("conduit");
+      expect(parsed.specs.gauge_awg, raw).toBeUndefined();
+    }
+
+    const breaker = parseMexicanElectricalQuery("pastilla QO del 20");
+    expect(breaker.category).toBe("breaker");
+    expect(breaker.specs.gauge_awg).toBeUndefined();
+    expect(breaker.specs.amps).toBeUndefined();
+
+    const fuse = parseMexicanElectricalQuery("fusible del 60");
+    expect(fuse.category).toBe("fuse");
+    expect(fuse.specs.gauge_awg).toBeUndefined();
   });
 
   it("parses Mexican thousands-grouped and decimal-comma BOM quantities", () => {

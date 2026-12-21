@@ -95,9 +95,14 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   const cal =
     text.match(/\b(?:CAL(?:IBRE)?\.?|AWG|#)\s*([0-9]{1,2}(?:\/0)?)\b/) ||
     text.match(/\bCABLE\s+(?:DEL\s+)?([0-9]{1,2}(?:\/0)?)\b/) ||
-    text.match(/\bDEL\s+([0-9]{1,2}(?:\/0)?)\b/) ||
     text.match(/#\s*([0-9]{1,2}(?:\/0)?)/);
   if (cal?.[1]) specs.gauge_awg = cal[1];
+  // Bare "del 12" is counter cable slang. Do not treat "pastilla del 20" or
+  // "poliducto del 2" as AWG, and only apply it on cable/uncategorized queries.
+  if (!specs.gauge_awg && (category === "cable" || !category)) {
+    const delGauge = text.match(/\bDEL\s+(14|12|10|8|6|4|2|1\/0)\b/);
+    if (delGauge?.[1]) specs.gauge_awg = delGauge[1];
+  }
 
   if (/\bTHW-?2-?LS\b/.test(text) || /\bTHW2LS\b/.test(text) || compact.includes("THW2LS")) {
     specs.insulation = "THW-2-LS";
@@ -264,7 +269,13 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     poles_unconfirmed,
     missing_critical_spec,
     wants_roll: packUom === "RLL100" || /\b(ROLLO|ROLLOS|RLL)\b/.test(text),
-    wants_cut_meter: packUom === "M" || (/\b(METRO|METROS|MTS)\b/.test(text) && packUom !== "RLL100"),
+    wants_cut_meter:
+      packUom === "M" ||
+      (/\b(METRO|METROS|MTS)\b/.test(text) &&
+        packUom !== "RLL100" &&
+        packUom !== "CAR1000" &&
+        qtyUom.uom !== "RLL100" &&
+        qtyUom.uom !== "CAR1000"),
     mpn_guess,
   };
 }
@@ -316,14 +327,12 @@ function extractCategory(text: string): SkuCategory | null {
   if (/\b(CABLE|CABLES|CAB CU|THW|XHHW)\b/.test(text) || (/\bCAL(?:IBRE)?\b/.test(text) && /\b(AWG|THW|COBRE|CU)\b/.test(text))) {
     return "cable";
   }
-  if (/\bDEL\s+(?:14|12|10|8|6|4|2|1\/0)\b/.test(text)) {
-    return "cable";
-  }
   if (/\b(POLIDUCTO|POLIDUTO|CONDUIT|TUBOS?|CANALETA|CHAROLA|COPLES?|CONECTORES?|CODOS?)\b/.test(text)) return "conduit";
   if (/\b(CONTACTOS?|APAGADOR(?:ES)?|PLACAS?|GFCI)\b/.test(text)) return "wiring_device";
   if (/\bGABINETES?\b/.test(text)) return "enclosure";
   if (/\b(LUMINARIA|LAMPARA)S?\b/.test(text) || /\bLED[- ]?(T8|HB|REF)\b/.test(text) || /\bREFLECTORES?\b/.test(text) || /\bHIGH\s*BAY\b/.test(text)) return "lighting";
   if (/\bCAL\b/.test(text) && /\b(12|10|8|14|6)\b/.test(text)) return "cable";
+  if (/\bDEL\s+(?:14|12|10|8|6|4|2|1\/0)\b/.test(text)) return "cable";
   return null;
 }
 
