@@ -228,6 +228,13 @@ describe("evaluateApprovalGates", () => {
           flags: ["BELOW_MARGIN_FLOOR"],
           margin_override_reason: "COMPETITOR_MATCH",
           margin_approved_by_user_id: "sup",
+          approval_snapshot: {
+            sku_code: "QO120",
+            quantity: 1,
+            uom: "PZA",
+            discount_pct: 0,
+            margin_pct: 30,
+          },
         }),
       ],
       distributor,
@@ -235,5 +242,31 @@ describe("evaluateApprovalGates", () => {
     );
     expect(cleared.find((g) => g.code === "BELOW_MARGIN_FLOOR")?.blocked).toBe(false);
     expect(cleared.find((g) => g.code === "UNRESOLVED_RED_LINES")?.blocked).toBe(false);
+  });
+
+  it("rejects a supervisor override whose approval snapshot no longer matches the line", () => {
+    const gates = evaluateApprovalGates(
+      quote(),
+      [
+        line({
+          traffic_light: "RED",
+          flags: ["BELOW_MARGIN_FLOOR"],
+          margin_override_reason: "COMPETITOR_MATCH",
+          margin_approved_by_user_id: "sup",
+          line_margin_pct: 8,
+          approval_snapshot: {
+            sku_code: "QO120",
+            quantity: 1,
+            uom: "PZA",
+            discount_pct: 0,
+            margin_pct: 30,
+          },
+        }),
+      ],
+      distributor,
+      user,
+    );
+    expect(gates.find((g) => g.code === "BELOW_MARGIN_FLOOR")?.blocked).toBe(true);
+    expect(gates.find((g) => g.code === "UNRESOLVED_RED_LINES")?.blocked).toBe(true);
   });
 });

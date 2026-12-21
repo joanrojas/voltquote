@@ -38,6 +38,64 @@ describe("canonical Zod validators", () => {
     expect(parsed.selling_uom).toBe("RLL100");
   });
 
+  it("requires price_updated_at to be an offset datetime and accepts UOM_ERROR flags", () => {
+    expect(() =>
+      CanonicalPriceRecordSchema.parse({
+        erp_sku_id: "SLX597",
+        price_list_code: "LISTA_BASE",
+        currency: "MXN",
+        list_price: 8025.0,
+        unit_cost: 6420.0,
+        min_margin_pct: 12.0,
+        price_updated_at: "2026-12-19",
+      }),
+    ).toThrow();
+    expect(() =>
+      CanonicalPriceRecordSchema.parse({
+        erp_sku_id: "SLX597",
+        price_list_code: "LISTA_BASE",
+        currency: "MXN",
+        list_price: 8025.0,
+        unit_cost: 6420.0,
+        min_margin_pct: 12.0,
+        price_updated_at: "not-a-date",
+      }),
+    ).toThrow();
+    expect(
+      CanonicalPriceRecordSchema.parse({
+        erp_sku_id: "SLX597",
+        price_list_code: "LISTA_BASE",
+        currency: "MXN",
+        list_price: 8025.0,
+        unit_cost: 6420.0,
+        min_margin_pct: 12.0,
+        price_updated_at: "2026-12-19T18:30:00-06:00",
+      }).price_updated_at,
+    ).toBe("2026-12-19T18:30:00-06:00");
+    expect(
+      QuoteLineSchema.parse({
+        id: "ql1",
+        quote_id: "q1",
+        rfq_line_id: "l1",
+        matched_sku_id: "sku-1",
+        match_type: "EXACT",
+        traffic_light: "RED",
+        flags: ["UOM_ERROR"],
+        quoted_qty: 50,
+        quoted_uom: "RLL100",
+        conversion_formula: null,
+        unit_list_price: 100,
+        discount_pct: 20,
+        unit_net_price: 80,
+        unit_cost: 60,
+        line_total: 4000,
+        line_margin_pct: 25,
+        match_confidence: 0.95,
+        candidate_alternatives: [],
+      }).flags,
+    ).toContain("UOM_ERROR");
+  });
+
   it("accepts price, stock, and customer canonical records", () => {
     expect(
       CanonicalPriceRecordSchema.parse({

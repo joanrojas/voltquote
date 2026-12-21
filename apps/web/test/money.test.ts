@@ -25,6 +25,14 @@ describe("display helpers", () => {
     expect(copperTtlLabel(120, 48)).toContain("desactualizado");
   });
 
+  it("does not interpolate Infinity or NaN copper ages into the Spanish badge", () => {
+    expect(copperTtlLabel(Number.POSITIVE_INFINITY, 48)).toBe(
+      "Precio cobre desactualizado — confirmar antes de cotizar",
+    );
+    expect(copperTtlLabel(Number.NaN, 48)).toBe("Precio cobre desactualizado — confirmar antes de cotizar");
+    expect(copperTtlLabel(Number.POSITIVE_INFINITY, 48)).not.toMatch(/Infinity|NaN/);
+  });
+
   it("clamps matcher scores above 1 to 100%", () => {
     expect(formatConfidence(1.32)).toBe("100%");
   });

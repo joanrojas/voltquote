@@ -14,7 +14,14 @@ import type {
 } from "@voltquote/schema";
 import { IVA_RATE, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { decodeCsvText, extractCsvBom, extractExcelBom, extractWhatsAppLines } from "@voltquote/ai-matching";
-import { canSendQuote, DiscountCeilingError, assertDiscountWithinCeiling, discountCeilingPct } from "@voltquote/pricing";
+import {
+  canSendQuote,
+  copperAgeHours,
+  DiscountCeilingError,
+  assertDiscountWithinCeiling,
+  discountCeilingPct,
+  isCopperPriceStale,
+} from "@voltquote/pricing";
 import { evaluateApprovalGates, gatesAreClear } from "./approval-gates";
 import {
   applyEffectiveTrafficLight,
@@ -31,13 +38,14 @@ import {
   priceMatchedLine,
   pricingContext,
   recommendedValidUntil,
+  runtimeNow,
 } from "./pricing-bridge";
 import { loadSandboxCatalog, type SandboxCatalog } from "./sandbox-data";
 import {
-  assertPinAttemptAllowed,
-  pinAttemptKey,
-  recordPinFailure,
-  recordPinSuccess,
+  assertPinAttemptsAllowed,
+  pinAttemptKeys,
+  recordPinFailures,
+  recordPinSuccesses,
 } from "./pin-rate-limit";
 import {
   appendAudit,
@@ -380,6 +388,10 @@ function unmatchedLine(args: {
     mount_warning: detectMountWarning(args.rfqLine.raw_text),
     discount_ceiling_pct: 0,
     allowed_uoms: allowedUomsForSku(null),
+    uom_error: null,
+    discount_is_manual: false,
+    discount_manual_sku_id: null,
+    approval_snapshot: null,
   };
 }
 
@@ -516,8 +528,95 @@ function priceRfqLine(args: {
     mount_warning: detectMountWarning(rfqLine.raw_text),
     discount_ceiling_pct: discountCeilingPct(customer, sku.brand_raw),
     allowed_uoms: allowedUomsForSku(sku),
+    uom_error: priced.uom_error,
+    discount_is_manual: preserve.discount_is_manual ?? false,
+    discount_manual_sku_id: preserve.discount_manual_sku_id ?? null,
+    approval_snapshot: preserve.approval_snapshot ?? null,
   };
+  if (priced.uom_error && !pricedLine.flags.includes("UOM_ERROR")) {
+    pricedLine.flags = [...pricedLine.flags, "UOM_ERROR"];
+  }
   return applyEffectiveTrafficLight(pricedLine);
+}
+
+function lineApprovalSnapshot(line: WorkspaceQuoteLine): NonNullable<WorkspaceQuoteLine["approval_snapshot"]> {
+  return {
+    sku_code: line.matched_sku_id,
+    quantity: line.requested_qty,
+    uom: line.requested_uom,
+    discount_pct: line.discount_pct,
+    margin_pct: line.line_margin_pct,
+  };
+}
+
+function stampApprovalSnapshot(line: WorkspaceQuoteLine): void {
+  line.approval_snapshot = lineApprovalSnapshot(line);
+}
+
+function clearLineApprovals(line: WorkspaceQuoteLine): void {
+  line.uom_confirmed_by_user_id = null;
+  line.copper_price_confirmed_at = null;
+  line.copper_confirm_note = null;
+  line.margin_approved_by_user_id = null;
+  line.margin_override_reason = null;
+  line.margin_override_note = null;
+  line.approval_snapshot = null;
+}
+
+export function approvalSnapshotMatches(line: WorkspaceQuoteLine): boolean {
+  const snapshot = line.approval_snapshot;
+  if (!snapshot) return false;
+  return (
+    snapshot.sku_code === line.matched_sku_id &&
+    snapshot.quantity === line.requested_qty &&
+    snapshot.uom === line.requested_uom &&
+    snapshot.discount_pct === line.discount_pct &&
+    snapshot.margin_pct === line.line_margin_pct
+  );
+}
+
+export function invalidateStaleApprovals(line: WorkspaceQuoteLine): WorkspaceQuoteLine {
+  const hasApproval = Boolean(
+    line.uom_confirmed_by_user_id || line.copper_price_confirmed_at || line.margin_approved_by_user_id,
+  );
+  if (hasApproval && !approvalSnapshotMatches(line)) {
+    clearLineApprovals(line);
+  }
+  return line;
+}
+
+function commercialPatchChanged(
+  current: WorkspaceQuoteLine,
+  next: { sku: string | null; qty: number; uom: string; discount: number },
+): boolean {
+  return (
+    next.sku !== current.matched_sku_id ||
+    next.qty !== current.requested_qty ||
+    next.uom !== current.requested_uom ||
+    next.discount !== current.discount_pct
+  );
+}
+
+export function revalidateCopperTtl(stored: StoredRfq, catalog: SandboxCatalog, now = runtimeNow()): void {
+  const ttl = catalog.distributor.copper_ttl_hours;
+  for (const line of stored.quote_lines) {
+    if (!line.is_copper_indexed || line.status_override === "DISCARDED" || !line.matched_sku_id) continue;
+    const sku = catalog.skuById.get(line.matched_sku_id);
+    const price = catalog.priceBySku.get(line.matched_sku_id);
+    const flags: QuoteLineFlag[] = line.flags.filter((flag) => flag !== "STALE_COPPER");
+    if (!sku || !price) {
+      flags.push("STALE_COPPER");
+      line.flags = flags;
+      line.copper_age_hours = Number.POSITIVE_INFINITY;
+      applyEffectiveTrafficLight(line);
+      continue;
+    }
+    const age = copperAgeHours(price.price_updated_at, now);
+    line.copper_age_hours = age;
+    if (isCopperPriceStale(sku, price, now, ttl)) flags.push("STALE_COPPER");
+    line.flags = flags;
+    applyEffectiveTrafficLight(line);
+  }
 }
 
 function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
@@ -547,7 +646,7 @@ function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
     traffic_light: line.traffic_light,
     flags: line.flags,
     lock_reason: line.lock_reason,
-    uom_error: null,
+    uom_error: line.uom_error ?? (line.flags.includes("UOM_ERROR") ? "UOM_ERROR" : null),
   }));
   const totals = aggregateActiveLines(pricedLike, ctx);
   const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "DISCARDED");
@@ -1349,7 +1448,7 @@ function supervisorFromPin(
   pin: string | undefined,
   tenant: TenantContext,
 ): AppUser {
-  const key = pinAttemptKey(tenant.distributor_id, tenant.actor_id);
+  const keys = pinAttemptKeys(tenant.distributor_id, tenant.client_ip);
   const expected = process.env.VOLTQUOTE_SUPERVISOR_PIN?.trim();
   if (!expected) {
     throw new ApiError(
@@ -1358,17 +1457,17 @@ function supervisorFromPin(
       "El PIN de supervisor no está configurado en este entorno",
     );
   }
-  assertPinAttemptAllowed(key);
+  assertPinAttemptsAllowed(keys);
   if (!pinsMatch(pin, expected)) {
-    recordPinFailure(key);
-    assertPinAttemptAllowed(key);
+    recordPinFailures(keys);
+    assertPinAttemptsAllowed(keys);
     throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
   }
   const supervisor = catalog.users.find((u) => u.role === "SUPERVISOR");
   if (!supervisor) {
     throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
   }
-  recordPinSuccess(key);
+  recordPinSuccesses(keys);
   return supervisor;
 }
 
@@ -1434,9 +1533,25 @@ export async function patchQuoteLine(
   if (!Number.isFinite(requested_qty) || requested_qty <= 0) {
     throw new ApiError(400, "VALIDATION_ERROR", "La cantidad debe ser un número mayor a cero");
   }
-  const discount = body.discount_pct ?? current.discount_pct;
+  const skuChanged = nextSku !== current.matched_sku_id;
+  let discountIsManual = Boolean(current.discount_is_manual);
+  let discountManualSkuId = current.discount_manual_sku_id ?? null;
+  let discount: number | undefined;
   if (body.discount_pct !== undefined) {
     assertRequestedDiscount(customer, body.discount_pct, tenant);
+    discount = body.discount_pct;
+    discountIsManual = true;
+    discountManualSkuId = nextSku;
+  } else if (skuChanged) {
+    if (current.discount_is_manual && current.discount_manual_sku_id === nextSku) {
+      discount = current.discount_pct;
+    } else {
+      discount = undefined;
+      discountIsManual = false;
+      discountManualSkuId = null;
+    }
+  } else {
+    discount = current.discount_pct;
   }
   if (body.requested_uom || body.quoted_uom) {
     const skuForUom = nextSku ? catalog.skuById.get(nextSku) : null;
@@ -1464,11 +1579,34 @@ export async function patchQuoteLine(
     preserve: {
       ...current,
       status_override: current.status_override,
+      discount_is_manual: discountIsManual,
+      discount_manual_sku_id: discountManualSkuId,
     },
   });
+  updated.discount_is_manual = discountIsManual;
+  updated.discount_manual_sku_id = discountManualSkuId;
+
+  if (
+    commercialPatchChanged(current, {
+      sku: updated.matched_sku_id,
+      qty: updated.requested_qty,
+      uom: updated.requested_uom,
+      discount: updated.discount_pct,
+    })
+  ) {
+    clearLineApprovals(updated);
+  }
 
   if (body.confirm_uom) {
+    if (updated.uom_error || updated.flags.includes("UOM_ERROR")) {
+      throw new ApiError(
+        422,
+        "UOM_ERROR",
+        updated.uom_error ?? "La unidad de medida no se puede convertir para este SKU",
+      );
+    }
     updated.uom_confirmed_by_user_id = tenant.user.id;
+    stampApprovalSnapshot(updated);
     audit(tenant, "CONFIRM_UOM", updated.id, {
       conversion_formula: updated.conversion_formula,
       before,
@@ -1489,16 +1627,25 @@ export async function patchQuoteLine(
   if (body.confirm_stale_copper) {
     updated.copper_price_confirmed_at = new Date().toISOString();
     updated.copper_confirm_note = body.copper_confirm_note ?? "Precio cobre confirmado por ventas";
+    stampApprovalSnapshot(updated);
     audit(tenant, "CONFIRM_STALE_COPPER", updated.id, {
       copper_age_hours: updated.copper_age_hours,
       note: updated.copper_confirm_note,
     });
   }
   if (body.margin_override) {
+    if (!updated.flags.includes("BELOW_MARGIN_FLOOR")) {
+      throw new ApiError(
+        422,
+        "MARGIN_OVERRIDE_NOT_APPLICABLE",
+        "El PIN de supervisor solo autoriza líneas bajo el piso de margen",
+      );
+    }
     const supervisor = supervisorFromPin(catalog, body.margin_override.supervisor_pin, tenant);
     updated.margin_override_reason = body.margin_override.reason_code;
     updated.margin_override_note = body.margin_override.note ?? null;
     updated.margin_approved_by_user_id = supervisor.id;
+    stampApprovalSnapshot(updated);
     audit(tenant, "OVERRIDE_MARGIN", updated.id, {
       reason_code: body.margin_override.reason_code,
       note: body.margin_override.note ?? null,
@@ -1590,7 +1737,7 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
       ai_original_sku_id: line.ai_original_sku_id,
       preserve: line,
     });
-  }).map((line) => applyEffectiveTrafficLight(line));
+  }).map((line) => applyEffectiveTrafficLight(invalidateStaleApprovals(line)));
   bumpVersion(stored);
   recomputeQuote(stored, catalog);
   audit(tenant, "REPRICE_QUOTE", stored.quote.id, { version: stored.quote.version });
@@ -1618,8 +1765,11 @@ export async function approveQuote(
   requireDraft(stored);
   assertVersion(stored, expectedVersion);
   const catalog = await loadSandboxCatalog();
+  revalidateCopperTtl(stored, catalog);
+  stored.quote_lines.forEach((line) => applyEffectiveTrafficLight(invalidateStaleApprovals(line)));
   const gates = evaluateApprovalGates(stored.quote, stored.quote_lines, catalog.distributor, tenant.user);
   if (!gatesAreClear(gates)) {
+    await persistStore(tenant.distributor_id);
     throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "La cotización no puede aprobarse", {
       approval_gates: gates.filter((g) => g.blocked),
     });

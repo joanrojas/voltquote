@@ -145,7 +145,12 @@ export function discountCeilingPct(customer: CanonicalCustomerRecord, brandRaw: 
 
 export function copperAgeHours(priceUpdatedAt: string, now: Date): number {
   const then = new Date(priceUpdatedAt).getTime();
-  return (now.getTime() - then) / 3_600_000;
+  const nowMs = now.getTime();
+  if (!Number.isFinite(then) || !Number.isFinite(nowMs)) return Number.POSITIVE_INFINITY;
+  const ageHours = (nowMs - then) / 3_600_000;
+  // Unparseable timestamps already returned Infinity. Future prices are not fresh.
+  if (ageHours < 0) return Number.POSITIVE_INFINITY;
+  return ageHours;
 }
 
 export function isCopperPriceStale(
@@ -155,6 +160,8 @@ export function isCopperPriceStale(
   ttlHours: number = DEFAULT_COPPER_TTL_HOURS,
 ): boolean {
   if (!sku.is_copper_indexed) return false;
+  const then = new Date(price.price_updated_at).getTime();
+  if (!Number.isFinite(then) || then > now.getTime()) return true;
   return copperAgeHours(price.price_updated_at, now) > ttlHours;
 }
 
@@ -206,6 +213,7 @@ export function priceLine(input: PriceLineInput, ctx: PricingContext): PricedLin
   const lineMargin = marginPct(unitNet, costMxn);
   const iva = computeIva(lineSubtotal, ivaRate);
 
+  if (uom.error) flags.push("UOM_ERROR");
   if (uom.conversion_applied) flags.push("UOM_CONVERTED");
   if (uom.rounding_applied) flags.push("UOM_ROUNDING");
 
@@ -300,6 +308,7 @@ export function trafficLightFor(
     flags.includes("BELOW_MARGIN_FLOOR") ||
     flags.includes("ZERO_STOCK") ||
     flags.includes("LINE_VALUE_OUTLIER") ||
+    flags.includes("UOM_ERROR") ||
     uomError
   ) {
     return "RED";

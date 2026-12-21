@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { channelLabel, oldestCopperAgeHours, seriesMountCue } from "../src/components/rfq/workbench-utils";
+import {
+  channelLabel,
+  oldestCopperAgeHours,
+  seriesMountCue,
+  workbenchEnterAction,
+} from "../src/components/rfq/workbench-utils";
 import type { WorkspaceQuoteLine } from "../src/lib/types";
 
 function line(partial: Partial<WorkspaceQuoteLine>): WorkspaceQuoteLine {
@@ -51,5 +56,77 @@ describe("quote workbench display helpers", () => {
         }),
       ),
     ).toBe("Square D · QO · plug-on");
+  });
+
+  it("ignores global Enter on buttons, links, modifiers, and pending patches", () => {
+    const yellowUom = line({
+      traffic_light: "YELLOW",
+      flags: ["UOM_CONVERTED"],
+      uom_confirmed_by_user_id: null,
+    });
+    expect(
+      workbenchEnterAction({
+        targetTag: "BUTTON",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        patchPending: false,
+        line: yellowUom,
+      }),
+    ).toBe("ignore");
+    expect(
+      workbenchEnterAction({
+        targetTag: "A",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        patchPending: false,
+        line: yellowUom,
+      }),
+    ).toBe("ignore");
+    expect(
+      workbenchEnterAction({
+        targetTag: "DIV",
+        ctrlKey: true,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        patchPending: false,
+        line: yellowUom,
+      }),
+    ).toBe("ignore");
+    expect(
+      workbenchEnterAction({
+        targetTag: "DIV",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        patchPending: true,
+        line: yellowUom,
+      }),
+    ).toBe("ignore");
+  });
+
+  it("never confirms a NOM-001-SEDE disclaimer through global Enter", () => {
+    expect(
+      workbenchEnterAction({
+        targetTag: "DIV",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        patchPending: false,
+        line: line({
+          traffic_light: "YELLOW",
+          flags: ["EQUIVALENT_SUGGESTED"],
+          match_type: "EQUIVALENT",
+          nom_disclaimer_required: true,
+          equivalent_confirmed_by_user_id: null,
+        }),
+      }),
+    ).toBe("none");
   });
 });

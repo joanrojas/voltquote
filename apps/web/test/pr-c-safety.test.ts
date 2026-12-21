@@ -104,7 +104,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
     const floorLine = created.quote_lines.find((line) => line.flags.includes("BELOW_MARGIN_FLOOR"));
     expect(floorLine).toBeTruthy();
     delete process.env.VOLTQUOTE_SUPERVISOR_PIN;
-    const key = pinAttemptKey(tenant.distributor_id, tenant.actor_id);
+    const key = pinAttemptKey(tenant.distributor_id, tenant.client_ip);
     await expect(
       patchQuoteLine(tenant, created.rfq.id, floorLine!.id, {
         expected_quote_version: created.quote.version,

@@ -240,6 +240,11 @@ export function BomReviewTable({
                         )}
                       </select>
                     )}
+                    {line.flags.includes("UOM_ERROR") || line.uom_error ? (
+                      <div className="mt-1 rounded bg-rose-100 px-1 py-0.5 text-[10px] font-medium text-rose-800">
+                        {line.uom_error ?? "UoM incompatible — no se puede cotizar esta partida"}
+                      </div>
+                    ) : null}
                     {line.flags.includes("UOM_CONVERTED") ? (
                       <div className="mt-1 rounded bg-sky-50 px-1 py-0.5 text-[10px] text-sky-900">
                         {line.conversion_formula}
@@ -370,12 +375,13 @@ export function BomReviewTable({
                             <ActionButton
                               variant="ghost"
                               className="px-0 py-0 text-[11px]"
-                              onClick={() =>
+                              onClick={() => {
                                 onPatch({
                                   lineId: line.id,
                                   margin_override: { reason_code: reason, supervisor_pin: pin },
-                                })
-                              }
+                                });
+                                onPin("");
+                              }}
                             >
                               Autorizar margen
                             </ActionButton>

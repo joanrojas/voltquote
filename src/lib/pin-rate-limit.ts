@@ -11,9 +11,39 @@ interface PinBucket {
 
 const buckets = new Map<string, PinBucket>();
 
-/** Shared supervisor PIN is tenant-wide, so lockout is per distributor + viewer. */
-export function pinAttemptKey(distributorId: string, actorId: string): string {
-  return `${distributorId}::${actorId}`;
+/**
+ * Shared supervisor PIN is tenant-wide. Always lock by distributor_id so a
+ * fresh demo:<uuid> login or a rotated client IP cannot reset the bucket.
+ * A trusted edge IP bucket is recorded alongside, never instead.
+ */
+export function pinAttemptKey(distributorId: string, _clientIp?: string | null): string {
+  return distributorId;
+}
+
+export function pinAttemptKeys(distributorId: string, clientIp?: string | null): string[] {
+  const keys = [distributorId];
+  const ip = typeof clientIp === "string" ? clientIp.trim() : "";
+  if (ip) keys.push(`${distributorId}::ip:${ip}`);
+  return keys;
+}
+
+/** Trust only platform-set edge headers. Ignore spoofable X-Forwarded-For. */
+export function clientIpFromHeaders(headers: Headers): string | null {
+  const vercel = headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim();
+  const realIp = headers.get("x-real-ip")?.trim();
+  return vercel || realIp || null;
+}
+
+export function assertPinAttemptsAllowed(keys: string[], now = Date.now()): void {
+  for (const key of keys) assertPinAttemptAllowed(key, now);
+}
+
+export function recordPinFailures(keys: string[], now = Date.now()): void {
+  for (const key of keys) recordPinFailure(key, now);
+}
+
+export function recordPinSuccesses(keys: string[]): void {
+  for (const key of keys) recordPinSuccess(key);
 }
 
 function prune(bucket: PinBucket, now: number): void {

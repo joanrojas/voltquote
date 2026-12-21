@@ -116,7 +116,8 @@ describe("Tier 3 security hardening", () => {
       },
     });
     expect(unlocked.updated_line.margin_approved_by_user_id).toBeTruthy();
-    expect(pinAttemptKey(tenant.distributor_id, tenant.actor_id)).toContain(tenant.actor_id);
+    expect(pinAttemptKey(tenant.distributor_id, tenant.client_ip)).toBe(tenant.distributor_id);
+    expect(pinAttemptKey(tenant.distributor_id, tenant.client_ip)).not.toContain(tenant.actor_id);
   });
 
   it("keeps the supervisor PIN lockout across newly created RFQs", async () => {

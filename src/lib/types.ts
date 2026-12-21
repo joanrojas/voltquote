@@ -95,6 +95,16 @@ export interface WorkspaceQuoteLine extends Omit<QuoteLine, "candidate_alternati
   mount_warning: string | null;
   discount_ceiling_pct: number;
   allowed_uoms: string[];
+  uom_error?: string | null;
+  discount_is_manual?: boolean;
+  discount_manual_sku_id?: string | null;
+  approval_snapshot?: {
+    sku_code: string | null;
+    quantity: number;
+    uom: string;
+    discount_pct: number;
+    margin_pct: number;
+  } | null;
 }
 
 export interface ApprovalGateResult {

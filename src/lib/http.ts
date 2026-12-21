@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireIdentity } from "@cursor/identity";
 import { resolveDemoSessionActor } from "./demo-session";
 import { ApiError, errorEnvelope } from "./errors";
+import { clientIpFromHeaders } from "./pin-rate-limit";
 import { resolveTenant, type TenantContext } from "./tenant";
 import { withDistributorStore } from "./store";
 import {
@@ -36,18 +37,18 @@ export async function withTenant(
 
     const identity = await requireIdentity(request);
     if (!(identity instanceof Response)) {
-      const ctx = await resolveTenant(actorFromIdentity(identity));
+      const ctx = withClientIp(await resolveTenant(actorFromIdentity(identity)), request);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
     const demoActor = resolveDemoSessionActor(request);
     if (demoActor) {
-      const ctx = await resolveTenant(demoActor);
+      const ctx = withClientIp(await resolveTenant(demoActor), request);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
     if (!isHostedViewerMode()) {
-      const ctx = await resolveTenant(localDevActor());
+      const ctx = withClientIp(await resolveTenant(localDevActor()), request);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
@@ -71,6 +72,10 @@ export function toErrorResponse(error: unknown): NextResponse {
     { error: { code: "INTERNAL_ERROR", message: "Error interno" } },
     { status: 500 },
   );
+}
+
+function withClientIp(ctx: TenantContext, request: Request): TenantContext {
+  return { ...ctx, client_ip: clientIpFromHeaders(request.headers) };
 }
 
 export function json(data: unknown, status = 200): NextResponse {
