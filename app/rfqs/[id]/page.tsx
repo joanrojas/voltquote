@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, newIdempotencyKey } from "@/lib/api-client";
-import { partitionExceptionReview } from "@/lib/exception-review";
+import { partitionExceptionReview, requiresNomDisclaimer } from "@/lib/exception-review";
 import { copperTtlLabel, formatConfidence, formatMxn, formatPct } from "@/lib/money";
 import type { ApprovalGateResult, RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 import { LostSaleCapture } from "@/components/LostSaleModal";
@@ -81,9 +81,17 @@ export default function ReviewWorkspacePage() {
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
       setBusyLine(null);
     },
-    onError: async (error: Error & { status?: number }) => {
+    onError: async (error: Error & { status?: number; details?: { retry_after_seconds?: number } }) => {
       setBusyLine(null);
-      setToast({ kind: "error", text: error.message || "No se pudo actualizar la línea" });
+      const retryAfter = error.details?.retry_after_seconds;
+      const lockout =
+        error.status === 429 && retryAfter
+          ? ` Demasiados intentos de PIN. Espera ${Math.max(1, Math.ceil(retryAfter / 60))} min e inténtalo de nuevo.`
+          : "";
+      setToast({
+        kind: "error",
+        text: `${error.message || "No se pudo actualizar la línea"}${lockout}`.trim(),
+      });
       if (error.status === 409) await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
     },
   });
@@ -135,11 +143,14 @@ export default function ReviewWorkspacePage() {
           erp_code: string;
           canonical_brand: string;
           list_price: number | null;
+          currency?: "MXN" | "USD";
           qty_available_total: number;
         }>;
       }>(`/api/catalog/search?q=${encodeURIComponent(debouncedQ)}`),
     enabled: drawerOpen && drawerTab === "catalog",
+    placeholderData: undefined,
   });
+  const catalogItems = catalog.isFetching || catalogQ !== debouncedQ ? [] : (catalog.data?.items ?? []);
 
   const move = useCallback(
     (delta: number) => {
@@ -179,10 +190,11 @@ export default function ReviewWorkspacePage() {
         bulkGreen.mutate();
       } else if (event.key === "Enter" && active) {
         if (active.traffic_light === "RED") setDrawerOpen(true);
-        else if (active.flags.includes("UOM_CONVERTED")) patch.mutate({ lineId: active.id, confirm_uom: true });
-        else if (active.match_type === "EQUIVALENT") {
+        else if (active.flags.includes("UOM_CONVERTED") && !active.uom_confirmed_by_user_id) {
+          patch.mutate({ lineId: active.id, confirm_uom: true });
+        } else if (requiresNomDisclaimer(active) && !active.equivalent_confirmed_by_user_id) {
           patch.mutate({ lineId: active.id, confirm_equivalent_nom_disclaimer: true });
-        } else if (active.flags.includes("STALE_COPPER")) {
+        } else if (active.flags.includes("STALE_COPPER") && !active.copper_price_confirmed_at) {
           patch.mutate({ lineId: active.id, confirm_stale_copper: true });
         }
       }
@@ -233,7 +245,13 @@ export default function ReviewWorkspacePage() {
         <button
           className="rounded bg-emerald-700 px-3 py-1 text-white disabled:opacity-40"
           onClick={() => bulkGreen.mutate()}
-          disabled={bulkGreen.isPending || data.quote_lines.every((l) => l.traffic_light !== "GREEN")}
+          disabled={
+            bulkGreen.isPending ||
+            data.quote.status !== "DRAFT" ||
+            data.quote_lines.every(
+              (l) => l.traffic_light !== "GREEN" || l.status_override !== "ACTIVE" || Boolean(l.green_confirmed_by_user_id),
+            )
+          }
         >
           {bulkGreen.isPending ? "Aprobando verdes…" : "Aprobar Verdes (Cmd+Enter)"}
         </button>
@@ -289,6 +307,7 @@ export default function ReviewWorkspacePage() {
       ) : null}
       {toast ? (
         <div
+          role={toast.kind === "error" ? "alert" : "status"}
           className={`border-b px-4 py-2 text-xs ${
             toast.kind === "error" ? "border-rose-200 bg-rose-50 text-rose-800" : "border-emerald-200 bg-emerald-50 text-emerald-900"
           }`}
@@ -412,12 +431,26 @@ export default function ReviewWorkspacePage() {
                       {line.sku ? `${line.sku.erp_code} · ${line.sku.canonical_brand}` : "Sin match"}
                     </button>
                     <div className="text-slate-500">{line.sku?.raw_description}</div>
-                    {line.match_type === "EQUIVALENT" ? (
+                    {requiresNomDisclaimer(line) ? (
                       <div className="mt-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-950">
-                        Equivalente — no garantiza NOM-001-SEDE / UVIE
+                        {line.match_type === "MANUAL" ? "Cambio de marca" : "Equivalente"} — no garantiza NOM-001-SEDE /
+                        UVIE
                         {line.equivalence_type === "FUNCTIONAL_CHECK_MOUNT"
                           ? " · Verificar montaje físico / busbar"
                           : ""}
+                        {!line.equivalent_confirmed_by_user_id ? (
+                          <button
+                            className="ml-1 underline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              patch.mutate({ lineId: line.id, confirm_equivalent_nom_disclaimer: true });
+                            }}
+                          >
+                            Confirmar aviso NOM
+                          </button>
+                        ) : (
+                          <span className="ml-1 text-emerald-700">Aviso NOM confirmado</span>
+                        )}
                       </div>
                     ) : null}
                     {line.mount_warning ? (
@@ -719,33 +752,47 @@ export default function ReviewWorkspacePage() {
                 value={catalogQ}
                 onChange={(e) => setCatalogQ(e.target.value)}
               />
-              <ul className="mt-2 space-y-2 text-sm">
-                {(catalog.data?.items ?? []).map((item) => (
-                  <li key={item.erp_sku_id} className="rounded border p-2">
-                    <div className="font-medium">
-                      {item.erp_code} · {item.raw_description} · {item.canonical_brand}
-                    </div>
-                    <div className="text-xs text-slate-500">
-                      {item.list_price != null ? formatMxn(item.list_price) : "—"} · Stock {item.qty_available_total}
-                    </div>
-                    <button
-                      className="mt-1 text-copper-700 underline"
-                      onClick={() =>
-                        patch.mutate({
-                          lineId: active.id,
-                          matched_sku_id: item.erp_sku_id,
-                          match_type: "MANUAL",
-                        })
-                      }
-                    >
-                      Seleccionar
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              {catalog.isFetching || catalogQ !== debouncedQ ? (
+                <p className="mt-2 text-sm text-slate-600">Buscando en el catálogo…</p>
+              ) : catalog.error ? (
+                <p className="mt-2 text-sm text-rose-700" role="alert">
+                  {(catalog.error as Error).message || "No se pudo buscar el catálogo. Reintenta."}
+                </p>
+              ) : catalogItems.length === 0 ? (
+                <p className="mt-2 text-sm text-slate-600">
+                  No hay SKUs para “{catalogQ.trim() || "esta búsqueda"}”. Prueba código, MPN o descripción.
+                </p>
+              ) : (
+                <ul className="mt-2 space-y-2 text-sm">
+                  {catalogItems.map((item) => (
+                    <li key={item.erp_sku_id} className="rounded border p-2">
+                      <div className="font-medium">
+                        {item.erp_code} · {item.raw_description} · {item.canonical_brand}
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {item.list_price != null ? formatMxn(item.list_price, item.currency ?? "MXN") : "—"} · Stock{" "}
+                        {item.qty_available_total}
+                      </div>
+                      <button
+                        className="mt-1 text-copper-700 underline"
+                        disabled={patch.isPending}
+                        onClick={() =>
+                          patch.mutate({
+                            lineId: active.id,
+                            matched_sku_id: item.erp_sku_id,
+                            match_type: "MANUAL",
+                          })
+                        }
+                      >
+                        Seleccionar
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
-          {active.match_type === "EQUIVALENT" ? (
+          {requiresNomDisclaimer(active) ? (
             <button
               className="mt-4 w-full rounded bg-amber-600 px-3 py-2 text-sm text-white"
               onClick={() => patch.mutate({ lineId: active.id, confirm_equivalent_nom_disclaimer: true })}

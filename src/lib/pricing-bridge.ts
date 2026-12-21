@@ -23,15 +23,24 @@ import {
 } from "@voltquote/pricing";
 import { SANDBOX_NOW_ISO } from "./types";
 
+/** Frozen sandbox clock for deterministic unit tests. Runtime quoting uses `runtimeNow()`. */
 export function sandboxNow(): Date {
   return new Date(SANDBOX_NOW_ISO);
 }
 
-export function pricingContext(fxUsdMxn: number, copperTtlHours = DEFAULT_COPPER_TTL_HOURS): PricingContext {
+export function runtimeNow(now?: Date): Date {
+  return now ?? new Date();
+}
+
+export function pricingContext(
+  fxUsdMxn: number,
+  copperTtlHours = DEFAULT_COPPER_TTL_HOURS,
+  now?: Date,
+): PricingContext {
   return {
     fx_usd_mxn: fxUsdMxn,
     copper_ttl_hours: copperTtlHours,
-    now: sandboxNow(),
+    now: runtimeNow(now),
     iva_rate: IVA_RATE,
   };
 }
@@ -111,12 +120,12 @@ export function aggregateActiveLines(lines: PricedLine[], ctx: PricingContext) {
   return priceQuote(lines, ctx);
 }
 
-export function copperAge(priceUpdatedAt: string): number {
-  return copperAgeHours(priceUpdatedAt, sandboxNow());
+export function copperAge(priceUpdatedAt: string, now?: Date): number {
+  return copperAgeHours(priceUpdatedAt, runtimeNow(now));
 }
 
-export function recommendedValidUntil(hasCopper: boolean, now = sandboxNow()): string {
+export function recommendedValidUntil(hasCopper: boolean, now?: Date): string {
   const days = hasCopper ? 2 : 7;
-  const until = new Date(now.getTime() + days * 24 * 3_600_000);
+  const until = new Date(runtimeNow(now).getTime() + days * 24 * 3_600_000);
   return until.toISOString().slice(0, 10);
 }

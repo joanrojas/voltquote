@@ -5,6 +5,7 @@ import { ApiError } from "@/lib/errors";
 import type { PatchQuoteLineRequest } from "@/lib/types";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 const PatchQuoteLineSchema = z
   .object({

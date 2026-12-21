@@ -4,7 +4,7 @@ import { resetCatalogOverlay } from "../src/lib/catalog-overlay";
 import { resetWhatsAppExtractors } from "../src/lib/inbound/whatsapp-parser";
 import { resetPinRateLimit } from "../src/lib/pin-rate-limit";
 import { invalidateMergedCatalog, loadSandboxCatalog } from "../src/lib/sandbox-data";
-import { resetStore } from "../src/lib/store";
+import { resetPostgresPool, resetStore } from "../src/lib/store";
 import { resetSandboxCatalogCache } from "../src/lib/sandbox-data";
 import { publicActor } from "../src/lib/tenant";
 import { SANDBOX_REP_ID, TENANT_B_ID, type AppUser } from "../src/lib/types";
@@ -41,6 +41,7 @@ export function tenantB(): TenantContext {
 export function resetAll() {
   resetStore();
   resetStore(TENANT_B_ID);
+  void resetPostgresPool();
   resetSandboxCatalogCache();
   resetPinRateLimit();
   resetCatalogOverlay();

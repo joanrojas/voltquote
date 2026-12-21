@@ -2,6 +2,27 @@ import { ApiError } from "./errors";
 
 /** Strict total request / file cap for Excel and CSV RFQ uploads. */
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+/** Browser guard below Vercel's 4.5 MB request limit; the server cap stays 5 MB. */
+export const CLIENT_UPLOAD_GUARD_BYTES = 4 * 1024 * 1024;
+export const UNSUPPORTED_RFQ_UPLOAD_MESSAGE =
+  "Por ahora aceptamos Excel .xlsx, CSV o texto pegado";
+
+export function isSupportedRfqUploadName(name: string): boolean {
+  return /\.(xlsx|csv)$/i.test(name);
+}
+
+export function unsupportedRfqUpload(name?: string): ApiError {
+  return new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", UNSUPPORTED_RFQ_UPLOAD_MESSAGE, {
+    file_name: name ?? null,
+    accepted: [".xlsx", ".csv"],
+  });
+}
+
+export function assertSupportedRfqUploadName(name: string): void {
+  if (!isSupportedRfqUploadName(name)) {
+    throw unsupportedRfqUpload(name);
+  }
+}
 export const MAX_STORED_SANDBOX_RFQS = 120;
 export const MAX_STORED_AUDIT_EVENTS = 5_000;
 export const MAX_STORED_IDEMPOTENCY_KEYS = 2_000;

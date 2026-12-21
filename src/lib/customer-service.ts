@@ -141,8 +141,11 @@ function assertDiscountAgainstPricingCeiling(customer: StoredCustomer, requested
   }
 }
 
-export async function ensureSeededCustomers(tenant: TenantContext): Promise<void> {
-  await hydrateStore(tenant.distributor_id);
+export async function ensureSeededCustomers(
+  tenant: TenantContext,
+  options?: { persist?: boolean; hydrate?: boolean },
+): Promise<void> {
+  if (options?.hydrate !== false) await hydrateStore(tenant.distributor_id);
   const store = getStore(tenant.distributor_id);
   if (store.customersSeeded && store.customers.size > 0) return;
   if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) {
@@ -173,7 +176,7 @@ export async function ensureSeededCustomers(tenant: TenantContext): Promise<void
     });
   }
   store.customersSeeded = true;
-  await persistStore(tenant.distributor_id);
+  if (options?.persist !== false) await persistStore(tenant.distributor_id);
 }
 
 export function resolveStoredCustomer(
