@@ -29,7 +29,7 @@ const required = {
     "scripts/",
     "roadmap/",
     "tests/",
-    "https://voltquote.apps.grok.bot",
+    "https://voltquote-hazel.vercel.app",
     "Non-Negotiable Domain Invariants",
     "Zero LLM Math",
     "Decimal/centavos",

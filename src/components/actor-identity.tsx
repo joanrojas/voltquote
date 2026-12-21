@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { DEMO_SESSION_COOKIE, isDemoActorId, serializeClearedDemoSessionCookie } from "@/lib/demo-session";
+import { DEMO_SESSION_COOKIE, demoSessionCookieSecure, isDemoActorId } from "@/lib/demo-session";
 import { ApiError } from "@/lib/errors";
 import { resolveViewerActor } from "@/lib/viewer-identity";
 
@@ -11,7 +11,7 @@ async function logoutDemoSession() {
   store.set(DEMO_SESSION_COOKIE, "", {
     httpOnly: true,
     sameSite: "lax",
-    secure: serializeClearedDemoSessionCookie().includes("Secure"),
+    secure: demoSessionCookieSecure(),
     path: "/",
     maxAge: 0,
   });

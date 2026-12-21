@@ -7,6 +7,7 @@ import {
   DEMO_SESSION_COOKIE,
   resetDemoLoginRateLimit,
   signDemoSession,
+  verifyDemoSessionCookie,
 } from "../src/lib/demo-session";
 import { json, withTenant } from "../src/lib/http";
 import { SANDBOX_REP_ID } from "../src/lib/types";
@@ -107,6 +108,36 @@ describe("hosted demo auth", () => {
     expect(tenantBody.actor_id).toBe(body.actor_id);
     expect(tenantBody.user_id).toBe(SANDBOX_REP_ID);
     expect(tenantBody.actor_id).not.toBe(tenantBody.user_id);
+  });
+
+  it("mints a distinct demo:<uuid> actor_id on each login and keeps valid HMAC-SHA256 cookies", async () => {
+    const firstLogin = await login(ACCESS_CODE, "203.0.113.21");
+    const secondLogin = await login(ACCESS_CODE, "203.0.113.22");
+    expect(firstLogin.status).toBe(200);
+    expect(secondLogin.status).toBe(200);
+
+    const firstCookie = cookieFrom(firstLogin);
+    const secondCookie = cookieFrom(secondLogin);
+    expect(firstCookie).toBeTruthy();
+    expect(secondCookie).toBeTruthy();
+    expect(firstCookie).not.toBe(secondCookie);
+
+    const firstPayload = verifyDemoSessionCookie(firstCookie);
+    const secondPayload = verifyDemoSessionCookie(secondCookie);
+    expect(firstPayload).not.toBeNull();
+    expect(secondPayload).not.toBeNull();
+    expect(firstPayload?.actor_id).toMatch(
+      /^demo:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    expect(secondPayload?.actor_id).toMatch(
+      /^demo:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+    );
+    expect(firstPayload?.actor_id).not.toBe(secondPayload?.actor_id);
+
+    const firstBody = (await firstLogin.json()) as { actor?: { actor_id?: string } };
+    const secondBody = (await secondLogin.json()) as { actor?: { actor_id?: string } };
+    expect(firstBody.actor?.actor_id).toBe(firstPayload?.actor_id);
+    expect(secondBody.actor?.actor_id).toBe(secondPayload?.actor_id);
   });
 
   it("rejects a tampered or expired demo cookie with 401", async () => {

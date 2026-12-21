@@ -57,6 +57,7 @@ export function verifyDemoAccessCode(candidate: string): boolean {
   return timingSafeEqualUtf8(candidate, expected);
 }
 
+/** Mint a fresh opaque `demo:<uuid>` for every successful login. Never reuse a static actor UUID. */
 export function newDemoActorId(): string {
   return `${DEMO_ACTOR_PREFIX}${randomUUID()}`;
 }

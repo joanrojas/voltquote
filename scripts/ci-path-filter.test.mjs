@@ -60,6 +60,9 @@ describe("matchesPattern", () => {
     assert.equal(matchesPattern("tsconfig.json", "tsconfig*.json"), true);
     assert.equal(matchesPattern("tsconfig.base.json", "tsconfig*.json"), true);
     assert.equal(matchesPattern("playwright.config.ts", "playwright.config.*"), true);
+    assert.equal(matchesPattern("playwright.hosted.config.ts", "playwright.config.*"), false);
+    assert.equal(matchesPattern("playwright.hosted.config.ts", "playwright.*.config.*"), true);
+    assert.equal(matchesPattern("apps/web/playwright.hosted.config.ts", "playwright.*.config.*"), true);
     assert.equal(matchesPattern("middleware.ts", "middleware.*"), true);
   });
 
@@ -92,6 +95,8 @@ describe("classifyPaths", () => {
       "services/erp-connectors/src/ingest/service.ts",
       "app/api/rfqs/route.ts",
       "src/lib/tenant.ts",
+      "src/lib/demo-session.ts",
+      "apps/web/src/lib/demo-session.ts",
       "package.json",
       "package-lock.json",
       "tsconfig.json",
@@ -120,6 +125,9 @@ describe("classifyPaths", () => {
       "next.config.ts",
       "apps/web/next.config.ts",
       "playwright.config.ts",
+      "playwright.hosted.config.ts",
+      "src/lib/demo-session.ts",
+      "apps/web/src/lib/demo-session.ts",
       "tailwind.config.ts",
       "postcss.config.mjs",
       "tsconfig.json",
@@ -263,6 +271,21 @@ describe("CLI", () => {
     );
     assert.equal(configs.playwright_e2e, true);
     assert.equal(configs.postgres_rls, true);
+
+    const hostedPlaywright = JSON.parse(
+      execFileSync(process.execPath, [scriptPath, "playwright.hosted.config.ts"], {
+        encoding: "utf8",
+      }),
+    );
+    assert.equal(hostedPlaywright.playwright_e2e, true);
+
+    const demoSession = JSON.parse(
+      execFileSync(process.execPath, [scriptPath, "src/lib/demo-session.ts"], {
+        encoding: "utf8",
+      }),
+    );
+    assert.equal(demoSession.playwright_e2e, true);
+    assert.equal(demoSession.postgres_rls, true);
 
     const auth = JSON.parse(
       execFileSync(process.execPath, [scriptPath, "middleware.ts", "cursor/identity.js"], {

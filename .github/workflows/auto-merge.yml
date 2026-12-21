@@ -36,6 +36,8 @@ jobs:
               "scripts/check-agents-md.mjs",
               "scripts/ci-path-filter.mjs",
               "src/lib/viewer-identity.ts",
+              "src/lib/demo-session.ts",
+              "apps/web/src/lib/demo-session.ts",
               "src/lib/pin-rate-limit.ts",
               "src/lib/tenant.ts",
               "src/lib/approval-gates.ts",
@@ -48,6 +50,10 @@ jobs:
               "cursor/identity.js",
               "cursor/identity.dev.js",
               "cursor/identity.d.ts",
+              "playwright.config.ts",
+              "playwright.config.js",
+              "playwright.hosted.config.ts",
+              "playwright.hosted.config.js",
             ]);
             const SENSITIVE_PREFIXES = [
               ".github/workflows/",
