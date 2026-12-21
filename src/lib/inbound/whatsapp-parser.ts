@@ -300,7 +300,7 @@ export function parseWhatsAppWebhook(payload: unknown): {
   if (!parsed.success) {
     throw new ApiError(400, "VALIDATION_ERROR", "Payload de WhatsApp Cloud API inválido");
   }
-  if (parsed.data.object && parsed.data.object !== "whatsapp_business_account") {
+  if (parsed.data.object !== "whatsapp_business_account") {
     throw new ApiError(400, "VALIDATION_ERROR", "Solo se acepta el webhook oficial de WhatsApp Business Cloud API");
   }
 
