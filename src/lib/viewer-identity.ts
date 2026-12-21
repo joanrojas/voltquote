@@ -28,6 +28,15 @@ export function isHostedViewerMode(): boolean {
   return Boolean(process.env.CURSOR_APP_ID?.trim() || process.env.VERCEL);
 }
 
+/** Public provider webhooks authenticate with signatures only, never viewer cookies or identity headers. */
+export function isPublicWebhookIngressPath(pathname: string): boolean {
+  return pathname === "/api/webhooks" || pathname.startsWith("/api/webhooks/");
+}
+
+export function isHostedViewerProtectedApiPath(pathname: string): boolean {
+  return pathname.startsWith("/api/") && !isPublicWebhookIngressPath(pathname);
+}
+
 function asIdentityRequest(input: Request | Headers): Request {
   if (input instanceof Request) return input;
   return new Request("http://voltquote.local/identity", { headers: input });

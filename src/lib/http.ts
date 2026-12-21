@@ -4,15 +4,36 @@ import { resolveDemoSessionActor } from "./demo-session";
 import { ApiError, errorEnvelope } from "./errors";
 import { resolveTenant, type TenantContext } from "./tenant";
 import { withDistributorStore } from "./store";
-import { actorFromIdentity, isHostedViewerMode, localDevActor } from "./viewer-identity";
+import {
+  actorFromIdentity,
+  isHostedViewerMode,
+  isPublicWebhookIngressPath,
+  localDevActor,
+} from "./viewer-identity";
 
 const UNAUTHENTICATED_MESSAGE = "Se requiere identidad del viewer autenticado";
 
+export function requestPathname(request: Request): string {
+  try {
+    return new URL(request.url).pathname;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Hosted viewer auth for BFF routes. `/api/webhooks/*` must never call this:
+ * those routes authenticate with provider signatures only.
+ */
 export async function withTenant(
   request: Request,
   handler: (ctx: TenantContext) => Promise<Response>,
 ): Promise<Response> {
   try {
+    if (isPublicWebhookIngressPath(requestPathname(request))) {
+      throw new ApiError(401, "UNAUTHENTICATED", UNAUTHENTICATED_MESSAGE);
+    }
+
     const identity = await requireIdentity(request);
     if (!(identity instanceof Response)) {
       const ctx = await resolveTenant(actorFromIdentity(identity));

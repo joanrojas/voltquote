@@ -1,23 +1,17 @@
+import { parseWebhookJson, readSignedWebhookBytes } from "@/lib/inbound/ingress";
 import { handleResendReceivedEmail, parseResendWebhookDecision } from "@/lib/inbound/email-intake";
 import { handleInboundEmail } from "@/lib/inbound/intake";
 import { verifyEmailWebhook } from "@/lib/inbound/verify";
 import { json, toErrorResponse } from "@/lib/http";
-import { ApiError } from "@/lib/errors";
-import { readRequestBytesWithinCap } from "@/lib/upload-limits";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await readRequestBytesWithinCap(request);
+    const rawBody = await readSignedWebhookBytes(request);
     const provider = verifyEmailWebhook(rawBody, request.headers);
-    let payload: unknown;
-    try {
-      payload = JSON.parse(Buffer.from(rawBody).toString("utf8"));
-    } catch {
-      throw new ApiError(400, "VALIDATION_ERROR", "JSON inválido");
-    }
+    const payload = parseWebhookJson(rawBody);
 
     if (provider === "resend") {
       const decision = parseResendWebhookDecision(payload);

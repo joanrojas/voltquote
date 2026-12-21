@@ -8,6 +8,10 @@ export function unauthorizedWebhook(message = UNAUTHORIZED): ApiError {
   return new ApiError(401, "WEBHOOK_UNAUTHORIZED", message);
 }
 
+export function forbiddenWebhook(message = UNAUTHORIZED): ApiError {
+  return new ApiError(403, "WEBHOOK_FORBIDDEN", message);
+}
+
 function headerValue(headers: Headers, name: string): string | null {
   const value = headers.get(name);
   if (value === null) return null;
@@ -193,16 +197,24 @@ export function verifyWhatsAppSignature(rawBody: Uint8Array, headers: Headers): 
   }
 }
 
+function requireChallengeSecret(value: string | undefined, envName: string): string {
+  const secret = value?.trim() ?? "";
+  if (!secret) {
+    throw forbiddenWebhook(`Secreto de webhook no configurado (${envName})`);
+  }
+  return secret;
+}
+
 export function verifyWhatsAppChallenge(url: URL): string {
-  const expected = requireSecret(process.env.WHATSAPP_VERIFY_TOKEN, "WHATSAPP_VERIFY_TOKEN");
+  const expected = requireChallengeSecret(process.env.WHATSAPP_VERIFY_TOKEN, "WHATSAPP_VERIFY_TOKEN");
   const mode = url.searchParams.get("hub.mode") ?? "";
   const token = url.searchParams.get("hub.verify_token") ?? "";
   const challenge = url.searchParams.get("hub.challenge") ?? "";
   if (mode !== "subscribe" || !challenge) {
-    throw unauthorizedWebhook("Desafío de webhook de WhatsApp inválido");
+    throw forbiddenWebhook("Desafío de webhook de WhatsApp inválido");
   }
   if (!timingSafeEqualText(token, expected)) {
-    throw unauthorizedWebhook("Token de verificación de WhatsApp inválido");
+    throw forbiddenWebhook("Token de verificación de WhatsApp inválido");
   }
   return challenge;
 }

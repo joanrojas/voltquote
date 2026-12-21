@@ -1,8 +1,7 @@
+import { parseWebhookJson, readSignedWebhookBytes } from "@/lib/inbound/ingress";
 import { handleInboundWhatsApp } from "@/lib/inbound/intake";
 import { verifyWhatsAppChallenge, verifyWhatsAppSignature } from "@/lib/inbound/verify";
 import { json, toErrorResponse } from "@/lib/http";
-import { ApiError } from "@/lib/errors";
-import { readRequestBytesWithinCap } from "@/lib/upload-limits";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -21,14 +20,9 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const rawBody = await readRequestBytesWithinCap(request);
+    const rawBody = await readSignedWebhookBytes(request);
     verifyWhatsAppSignature(rawBody, request.headers);
-    let payload: unknown;
-    try {
-      payload = JSON.parse(Buffer.from(rawBody).toString("utf8"));
-    } catch {
-      throw new ApiError(400, "VALIDATION_ERROR", "JSON inválido");
-    }
+    const payload = parseWebhookJson(rawBody);
     const result = await handleInboundWhatsApp(payload);
     return json(result, 200);
   } catch (error) {
