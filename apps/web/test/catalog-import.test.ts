@@ -229,6 +229,36 @@ describe("guided catalog import", () => {
     );
   });
 
+  it("refreshes price_updated_at when catalog import changes only currency", async () => {
+    const tenant = await sandboxTenant();
+    const firstCsv = [
+      "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio",
+      "VQIMPFX,VQIMPFX,PASTILLA IMPORT FX,GENERICO,PZA,12.50,MXN,8.00,4,CEDIS_MTY,14/12/2026",
+    ].join("\n");
+    await commitCatalogUpload(
+      tenant,
+      { name: "fx.csv", bytes: Buffer.from(firstCsv, "utf8") },
+      "commit-fx-1",
+    );
+    const firstLive = livePriceSnapshot(tenant, "VQIMPFX");
+    expect(firstLive?.currency).toBe("MXN");
+    expect(firstLive?.price_updated_at.startsWith("2026-12-14")).toBe(true);
+
+    const secondCsv = [
+      "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio",
+      "VQIMPFX,VQIMPFX,PASTILLA IMPORT FX,GENERICO,PZA,12.50,USD,8.00,4,CEDIS_MTY,20/12/2026",
+    ].join("\n");
+    await commitCatalogUpload(
+      tenant,
+      { name: "fx.csv", bytes: Buffer.from(secondCsv, "utf8") },
+      "commit-fx-2",
+    );
+    const live = livePriceSnapshot(tenant, "VQIMPFX");
+    expect(live?.currency).toBe("USD");
+    expect(live?.list_price).toBe(12.5);
+    expect(live?.price_updated_at.startsWith("2026-12-20")).toBe(true);
+  });
+
   it("rejects a zip-bomb catalog workbook before Excel expansion", async () => {
     const tenant = await sandboxTenant();
     await expect(

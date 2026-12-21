@@ -1,6 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import ExcelJS from "exceljs";
+import { D } from "@voltquote/pricing";
 import type { CanonicalPriceRecord, ColumnMappingProfileConfig } from "@voltquote/schema";
 import { DEFAULT_COPPER_TTL_HOURS, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import {
@@ -154,7 +155,7 @@ export async function commitCatalogUpload(
   const liveBefore = await liveCatalogFromSandbox(tenant);
   service.hydrateLiveCatalog(principal, liveBefore);
   const previousPrices = new Map(
-    [...liveBefore.prices.values()].map((price) => [price.erp_sku_id, price.price_updated_at]),
+    [...liveBefore.prices.entries()].map(([key, price]) => [key, price]),
   );
   const before = await existingSkuIds(tenant);
   const run = service.openRun(principal, {
@@ -219,15 +220,18 @@ export async function commitCatalogUpload(
     synced_at: price.synced_at,
   }));
   for (const parsedPrice of parsed.prices) {
-    const livePrice = livePrices.find((row) => row.erp_sku_id === parsedPrice.erp_sku_id);
+    const priceKey = `${parsedPrice.erp_sku_id}::${parsedPrice.price_list_code}`;
+    const livePrice = livePrices.find(
+      (row) => `${row.erp_sku_id}::${row.price_list_code}` === priceKey,
+    );
     if (!livePrice) continue;
-    const previousUpdatedAt = previousPrices.get(parsedPrice.erp_sku_id);
-    const previousPrice = [...liveBefore.prices.values()].find((row) => row.erp_sku_id === parsedPrice.erp_sku_id);
+    const previousPrice = previousPrices.get(priceKey);
     const priceUnchanged =
       previousPrice &&
-      previousPrice.list_price === parsedPrice.list_price &&
-      previousPrice.unit_cost === parsedPrice.unit_cost;
-    if (priceUnchanged && previousUpdatedAt && livePrice.price_updated_at !== previousUpdatedAt) {
+      D(previousPrice.list_price).eq(parsedPrice.list_price) &&
+      D(previousPrice.unit_cost).eq(parsedPrice.unit_cost) &&
+      previousPrice.currency === parsedPrice.currency;
+    if (priceUnchanged && previousPrice && livePrice.price_updated_at !== previousPrice.price_updated_at) {
       throw new ApiError(500, "PRICE_TTL_CORRUPT", "price_updated_at debe conservarse si el precio no cambió");
     }
     if (!priceUnchanged && livePrice.price_updated_at !== parsedPrice.price_updated_at) {

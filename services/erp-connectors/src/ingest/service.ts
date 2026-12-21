@@ -408,7 +408,10 @@ export class IngestService {
     for (const [key, rec] of staged) {
       const prev = tenant.live.prices.get(key);
       const valueChanged =
-        !prev || !D(prev.list_price).eq(rec.list_price) || !D(prev.unit_cost).eq(rec.unit_cost);
+        !prev ||
+        !D(prev.list_price).eq(rec.list_price) ||
+        !D(prev.unit_cost).eq(rec.unit_cost) ||
+        prev.currency !== rec.currency;
       if (!prev) run.inserted++;
       else if (!valueChanged) run.unchanged++;
       else run.updated++;

@@ -39,6 +39,14 @@ describe("Tier 1 CSV parser", () => {
     expect(asNumber(rows[0]?.PrecioLista)).toBe(1850);
   });
 
+  it("keeps thousands-separated integers and unambiguous decimal commas distinct", () => {
+    expect(asNumber("1,200")).toBe(1200);
+    expect(asNumber("1,000")).toBe(1000);
+    expect(asNumber("1,250,000")).toBe(1250000);
+    expect(asNumber("1,850.00")).toBe(1850);
+    expect(asNumber("12,50")).toBe(12.5);
+  });
+
   it("maps inch-mark CSV rows through the generic Tier 1 preset", async () => {
     const csv = [
       "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio",

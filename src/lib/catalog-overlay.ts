@@ -1,3 +1,4 @@
+import { D } from "@voltquote/pricing";
 import type { CanonicalPriceRecord, CanonicalSkuRecord, CanonicalStockRecord } from "@voltquote/schema";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { enrichCatalog, enrichSku, HybridSkuMatcher } from "@voltquote/ai-matching";
@@ -108,7 +109,10 @@ export function upsertOverlayRecords(args: {
   for (const price of args.prices) {
     const prev = overlay.prices.get(price.erp_sku_id);
     const priceUnchanged =
-      prev && prev.list_price === price.list_price && prev.unit_cost === price.unit_cost;
+      prev &&
+      D(prev.list_price).eq(price.list_price) &&
+      D(prev.unit_cost).eq(price.unit_cost) &&
+      prev.currency === price.currency;
     overlay.prices.set(price.erp_sku_id, {
       erp_sku_id: price.erp_sku_id,
       price_list_code: price.price_list_code || prev?.price_list_code || "LISTA_BASE",

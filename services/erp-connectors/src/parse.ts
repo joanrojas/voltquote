@@ -124,8 +124,17 @@ export function asBool(value: string | boolean | undefined): boolean {
 export function asNumber(value: string | number | undefined): number {
   if (typeof value === "number") return value;
   const raw = String(value ?? "").trim();
-  const normalized = raw.includes(",") && !raw.includes(".") ? raw.replace(",", ".") : raw.replace(/,/g, "");
-  const n = Number(normalized);
+  const n = Number(normalizeNumericString(raw));
   if (!Number.isFinite(n)) throw new Error(`Número inválido: ${value}`);
   return n;
+}
+
+function normalizeNumericString(raw: string): string {
+  if (/^[+-]?\d{1,3}(,\d{3})+$/.test(raw) || /^[+-]?\d{1,3}(,\d{3})+\.\d+$/.test(raw)) {
+    return raw.replace(/,/g, "");
+  }
+  if (/^[+-]?\d+,\d{1,2}$/.test(raw)) {
+    return raw.replace(",", ".");
+  }
+  return raw.replace(/,/g, "");
 }
