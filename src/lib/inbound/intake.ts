@@ -11,6 +11,7 @@ import {
   resolveInboundDistributor,
   type InboundChannel,
 } from "./idempotency";
+import { resolveLiveInboundEmailDistributor } from "./channel-routes";
 import {
   extractWhatsAppBom,
   parseWhatsAppWebhook,
@@ -104,7 +105,7 @@ export async function handleInboundEmail(
 ): Promise<InboundAcceptResult> {
   const email = parseInboundEmailPayload(payload, provider);
   assertSenderAllowed(email.sender);
-  const distributorId = await resolveInboundDistributor({ recipients: email.recipients });
+  const distributorId = await resolveLiveInboundEmailDistributor(email.recipients);
   const existing = await lookupInboundMessage("EMAIL", distributorId, email.messageId);
   if (existing) {
     inboundLog("inbound_duplicate", {

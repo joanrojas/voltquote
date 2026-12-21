@@ -5,11 +5,11 @@ import { extractCsvBom, extractExcelBom } from "@voltquote/ai-matching";
 import { z } from "zod";
 import { ApiError } from "../errors";
 import { assertSpreadsheetSafe } from "./email-parser";
+import { resolveLiveInboundEmailDistributor } from "./channel-routes";
 import {
   assertSenderAllowed,
   lookupInboundMessage,
   recordInboundMessage,
-  resolveInboundDistributor,
 } from "./idempotency";
 import {
   getResendReceivingClient,
@@ -275,7 +275,7 @@ export async function handleResendReceivedEmail(
 
   let distributorId: string | null = null;
   if (webhookRecipients.length > 0) {
-    distributorId = await resolveInboundDistributor({ recipients: webhookRecipients });
+    distributorId = await resolveLiveInboundEmailDistributor(webhookRecipients);
     const existing = await lookupInboundMessage("EMAIL", distributorId, inboundDedupeId(event));
     if (existing) return ackFor(event.email_id, true);
   }
@@ -293,7 +293,7 @@ export async function handleResendReceivedEmail(
     throw new ApiError(400, "VALIDATION_ERROR", "El correo inbound no trae remitente, destinatario o Message-ID");
   }
 
-  distributorId = await resolveInboundDistributor({ recipients: fetched.to });
+  distributorId = await resolveLiveInboundEmailDistributor(fetched.to);
   const existing = await lookupInboundMessage("EMAIL", distributorId, inboundDedupeId(event));
   if (existing) return ackFor(event.email_id, true);
 

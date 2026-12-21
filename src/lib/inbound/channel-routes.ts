@@ -285,40 +285,56 @@ function assertRouteTenant(route: ChannelRouteRecord): string {
   return distributorId;
 }
 
-/**
- * Resolve inbound recipient aliases through channel_routes to a distributor_id.
- * Domain-agnostic: Resend catch-all and a later custom domain use the same table.
- */
-export function resolveInboundEmailDistributor(
+type ChannelRouteOutcome =
+  | { status: "matched"; match: ChannelRouteMatch }
+  | { status: "unknown" }
+  | { status: "disabled" };
+
+function resolveInboundEmailDistributorOutcome(
   input: RecipientHeaderValue | InboundRecipientHeaders,
   routes: ChannelRouteRecord[] = currentRouteTable(),
-): ChannelRouteMatch {
+): ChannelRouteOutcome {
   const aliases = parseInboundRecipientAddresses(input);
-  if (aliases.length === 0) unmapped();
+  if (aliases.length === 0) return { status: "unknown" };
 
   const emailRoutes = routes.filter((route) => route.channel === "email");
   const matches: ChannelRouteMatch[] = [];
   let sawDisabled = false;
-  let sawMalformed = false;
 
   for (const alias of aliases) {
     const exactHits: ChannelRouteRecord[] = [];
     const catchAllHits: ChannelRouteRecord[] = [];
+    let sawExactDisabled = false;
 
     for (const route of emailRoutes) {
       const canonical = canonicalRouteAddress(route);
-      if (!canonical) {
-        sawMalformed = true;
-        continue;
-      }
+      // Skip malformed rows so an unrelated bad record cannot mask a 404.
+      if (!canonical) continue;
       const kind = routeMatchesAlias(canonical, alias);
       if (!kind) continue;
+      if (kind === "exact") {
+        if (!route.active) {
+          sawExactDisabled = true;
+          sawDisabled = true;
+          continue;
+        }
+        exactHits.push(route);
+        continue;
+      }
       if (!route.active) {
         sawDisabled = true;
         continue;
       }
-      if (kind === "exact") exactHits.push(route);
-      else catchAllHits.push(route);
+      catchAllHits.push(route);
+    }
+
+    // A disabled exact alias must fail closed and never fall through to *@domain.
+    if (exactHits.length === 0 && sawExactDisabled) {
+      inboundLog("inbound_channel_route_rejected", {
+        channel: "email",
+        reason: "disabled",
+      });
+      return { status: "disabled" };
     }
 
     const chosen = exactHits.length > 0 ? exactHits : catchAllHits;
@@ -353,14 +369,11 @@ export function resolveInboundEmailDistributor(
     ambiguousTenant();
   }
   if (matches.length === 0) {
-    const reason = sawMalformed ? "malformed" : sawDisabled ? "disabled" : "unknown";
     inboundLog("inbound_channel_route_rejected", {
       channel: "email",
-      reason,
+      reason: sawDisabled ? "disabled" : "unknown",
     });
-    if (sawMalformed && !sawDisabled) invalidRoute();
-    if (sawDisabled) disabledRoute();
-    unmapped();
+    return { status: sawDisabled ? "disabled" : "unknown" };
   }
 
   const resolved = matches[0]!;
@@ -369,5 +382,35 @@ export function resolveInboundEmailDistributor(
     distributor_id: resolved.distributor_id,
     match: resolved.match,
   });
-  return resolved;
+  return { status: "matched", match: resolved };
+}
+
+/**
+ * Resolve inbound recipient aliases through channel_routes to a distributor_id.
+ * Domain-agnostic: Resend catch-all and a later custom domain use the same table.
+ */
+export function resolveInboundEmailDistributor(
+  input: RecipientHeaderValue | InboundRecipientHeaders,
+  routes: ChannelRouteRecord[] = currentRouteTable(),
+): ChannelRouteMatch {
+  const outcome = resolveInboundEmailDistributorOutcome(input, routes);
+  if (outcome.status === "matched") return outcome.match;
+  if (outcome.status === "disabled") disabledRoute();
+  unmapped();
+}
+
+/**
+ * Live webhook tenant resolution: channel_routes first, then the existing
+ * inbound.voltquote.mx / voltquote.mx alias mapper so current intake keeps working.
+ * Disabled exact routes stay fail-closed and never fall through.
+ */
+export async function resolveLiveInboundEmailDistributor(
+  recipients: RecipientHeaderValue | InboundRecipientHeaders,
+): Promise<string> {
+  const outcome = resolveInboundEmailDistributorOutcome(recipients);
+  if (outcome.status === "matched") return outcome.match.distributor_id;
+  if (outcome.status === "disabled") disabledRoute();
+  const { resolveInboundDistributor } = await import("./idempotency");
+  const aliases = parseInboundRecipientAddresses(recipients);
+  return resolveInboundDistributor({ recipients: aliases });
 }
