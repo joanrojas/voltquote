@@ -1,8 +1,11 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { ActionButton } from "@/components/ui/action-button";
+import { Dialog } from "@/components/ui/dialog";
+import { AlertBanner } from "@/components/ui/feedback";
+import { MoneyCell } from "@/components/ui/money-cell";
 import { newIdempotencyKey } from "@/lib/api-client";
-import { formatMxn } from "@/lib/money";
 import type { RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
 const REASONS = [
@@ -37,9 +40,7 @@ export function LostSaleModal({
   const [error, setError] = useState<string | null>(null);
 
   const scope = line ? "LINE" : "QUOTE";
-  const snapshotLabel = line
-    ? formatMxn(line.line_total)
-    : formatMxn(workspace.totals.grand_total);
+  const snapshotAmount = line ? line.line_total : workspace.totals.grand_total;
 
   async function submit() {
     setBusy(true);
@@ -76,74 +77,68 @@ export function LostSaleModal({
   }
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/50 p-4">
-      <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-xl">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h3 className="text-lg font-semibold">
-              {line ? "Línea perdida" : "Marcar como perdida"}
-            </h3>
-            <p className="mt-1 text-sm text-slate-600">
-              El monto se toma del snapshot de precios del servidor: {snapshotLabel}
-              {line ? " (importe de línea)" : " (total con IVA)"}.
-            </p>
-          </div>
-          <button className="text-sm underline" onClick={onClose}>
-            Cerrar
-          </button>
+    <Dialog
+      open
+      title={line ? "Línea perdida" : "Marcar como perdida"}
+      description={`El monto se toma del snapshot de precios del servidor${
+        line ? " (importe de línea)" : " (total con IVA)"
+      }.`}
+      closeDisabled={busy}
+      onClose={onClose}
+    >
+      <p className="text-sm text-slate-600">
+        Snapshot: <MoneyCell amount={snapshotAmount} currency={workspace.totals.currency} />
+      </p>
+      <fieldset className="mt-4 space-y-2">
+        <legend className="text-xs uppercase tracking-wide text-slate-500">Motivo</legend>
+        {REASONS.map((item) => (
+          <label key={item.id} className="flex items-center gap-2 text-sm">
+            <input
+              type="radio"
+              name="lost-reason"
+              checked={reason === item.id}
+              onChange={() => setReason(item.id)}
+            />
+            {item.label}
+          </label>
+        ))}
+      </fieldset>
+
+      <label className="mt-4 block text-sm">
+        Precio de competencia (MXN, opcional)
+        <input
+          className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1"
+          inputMode="decimal"
+          placeholder="1850.50"
+          value={competitor}
+          onChange={(event) => setCompetitor(event.target.value)}
+        />
+      </label>
+      <label className="mt-3 block text-sm">
+        Nota corta (opcional)
+        <input
+          className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1"
+          maxLength={280}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+        />
+      </label>
+
+      {error ? (
+        <div className="mt-3">
+          <AlertBanner>{error}</AlertBanner>
         </div>
+      ) : null}
 
-        <fieldset className="mt-4 space-y-2">
-          <legend className="text-xs uppercase tracking-wide text-slate-500">Motivo</legend>
-          {REASONS.map((item) => (
-            <label key={item.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="radio"
-                name="lost-reason"
-                checked={reason === item.id}
-                onChange={() => setReason(item.id)}
-              />
-              {item.label}
-            </label>
-          ))}
-        </fieldset>
-
-        <label className="mt-4 block text-sm">
-          Precio de competencia (MXN, opcional)
-          <input
-            className="mt-1 w-full rounded border px-2 py-1"
-            inputMode="decimal"
-            placeholder="1850.50"
-            value={competitor}
-            onChange={(e) => setCompetitor(e.target.value)}
-          />
-        </label>
-        <label className="mt-3 block text-sm">
-          Nota corta (opcional)
-          <input
-            className="mt-1 w-full rounded border px-2 py-1"
-            maxLength={280}
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-          />
-        </label>
-
-        {error ? <p className="mt-3 text-sm text-rose-700">{error}</p> : null}
-
-        <div className="mt-4 flex justify-end gap-2">
-          <button className="rounded border px-3 py-2 text-sm" onClick={onClose} disabled={busy}>
-            Cancelar
-          </button>
-          <button
-            className="rounded bg-rose-700 px-3 py-2 text-sm text-white disabled:opacity-40"
-            onClick={() => void submit()}
-            disabled={busy}
-          >
-            {busy ? "Guardando…" : "Registrar pérdida"}
-          </button>
-        </div>
+      <div className="mt-4 flex justify-end gap-2">
+        <ActionButton variant="secondary" onClick={onClose} disabled={busy}>
+          Cancelar
+        </ActionButton>
+        <ActionButton variant="danger" busy={busy} busyLabel="Guardando…" onClick={() => void submit()}>
+          Registrar pérdida
+        </ActionButton>
       </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -177,9 +172,7 @@ export function LostSaleCapture({
   const canLoseQuote = workspace.quote.status === "SENT";
   const canLoseLine = workspace.quote.status === "SENT" || workspace.quote.status === "WON";
   const activeLine =
-    typeof open === "string" && open !== "QUOTE"
-      ? pricedLines.find((line) => line.id === open) ?? null
-      : null;
+    typeof open === "string" && open !== "QUOTE" ? pricedLines.find((line) => line.id === open) ?? null : null;
 
   async function markSent() {
     setBusy(true);
@@ -215,29 +208,22 @@ export function LostSaleCapture({
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <h3 className="font-semibold">Seguimiento de pérdida</h3>
+    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
+      <h3 className="font-semibold text-ink-950">Seguimiento de pérdida</h3>
       <p className="mt-1 text-sm text-slate-600">
         APPROVED, SENT, WON, LOST y la exportación ERP son eventos distintos. El ERP no guarda el motivo de
         pérdida; VoltQuote sí, con el monto exacto del snapshot de precios.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         {canSend ? (
-          <button
-            className="rounded bg-ink-950 px-3 py-2 text-sm text-white disabled:opacity-40"
-            disabled={busy}
-            onClick={() => void markSent()}
-          >
+          <ActionButton busy={busy} busyLabel="Marcando…" onClick={() => void markSent()}>
             Marcar como enviada
-          </button>
+          </ActionButton>
         ) : null}
         {canLoseQuote ? (
-          <button
-            className="rounded bg-rose-700 px-3 py-2 text-sm text-white"
-            onClick={() => setOpen("QUOTE")}
-          >
+          <ActionButton variant="danger" onClick={() => setOpen("QUOTE")}>
             Marcar como perdida
-          </button>
+          </ActionButton>
         ) : null}
       </div>
       {workspace.quote.status === "LOST" ? (
@@ -249,9 +235,10 @@ export function LostSaleCapture({
       {canLoseLine ? (
         <ul className="mt-3 space-y-2 text-sm">
           {pricedLines.map((line) => (
-            <li key={line.id} className="flex items-center justify-between gap-3 rounded border px-3 py-2">
+            <li key={line.id} className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
               <span>
-                #{line.line_number} · {line.sku?.erp_code ?? "SKU"} · {formatMxn(line.line_total)}
+                #{line.line_number} · {line.sku?.erp_code ?? "SKU"} ·{" "}
+                <MoneyCell amount={line.line_total} currency={workspace.totals.currency} />
               </span>
               <button className="underline" onClick={() => setOpen(line.id)}>
                 Línea perdida
@@ -260,8 +247,16 @@ export function LostSaleCapture({
           ))}
         </ul>
       ) : null}
-      {message ? <p className="mt-2 text-sm text-emerald-800">{message}</p> : null}
-      {error ? <p className="mt-2 text-sm text-rose-700">{error}</p> : null}
+      {message ? (
+        <div className="mt-2">
+          <AlertBanner tone="notice">{message}</AlertBanner>
+        </div>
+      ) : null}
+      {error ? (
+        <div className="mt-2">
+          <AlertBanner>{error}</AlertBanner>
+        </div>
+      ) : null}
       {open ? (
         <LostSaleModal
           rfqId={rfqId}
@@ -269,11 +264,7 @@ export function LostSaleCapture({
           line={open === "QUOTE" ? null : activeLine}
           onClose={() => setOpen(null)}
           onSaved={async () => {
-            setMessage(
-              open === "QUOTE"
-                ? "Cotización marcada como perdida."
-                : "Línea registrada como perdida.",
-            );
+            setMessage(open === "QUOTE" ? "Cotización marcada como perdida." : "Línea registrada como perdida.");
             await onChanged();
           }}
         />

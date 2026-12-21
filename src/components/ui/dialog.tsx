@@ -9,12 +9,14 @@ export function Dialog({
   description,
   children,
   onClose,
+  closeDisabled = false,
 }: {
   open: boolean;
   title: string;
   description?: string;
   children: ReactNode;
   onClose: () => void;
+  closeDisabled?: boolean;
 }) {
   const titleId = useId();
   const descriptionId = useId();
@@ -25,14 +27,14 @@ export function Dialog({
     const previous = document.activeElement as HTMLElement | null;
     panelRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !closeDisabled) onClose();
     };
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("keydown", onKey);
       previous?.focus();
     };
-  }, [open, onClose]);
+  }, [closeDisabled, open, onClose]);
 
   if (!open) return null;
 
@@ -42,7 +44,9 @@ export function Dialog({
         type="button"
         className="absolute inset-0 bg-ink-950/50"
         aria-label="Cerrar diálogo"
-        onClick={onClose}
+        onClick={() => {
+          if (!closeDisabled) onClose();
+        }}
       />
       <div
         ref={panelRef}
@@ -64,7 +68,12 @@ export function Dialog({
               </p>
             ) : null}
           </div>
-          <ActionButton variant="secondary" onClick={onClose} className="px-2 py-1 text-xs">
+          <ActionButton
+            variant="secondary"
+            onClick={onClose}
+            disabled={closeDisabled}
+            className="px-2 py-1 text-xs"
+          >
             Cerrar
           </ActionButton>
         </div>

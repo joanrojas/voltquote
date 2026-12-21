@@ -1,8 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useState } from "react";
+import { ActionButton } from "@/components/ui/action-button";
+import { Dialog } from "@/components/ui/dialog";
+import { AlertBanner } from "@/components/ui/feedback";
+import { MoneyCell } from "@/components/ui/money-cell";
 import { api, newIdempotencyKey } from "@/lib/api-client";
-import { formatMxn } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 
 const FORMATS = [
@@ -22,14 +25,18 @@ export function ErpOrderPanel({
 }) {
   const [format, setFormat] = useState<(typeof FORMATS)[number]["id"]>("MICROSIP");
   const [busy, setBusy] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const dialog = useRef<HTMLDialogElement>(null);
   const canWin = workspace.quote.status === "APPROVED" || workspace.quote.status === "SENT";
   const pricedCount = workspace.quote_lines.filter(
-    (line) => line.status_override === "ACTIVE" && line.matched_sku_id && line.sku?.erp_code &&
-      line.unit_net_price > 0 && line.line_total > 0,
+    (line) =>
+      line.status_override === "ACTIVE" &&
+      line.matched_sku_id &&
+      line.sku?.erp_code &&
+      line.unit_net_price > 0 &&
+      line.line_total > 0,
   ).length;
 
   async function markWon() {
@@ -41,11 +48,14 @@ export function ErpOrderPanel({
         method: "POST",
         headers: { "Idempotency-Key": newIdempotencyKey() },
       });
+      setConfirmOpen(false);
       await onChanged();
     } catch (err) {
-      setError(err instanceof Error && "status" in err
-        ? `${err.message} Actualiza la cotización y vuelve a intentarlo.`
-        : "No se pudo verificar el pedido. Revisa tu conexión y actualiza la cotización.");
+      setError(
+        err instanceof Error && "status" in err
+          ? `${err.message} Actualiza la cotización y vuelve a intentarlo.`
+          : "No se pudo verificar el pedido. Revisa tu conexión y actualiza la cotización.",
+      );
     } finally {
       setBusy(false);
     }
@@ -73,10 +83,10 @@ export function ErpOrderPanel({
       const match = disposition.match(/filename="([^"]+)"/);
       const filename = match?.[1] ?? `pedido-${workspace.quote.folio}.txt`;
       const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.click();
       URL.revokeObjectURL(url);
       const confirmation = response.headers.get("x-voltquote-export-confirmation");
       setMessage(
@@ -93,76 +103,81 @@ export function ErpOrderPanel({
 
   if (canWin) {
     return (
-      <section>
-        <button
-          type="button"
-          className="rounded bg-emerald-700 px-3 py-2 text-sm text-white disabled:opacity-40"
+      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
+        <h3 className="font-semibold text-ink-950">Confirmación del comprador</h3>
+        <p className="mt-1 text-sm text-slate-600">
+          El Pedido de Venta al ERP se habilita solo después de confirmar que el comprador aceptó la cotización.
+        </p>
+        <ActionButton
+          variant="copper"
+          className="mt-3"
           disabled={busy}
           aria-haspopup="dialog"
           onClick={() => {
             setError(null);
-            dialog.current?.showModal();
+            setConfirmOpen(true);
           }}
         >
           Confirmar pedido
-        </button>
-        <dialog
-          ref={dialog}
-          aria-labelledby="confirm-order-title"
-          aria-describedby="confirm-order-note"
-          className="m-auto w-11/12 max-w-md rounded-xl bg-white p-6 shadow-xl backdrop:bg-slate-950/50"
-          onCancel={(event) => { if (busy) event.preventDefault(); }}
+        </ActionButton>
+        <Dialog
+          open={confirmOpen}
+          title="¿El comprador confirmó el pedido?"
+          description="Las partidas pendientes y descartadas quedarán fuera del pedido."
+          closeDisabled={busy}
+          onClose={() => {
+            if (!busy) setConfirmOpen(false);
+          }}
         >
-          <h3 id="confirm-order-title" className="text-lg font-semibold">¿El comprador confirmó el pedido?</h3>
-          <dl className="my-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-            <dt>Comprador</dt><dd>{workspace.customer?.legal_name ?? "Sin identificar"}</dd>
-            <dt>Folio</dt><dd>{workspace.quote.folio}</dd>
-            <dt>Partidas incluidas</dt><dd>{pricedCount}</dd>
-            <dt>Total</dt><dd className="font-semibold">{formatMxn(workspace.totals.grand_total, workspace.totals.currency)}</dd>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+            <dt>Comprador</dt>
+            <dd>{workspace.customer?.legal_name ?? "Sin identificar"}</dd>
+            <dt>Folio</dt>
+            <dd>{workspace.quote.folio}</dd>
+            <dt>Partidas incluidas</dt>
+            <dd>{pricedCount}</dd>
+            <dt>Total</dt>
+            <dd className="font-semibold">
+              <MoneyCell amount={workspace.totals.grand_total} currency={workspace.totals.currency} />
+            </dd>
           </dl>
-          <p id="confirm-order-note" className="text-sm text-slate-600">
+          <p id="confirm-order-note" className="mt-3 text-sm text-slate-600">
             Las partidas pendientes y descartadas quedarán fuera del pedido.
           </p>
-          {error ? <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p> : null}
+          {error ? (
+            <div className="mt-2">
+              <AlertBanner>{error}</AlertBanner>
+            </div>
+          ) : null}
           <div className="mt-5 flex flex-wrap justify-end gap-3">
-            <button
-              type="button"
-              className="rounded border px-3 py-2 text-sm disabled:opacity-40"
-              disabled={busy}
-              onClick={() => dialog.current?.close()}
-            >
+            <ActionButton variant="secondary" disabled={busy} onClick={() => setConfirmOpen(false)}>
               Cancelar
-            </button>
-            <button
-              type="button"
-              className="rounded bg-emerald-700 px-3 py-2 text-sm text-white disabled:opacity-40"
-              disabled={busy}
-              onClick={() => void markWon()}
-            >
-              {busy ? "Confirmando…" : "Sí, confirmar pedido"}
-            </button>
+            </ActionButton>
+            <ActionButton variant="copper" busy={busy} busyLabel="Confirmando…" onClick={() => void markWon()}>
+              Sí, confirmar pedido
+            </ActionButton>
           </div>
-        </dialog>
+        </Dialog>
       </section>
     );
   }
   if (workspace.quote.status !== "WON") return null;
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <h3 className="font-semibold">Pedido de Venta a ERP</h3>
+    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
+      <h3 className="font-semibold text-ink-950">Pedido de Venta a ERP</h3>
       <p className="mt-1 text-sm text-slate-600">
-        Descarga el archivo de importación. VoltQuote no escribe tablas
-        del ERP ni timbra CFDI 4.0. El timbrado permanece en Microsip, CONTPAQi o Aspel SAE.
+        Descarga el archivo de importación. VoltQuote no escribe tablas del ERP ni timbra CFDI 4.0. El timbrado
+        permanece en Microsip, CONTPAQi o Aspel SAE.
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
         <label className="text-sm">
           <span className="mb-1 block text-xs uppercase tracking-wide text-slate-500">Formato ERP</span>
           <select
-            className="rounded border border-slate-300 px-2 py-2 text-sm"
+            className="rounded-lg border border-slate-300 px-2 py-2 text-sm"
             disabled={busy}
             value={format}
-            onChange={(e) => setFormat(e.target.value as (typeof FORMATS)[number]["id"])}
+            onChange={(event) => setFormat(event.target.value as (typeof FORMATS)[number]["id"])}
           >
             {FORMATS.map((item) => (
               <option key={item.id} value={item.id}>
@@ -171,13 +186,9 @@ export function ErpOrderPanel({
             ))}
           </select>
         </label>
-        <button
-          className="rounded bg-ink-950 px-3 py-2 text-sm text-white disabled:opacity-40"
-          disabled={pricedCount === 0 || busy}
-          onClick={() => void exportOrder()}
-        >
+        <ActionButton disabled={pricedCount === 0 || busy} busy={busy} onClick={() => void exportOrder()}>
           Exportar pedido a ERP
-        </button>
+        </ActionButton>
       </div>
       {pricedCount === 0 ? (
         <p className="mt-2 text-sm text-amber-800">
@@ -192,8 +203,16 @@ export function ErpOrderPanel({
         </p>
       )}
       <p className="mt-2 text-sm text-emerald-800">Esta cotización ya está marcada como Ganada.</p>
-      {message ? <p role="status" className="mt-2 text-sm text-emerald-800">{message}</p> : null}
-      {error ? <p role="alert" className="mt-2 text-sm text-rose-700">{error}</p> : null}
+      {message ? (
+        <div className="mt-2">
+          <AlertBanner tone="notice">{message}</AlertBanner>
+        </div>
+      ) : null}
+      {error ? (
+        <div className="mt-2">
+          <AlertBanner>{error}</AlertBanner>
+        </div>
+      ) : null}
     </section>
   );
 }
