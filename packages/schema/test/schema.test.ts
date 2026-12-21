@@ -281,7 +281,7 @@ describe("canonical Zod validators", () => {
       id: "evt-1",
       distributor_id: "d1",
       channel: "email",
-      external_message_id: "<rfq-1@contractor.mx>",
+      provider_message_id: "<rfq-1@contractor.mx>",
       sender_handle: "compras@obra.mx",
       subject: "Lista de materiales",
       payload_jsonb: { provider: "postmark" },
@@ -291,7 +291,7 @@ describe("canonical Zod validators", () => {
       processed_at: null,
       error_message: null,
     });
-    expect(event.external_message_id).toBe("<rfq-1@contractor.mx>");
+    expect(event.provider_message_id).toBe("<rfq-1@contractor.mx>");
     expect(() =>
       ChannelRouteSchema.parse({
         ...route,
@@ -307,8 +307,8 @@ describe("canonical Zod validators", () => {
     expect(
       InboundEventSchema.parse({
         ...event,
-        external_message_id: "  wamid.CASE  ",
-      }).external_message_id,
+        provider_message_id: "  wamid.CASE  ",
+      }).provider_message_id,
     ).toBe("wamid.CASE");
   });
 });

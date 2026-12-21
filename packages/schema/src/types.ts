@@ -483,7 +483,7 @@ export interface LostSaleEvent {
 }
 
 /**
- * Maps an inbound email alias or WhatsApp phone-number ID to a tenant.
+ * Maps an inbound email alias or authorized WhatsApp sender / phone-number ID to a tenant.
  * Unique on (channel, address_or_phone_id) so a route cannot belong to two distributors.
  */
 export interface ChannelRoute {
@@ -498,14 +498,15 @@ export interface ChannelRoute {
 
 /**
  * Normalized inbound webhook payload. Unique on
- * (distributor_id, channel, external_message_id) so provider retries are idempotent.
- * external_message_id is the email Message-ID or WhatsApp wamid (BACKLOG: provider_message_id).
+ * (distributor_id, channel, provider_message_id) so provider retries are idempotent.
+ * provider_message_id matches src/lib/inbound/idempotency.ts: email Message-ID /
+ * Resend email_id, or WhatsApp wamid.
  */
 export interface InboundEvent {
   id: string;
   distributor_id: string;
   channel: InboundChannel;
-  external_message_id: string;
+  provider_message_id: string;
   sender_handle: string | null;
   subject: string | null;
   payload_jsonb: Record<string, unknown>;
