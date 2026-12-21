@@ -12,7 +12,8 @@ import { ActionButton } from "@/components/ui/action-button";
 import { AlertBanner } from "@/components/ui/feedback";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { api, newIdempotencyKey } from "@/lib/api-client";
-import { partitionExceptionReview, requiresNomDisclaimer } from "@/lib/exception-review";
+import { partitionExceptionReview } from "@/lib/exception-review";
+import { workbenchEnterAction } from "@/components/rfq/workbench-utils";
 import type { ApprovalGateResult, RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
 type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR";
@@ -184,13 +185,21 @@ export function QuoteWorkbench() {
       else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
         event.preventDefault();
         bulkGreen.mutate();
-      } else if (event.key === "Enter" && active) {
-        if (active.traffic_light === "RED") setDrawerOpen(true);
-        else if (active.flags.includes("UOM_CONVERTED") && !active.uom_confirmed_by_user_id) {
+      }       else if (event.key === "Enter" && active) {
+        const action = workbenchEnterAction({
+          targetTag: target.tagName,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          altKey: event.altKey,
+          shiftKey: event.shiftKey,
+          patchPending: patch.isPending,
+          line: active,
+        });
+        if (action === "ignore") return;
+        if (action === "open-drawer") setDrawerOpen(true);
+        else if (action === "confirm-uom") {
           patch.mutate({ lineId: active.id, confirm_uom: true });
-        } else if (requiresNomDisclaimer(active) && !active.equivalent_confirmed_by_user_id) {
-          patch.mutate({ lineId: active.id, confirm_equivalent_nom_disclaimer: true });
-        } else if (active.flags.includes("STALE_COPPER") && !active.copper_price_confirmed_at) {
+        } else if (action === "confirm-copper") {
           patch.mutate({ lineId: active.id, confirm_stale_copper: true });
         }
       }
@@ -234,6 +243,7 @@ export function QuoteWorkbench() {
       anchor.download = `${data.quote.folio ?? "cotizacion"}.pdf`;
       anchor.click();
       URL.revokeObjectURL(url);
+      await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
       setToast({ kind: "ok", text: "PDF descargado correctamente." });
     } catch (error) {
       setToast({

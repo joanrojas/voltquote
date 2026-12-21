@@ -192,6 +192,51 @@ describe("deterministic decimal pricing engine", () => {
     expect(priced.copper_age_hours).toBeGreaterThan(48);
   });
 
+  it("treats unparseable or future copper timestamps as stale", () => {
+    expect(isCopperPriceStale(cableSku(), cablePrice({ price_updated_at: "not-a-date" }), NOW, 48)).toBe(
+      true,
+    );
+    expect(
+      isCopperPriceStale(cableSku(), cablePrice({ price_updated_at: "2026-12-21T12:00:00-06:00" }), NOW, 48),
+    ).toBe(true);
+
+    const nanPriced = priceLine(
+      {
+        sku: cableSku(),
+        price: cablePrice({ price_updated_at: "totally-invalid" }),
+        customer,
+        stock: stock(20),
+        requested_qty: 1,
+        requested_uom: "RLL100",
+        match_confidence: 0.97,
+        match_type: "EXACT",
+      },
+      { fx_usd_mxn: 20.45, now: NOW, copper_ttl_hours: 48 },
+    );
+    expect(nanPriced.flags).toContain("STALE_COPPER");
+    expect(nanPriced.traffic_light).toBe("YELLOW");
+  });
+
+  it("locks incompatible cable UoM as RED instead of pricing packs as GREEN", () => {
+    const priced = priceLine(
+      {
+        sku: cableSku(),
+        price: cablePrice(),
+        customer,
+        stock: stock(20),
+        requested_qty: 50,
+        requested_uom: "PZA",
+        match_confidence: 0.97,
+        match_type: "EXACT",
+      },
+      { fx_usd_mxn: 20.45, now: NOW },
+    );
+    expect(priced.uom_error).toBeTruthy();
+    expect(priced.flags).toContain("UOM_ERROR");
+    expect(priced.traffic_light).toBe("RED");
+    expect(priced.quoted_qty).toBe(50);
+  });
+
   it("keeps a fresh copper price Green when UoM, stock, and margin are clean", () => {
     const priced = priceLine(
       {

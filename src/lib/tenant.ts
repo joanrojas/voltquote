@@ -8,6 +8,8 @@ export interface TenantContext {
   user: AppUser;
   actor_id: string;
   viewer_mode: ViewerActor["viewer_mode"];
+  /** Present on HTTP requests when a proxy forwards the caller IP. */
+  client_ip?: string | null;
 }
 
 export function publicActor(user: AppUser): AppUser {

@@ -13,6 +13,8 @@ function redResolved(line: WorkspaceQuoteLine): boolean {
     line.flags.includes("BELOW_MARGIN_FLOOR") &&
     !line.flags.includes("ZERO_STOCK") &&
     !line.flags.includes("LINE_VALUE_OUTLIER") &&
+    !line.flags.includes("UOM_ERROR") &&
+    !line.uom_error &&
     line.match_type !== "UNMATCHED" &&
     Boolean(line.margin_override_reason) &&
     Boolean(line.margin_approved_by_user_id);

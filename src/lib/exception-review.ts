@@ -42,9 +42,17 @@ export function trafficMatchType(line: WorkspaceQuoteLine): MatchType {
   return line.match_type;
 }
 
+export function lineUomError(line: Pick<WorkspaceQuoteLine, "flags" | "uom_error">): string | null {
+  if (line.uom_error) return line.uom_error;
+  if (line.flags.includes("UOM_ERROR")) return "UOM_ERROR";
+  return null;
+}
+
 export function effectiveTrafficLight(line: WorkspaceQuoteLine): TrafficLight {
   if (line.match_type === "UNMATCHED" || !line.matched_sku_id) return "RED";
-  return trafficLightFor(resolvedFlags(line), trafficMatchType(line), null);
+  const uomError = lineUomError(line);
+  if (uomError) return "RED";
+  return trafficLightFor(resolvedFlags(line), trafficMatchType(line), uomError);
 }
 
 export function applyEffectiveTrafficLight(line: WorkspaceQuoteLine): WorkspaceQuoteLine {

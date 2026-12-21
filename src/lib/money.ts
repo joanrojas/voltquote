@@ -128,7 +128,7 @@ export function importeConLetra(amount: number, currency: "MXN" | "USD" = "MXN")
 
 export function copperTtlLabel(ageHours: number | null, ttlHours: number): string | null {
   if (ageHours === null) return null;
-  if (ageHours > ttlHours) {
+  if (!Number.isFinite(ageHours) || ageHours > ttlHours) {
     const days = Math.max(1, Math.round(ageHours / 24));
     return `Precio cobre desactualizado (hace ${days} día${days === 1 ? "" : "s"}) — confirmar antes de cotizar`;
   }

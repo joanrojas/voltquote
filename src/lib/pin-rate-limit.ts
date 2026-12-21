@@ -11,9 +11,19 @@ interface PinBucket {
 
 const buckets = new Map<string, PinBucket>();
 
-/** Shared supervisor PIN is tenant-wide, so lockout is per distributor + viewer. */
-export function pinAttemptKey(distributorId: string, actorId: string): string {
-  return `${distributorId}::${actorId}`;
+/**
+ * Shared supervisor PIN is tenant-wide. Key by distributor_id so a fresh
+ * demo:<uuid> login cannot reset the bucket. Append client IP when present.
+ */
+export function pinAttemptKey(distributorId: string, clientIp?: string | null): string {
+  const ip = typeof clientIp === "string" ? clientIp.trim() : "";
+  return ip ? `${distributorId}::ip:${ip}` : distributorId;
+}
+
+export function clientIpFromHeaders(headers: Headers): string | null {
+  const forwarded = headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+  const realIp = headers.get("x-real-ip")?.trim();
+  return forwarded || realIp || null;
 }
 
 function prune(bucket: PinBucket, now: number): void {

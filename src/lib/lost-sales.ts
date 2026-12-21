@@ -8,7 +8,7 @@ import { D, money2 } from "@voltquote/pricing";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
 import { ensureSeededCustomers, resolveStoredCustomer } from "./customer-service";
-import { ensureSeededInbox } from "./quote-service";
+import { ensureSeededInbox, revalidateCopperTtl } from "./quote-service";
 import { loadSandboxCatalog } from "./sandbox-data";
 import {
   appendAudit,
@@ -235,6 +235,26 @@ export async function markQuoteSent(tenant: TenantContext, rfqId: string, idempo
       422,
       "QUOTE_NOT_APPROVED",
       "Solo una cotización aprobada puede marcarse como enviada. APPROVED, SENT, WON, LOST y ERP_EXPORTED son eventos distintos.",
+    );
+  }
+
+  const catalog = await loadSandboxCatalog();
+  revalidateCopperTtl(stored, catalog);
+  const staleCopper = stored.quote_lines.filter(
+    (line) =>
+      line.status_override !== "DISCARDED" &&
+      line.status_override !== "POR_COTIZAR" &&
+      line.is_copper_indexed &&
+      line.flags.includes("STALE_COPPER") &&
+      !line.copper_price_confirmed_at,
+  );
+  if (staleCopper.length > 0) {
+    await persistStore(tenant.distributor_id);
+    throw new ApiError(
+      422,
+      "EXPIRED_COPPER_TTL",
+      `${staleCopper.length} precio(s) de cobre superan el TTL y deben reconfirmarse antes de enviar`,
+      { line_ids: staleCopper.map((line) => line.id) },
     );
   }
 

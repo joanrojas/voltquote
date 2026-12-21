@@ -21,6 +21,7 @@ import {
 } from "./types.js";
 
 const isoDateTime = z.string().min(1);
+const isoDateTimeWithOffset = z.string().datetime({ offset: true });
 const money = z.number().finite();
 const pct = z.number().finite();
 const safeCentavos = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -92,7 +93,7 @@ export const CanonicalPriceRecordSchema = z.object({
   list_price: money.nonnegative(),
   unit_cost: money.nonnegative(),
   min_margin_pct: pct,
-  price_updated_at: isoDateTime,
+  price_updated_at: isoDateTimeWithOffset,
 });
 
 export const CanonicalStockRecordSchema = z.object({
