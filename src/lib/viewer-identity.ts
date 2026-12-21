@@ -1,4 +1,5 @@
 import { getIdentity } from "@cursor/identity";
+import { resolveDemoSessionActor } from "./demo-session";
 import { ApiError } from "./errors";
 
 export type ViewerMode = "hosted" | "local_dev";
@@ -67,6 +68,10 @@ export async function resolveViewerActor(request: Request | Headers): Promise<Vi
   const identity = await getIdentity(asIdentityRequest(request));
   if (identity.verified) {
     return actorFromIdentity(identity as VerifiedViewer);
+  }
+  const demoActor = resolveDemoSessionActor(request);
+  if (demoActor) {
+    return demoActor;
   }
   if (!isHostedViewerMode()) {
     return localDevActor();
