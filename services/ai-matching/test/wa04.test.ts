@@ -35,6 +35,8 @@ function passingCard(overrides: Partial<EvalScorecard> = {}): EvalScorecard {
     top3_hits: 120,
     scored_match_lines: 120,
     unique_expected_skus: 80,
+    wrong_sku_green: 0,
+    cross_series_swaps: 0,
     categories_covered: [
       "breaker",
       "cable",
@@ -173,6 +175,8 @@ describe("WA-04 noisy es-MX voice and handwritten OCR hardening", () => {
     expect(assertChannelGates(passingCard({ top1_accuracy: 0.5 }), "typed").join("\n")).toMatch(/Top-1/);
     expect(assertChannelGates(passingCard({ uom_error_rate: 0.01 }), "typed").join("\n")).toMatch(/UoM/);
     expect(assertChannelGates(passingCard({ unsafe_mount_swaps: 0.01 }), "typed").join("\n")).toMatch(/unsafe mount/);
+    expect(assertChannelGates(passingCard({ wrong_sku_green: 1 }), "typed").join("\n")).toMatch(/wrong-SKU GREEN/);
+    expect(assertChannelGates(passingCard({ cross_series_swaps: 0.01 }), "typed").join("\n")).toMatch(/cross-series/);
     expect(assertChannelGates(passingCard({ pricing_uom_error_rate: 0.02 }), "typed").join("\n")).toMatch(/pricing/);
     expect(assertChannelGates(passingCard({ nom_disclaimer_failures: 1 }), "typed").join("\n")).toMatch(/NOM-001-SEDE/);
     expect(assertChannelGates(passingCard({ price_text_leaks: 2 }), "typed").join("\n")).toMatch(/price text/);

@@ -47,6 +47,13 @@ export function enrichSku(
   const canonical_brand = BRAND_CANON[brandKey] ?? sku.brand_raw;
   const category = parsed.category ?? categoryFromRaw(sku.category_raw);
   const structured_specs: StructuredSpecs = { ...parsed.specs };
+  const catalogSpecs = (sku as CanonicalSkuRecord & { structured_specs?: StructuredSpecs }).structured_specs;
+  if (catalogSpecs) {
+    for (const [key, value] of Object.entries(catalogSpecs)) {
+      if (value === undefined || value === null || value === "") continue;
+      structured_specs[key] = value;
+    }
+  }
   if (sku.selling_uom === "RLL100") structured_specs.pack_meters = sku.pack_conversion_factor;
   if (sku.base_uom === "M") structured_specs.pack_meters = sku.pack_conversion_factor;
 

@@ -16,6 +16,7 @@ export interface ParsedQuery {
   wants_roll: boolean;
   wants_cut_meter: boolean;
   mpn_guess: string | null;
+  unsupported_breaker: boolean;
 }
 
 export const BRAND_ALIASES: Array<{ brand: string; aliases: string[] }> = [
@@ -30,6 +31,23 @@ export const BRAND_ALIASES: Array<{ brand: string; aliases: string[] }> = [
   { brand: "LEGRAND", aliases: ["LEGRAND", "LEG"] },
   { brand: "MERSEN", aliases: ["MERSEN", "FERRAZ", "SHAWMUT", "FERRAZ SHAWMUT"] },
 ];
+
+/** Breaker families the demo catalog can quote without a silent series swap. */
+export const SUPPORTED_BREAKER_SERIES = [
+  "QO",
+  "QOB",
+  "QP",
+  "BR",
+  "SH200",
+  "POWERPACT",
+  "3VA",
+  "TMAX",
+] as const;
+
+const UNKNOWN_BREAKER_BRAND_RE =
+  /\b(?:GE|GENERAL ELECTRIC|CUTLER(?:[\s\-]?HAMMER)?|MURRAY|WESTINGHOUSE|ZINSCO|FEDERAL PACIFIC|FPE|CHALLENGER|ITE)\b/;
+
+const UNKNOWN_BREAKER_SERIES_RE = /\b(?:THQL|THQP|THQB|THHQL|HOMELINE|HOM)\b/;
 
 const COLOR_ALIASES: Record<string, string> = {
   NG: "negro",
@@ -74,18 +92,17 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   let missing_critical_spec = false;
 
   const compact = normalizeMpn(text);
+  const tokenMpns = tokens.map(parseBreakerMpnToken).filter((row): row is BreakerMpnToken => Boolean(row));
+  const tokenMpn = tokenMpns[0] ?? null;
 
-  const polesP = text.match(/\b([123])\s*P(?:OLOS?)?\b/) || compact.match(/QO[B]?([123])(\d{2,3})/);
-  if (text.match(/\b([123])\s*P(?:OLOS?)?\b/)) specs.poles = Number(text.match(/\b([123])\s*P(?:OLOS?)?\b/)![1]);
+  const polesP = text.match(/\b([123])\s*P(?:OLOS?)?\b/);
+  if (polesP) specs.poles = Number(polesP[1]);
   const poloWord = text.match(/\b([123])\s*POLOS?\b/);
   if (!specs.poles && poloWord) specs.poles = Number(poloWord[1]);
   const xMatch = text.match(/\b([123])\s*[X×]\s*(\d{1,3})\b/);
   if (xMatch) {
     specs.poles = Number(xMatch[1]);
     specs.amps = Number(xMatch[2]);
-  }
-  if (!specs.poles && polesP && polesP[1] && (text.includes("P") || /QO/.test(text))) {
-    specs.poles = Number(polesP[1]);
   }
 
   const ampMatch =
@@ -94,9 +111,8 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     text.match(/\b(\d{1,3})\s*AMP/) ||
     text.match(/\b(?:QO|QOB|QP|BR|SH200)\s+(\d{1,3})\b/);
   if (!specs.amps && ampMatch) specs.amps = Number(ampMatch[1]);
-  const qoCompact = compact.match(/QO[B]?([123])(\d{2,3})/);
-  if (!specs.amps && qoCompact?.[2]) specs.amps = Number(qoCompact[2]);
-  if (!specs.poles && qoCompact?.[1]) specs.poles = Number(qoCompact[1]);
+  if (!specs.amps && tokenMpn?.amps) specs.amps = tokenMpn.amps;
+  if (!specs.poles && tokenMpn?.poles) specs.poles = tokenMpn.poles;
 
   const cal =
     text.match(/\b(?:CAL(?:IBRE)?\.?|AWG|#)\s*([0-9]{1,2}(?:\/0)?)\b/) ||
@@ -173,9 +189,14 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     specs.busbar_family = specs.busbar_family ?? "DIN";
     specs.mount = "riel_din";
   }
-  if (/\bBR\b/.test(text) && brand === "EATON") {
+  if (/\bBR\b/.test(text) && (brand === "EATON" || category === "breaker" || /\b(?:PASTILLA|BREAKER|INT TERM)\b/.test(text))) {
     specs.series = specs.series ?? "BR";
     specs.busbar_family = specs.busbar_family ?? "BR";
+  }
+  if (tokenMpn?.series && !specs.series) {
+    specs.series = tokenMpn.series;
+    specs.busbar_family = specs.busbar_family ?? tokenMpn.busbar_family;
+    if (tokenMpn.mount) specs.mount = specs.mount ?? tokenMpn.mount;
   }
 
   if (/\bENCHUFABLE\b/.test(text)) specs.mount = "enchufable";
@@ -252,10 +273,16 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   const coil = text.match(/\bBOB(?:INA)?\s*(\d{2,3})\s*V\b/) || text.match(/\b(\d{2,3})\s*V\b/);
   if (category === "contactor" && coil) specs.coil_voltage_v = Number(coil[1]);
 
-  const mpn_guess = guessMpnFromText(text, specs, brand);
+  const unsupported_breaker = detectUnsupportedBreaker(text, category, brand, specs);
+  if (unsupported_breaker) {
+    missing_critical_spec = true;
+  }
+
+  const mpn_guess = guessMpnFromText(text, tokens, specs, brand);
 
   if (category === "breaker" && !specs.poles) poles_unconfirmed = true;
   if (category === "breaker" && !specs.amps) missing_critical_spec = true;
+  if (category === "breaker" && !specs.series && !specs.busbar_family) missing_critical_spec = true;
   if (category === "cable" && !specs.gauge_awg) missing_critical_spec = true;
   if (/INTERRUPTOR PRINCIPAL/.test(text) && !specs.amps) missing_critical_spec = true;
   if (category === "cable" && !brand) missing_critical_spec = true;
@@ -264,7 +291,8 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   if (category === "load_center" && (!specs.spaces || specs.flush_mount === undefined)) missing_critical_spec = true;
   if (category === "lighting" && (!specs.series || !specs.amps)) missing_critical_spec = true;
 
-  const resolvedCategory = category ?? (specs.series === "QOD" ? "load_center" : null);
+  const resolvedCategory =
+    category ?? (specs.series === "QOD" ? "load_center" : unsupported_breaker ? "breaker" : null);
   let qty = qtyUom.qty;
   let uom = packUom ?? qtyUom.uom;
   if (qty == null && resolvedCategory) qty = 1;
@@ -297,6 +325,7 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
         qtyUom.uom !== "RLL100" &&
         qtyUom.uom !== "CAR1000"),
     mpn_guess,
+    unsupported_breaker,
   };
 }
 
@@ -335,7 +364,13 @@ function extractCategory(text: string): SkuCategory | null {
   if (/\b(PASTILLA|PASTILLAS|PASTILLITAS|PASTIYA|PASTIAS|INT TERM|INTERRUPTOR(?:ES)? TERMOMAG(?:NETICO)?S?|BREAKER|CAJA MOLDEADA|POWERPACT|TMAX|3VA)\b/.test(text)) {
     return "breaker";
   }
-  if (/\b(QO|QP|QOB)\b/.test(text) && !/\bQOD\b/.test(text)) {
+  if (/\b(QO|QP|QOB|BR|SH200|THQL|THQP|THQB|HOMELINE)\b/.test(text) && !/\bQOD\b/.test(text)) {
+    return "breaker";
+  }
+  if (UNKNOWN_BREAKER_BRAND_RE.test(text) && /\b(?:[123]\s*P(?:OLOS?)?|\d{1,3}\s*A|PASTILLA|BREAKER|INT(?:ERRUPTOR)?)\b/.test(text)) {
+    return "breaker";
+  }
+  if (/\bEATON\b/.test(text) && /\bCH\b/.test(text)) {
     return "breaker";
   }
   if (/\bINTERRUPTOR PRINCIPAL\b/.test(text)) return "breaker";
@@ -412,16 +447,120 @@ function extractQtyUom(text: string, packUom: string | null): { qty: number | nu
   return { qty: null, uom: packUom };
 }
 
+interface BreakerMpnToken {
+  mpn: string;
+  series: string;
+  busbar_family: string;
+  poles?: number;
+  amps?: number;
+  mount?: string;
+}
+
+/** Parse poles/amps from a single MPN token so "QO 30 15 pzas" never becomes QO3015. */
+export function parseBreakerMpnToken(token: string): BreakerMpnToken | null {
+  const compact = normalizeMpn(token);
+  let match = compact.match(/^QOB([123])(\d{2,3})$/);
+  if (match) {
+    return {
+      mpn: compact,
+      series: "QOB",
+      busbar_family: "QOB",
+      poles: Number(match[1]),
+      amps: Number(match[2]),
+      mount: "atornillable",
+    };
+  }
+  match = compact.match(/^QO([123])(\d{2,3})$/);
+  if (match) {
+    return {
+      mpn: compact,
+      series: "QO",
+      busbar_family: "QO",
+      poles: Number(match[1]),
+      amps: Number(match[2]),
+      mount: "enchufable",
+    };
+  }
+  match = compact.match(/^BR([123])(\d{2,3})$/);
+  if (match) {
+    return {
+      mpn: compact,
+      series: "BR",
+      busbar_family: "BR",
+      poles: Number(match[1]),
+      amps: Number(match[2]),
+      mount: "enchufable",
+    };
+  }
+  match = compact.match(/^Q([123])(\d{2,3})$/);
+  if (match) {
+    return {
+      mpn: compact,
+      series: "QP",
+      busbar_family: "QP",
+      poles: Number(match[1]),
+      amps: Number(match[2]),
+      mount: "enchufable",
+    };
+  }
+  match = compact.match(/^S(20[123])[\-]?(\d{2,3})$/);
+  if (match) {
+    const poles = match[1] === "201" ? 1 : match[1] === "202" ? 2 : 3;
+    return {
+      mpn: `S${match[1]}-${match[2]}`,
+      series: "SH200",
+      busbar_family: "DIN",
+      poles,
+      amps: Number(match[2]),
+      mount: "riel_din",
+    };
+  }
+  return null;
+}
+
+function detectUnsupportedBreaker(
+  text: string,
+  category: SkuCategory | null,
+  brand: string | null,
+  specs: StructuredSpecs,
+): boolean {
+  const breakerLike =
+    category === "breaker" ||
+    /\b(?:PASTILLA|PASTILLAS|BREAKER|INT TERM|INTERRUPTOR TERMOMAG)\b/.test(text) ||
+    UNKNOWN_BREAKER_SERIES_RE.test(text) ||
+    (UNKNOWN_BREAKER_BRAND_RE.test(text) && /\b(?:[123]\s*P(?:OLOS?)?|\d{1,3}\s*A|PASTILLA|BREAKER)\b/.test(text)) ||
+    (/\b(?:EATON|CH)\b/.test(text) && /\bCH\b/.test(text) && /\b(?:[123]\s*P(?:OLOS?)?|\d{1,3}\s*A)\b/.test(text));
+  if (!breakerLike) return false;
+  if (UNKNOWN_BREAKER_BRAND_RE.test(text)) return true;
+  if (UNKNOWN_BREAKER_SERIES_RE.test(text)) return true;
+  if (/\bCH\b/.test(text) && (brand === "EATON" || category === "breaker" || /\b(?:PASTILLA|BREAKER|INT TERM)\b/.test(text))) {
+    return true;
+  }
+  if (
+    category === "breaker" &&
+    specs.series &&
+    !SUPPORTED_BREAKER_SERIES.includes(specs.series as (typeof SUPPORTED_BREAKER_SERIES)[number])
+  ) {
+    return true;
+  }
+  return false;
+}
+
 function guessMpnFromText(
   text: string,
+  tokens: string[],
   specs: StructuredSpecs,
   brand: string | null,
 ): string | null {
+  for (const token of tokens) {
+    const parsed = parseBreakerMpnToken(token);
+    if (parsed) return parsed.mpn;
+  }
+  const qodToken = tokens.map((token) => normalizeMpn(token)).find((token) => /^QOD\d{1,2}(?:EMP|SOB)?$/.test(token));
+  if (qodToken) return qodToken;
+  const qod = text.match(/\bQOD[\s\-]?(\d{1,2})(?:[\s\-]?(EMP|SOB))?\b/);
+  if (qod) return `QOD${qod[1]}${qod[2] ?? ""}`;
   const compact = normalizeMpn(text);
-  const qo = compact.match(/QO[B]?\d{3,4}/);
-  if (qo) return qo[0]!;
-  const qod = compact.match(/QOD\d{1,2}(?:EMP|SOB)?/);
-  if (qod) return qod[0]!;
   if (specs.series === "QO" && specs.amps) {
     const poles = specs.poles ?? 1;
     return `QO${poles}${specs.amps}`;

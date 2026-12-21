@@ -248,6 +248,107 @@ describe("Mexican slang + hybrid matcher", () => {
   });
 });
 
+describe("Fail-closed breaker series, poles, and interrupting ratings", () => {
+  const catalog = [enrichSku(qo), enrichSku(qp), enrichSku(abb), enrichSku(eaton)];
+
+  it("fails closed on GE THQL instead of swapping another breaker series", () => {
+    const parsed = parseMexicanElectricalQuery("pastilla GE THQL 1P 20A");
+    expect(parsed.category).toBe("breaker");
+    expect(parsed.unsupported_breaker).toBe(true);
+    expect(parsed.missing_critical_spec).toBe(true);
+    const matcher = new HybridSkuMatcher(catalog, equivalents, [
+      ...stockRows("QO120", 40),
+      ...stockRows("Q120", 40),
+      ...stockRows("S201-20", 40),
+      ...stockRows("BR120", 40),
+    ]);
+    const hit = matcher.match("pastilla GE THQL 1P 20A");
+    expect(hit.match_type).toBe("UNMATCHED");
+    expect(hit.top).toBeNull();
+    expect(hit.extra_flags).toContain("MISSING_SPEC");
+    for (const alt of hit.candidates) {
+      expect(["QO120", "Q120", "S201-20", "BR120"]).not.toContain(alt.sku.erp_sku_id);
+    }
+  });
+
+  it("fails closed on Square D Homeline instead of quoting QO or QOB", () => {
+    const parsed = parseMexicanElectricalQuery("2 pastillas Square D Homeline 1P 20A");
+    expect(parsed.unsupported_breaker).toBe(true);
+    const matcher = new HybridSkuMatcher(catalog, equivalents, stockRows("QO120", 40));
+    const hit = matcher.match("2 pastillas Square D Homeline 1P 20A");
+    expect(hit.match_type).toBe("UNMATCHED");
+    expect(hit.top).toBeNull();
+    expect(hit.extra_flags).toContain("MISSING_SPEC");
+  });
+
+  it("fails closed on Eaton CH instead of silently swapping Eaton BR", () => {
+    const matcher = new HybridSkuMatcher(catalog, equivalents, stockRows("BR120", 40));
+    for (const raw of ["pastilla Eaton CH 1P 20A", "Eaton CH 1P 20A"]) {
+      const parsed = parseMexicanElectricalQuery(raw);
+      expect(parsed.brand, raw).toBe("EATON");
+      expect(parsed.unsupported_breaker, raw).toBe(true);
+      const hit = matcher.match(raw);
+      expect(hit.match_type, raw).toBe("UNMATCHED");
+      expect(hit.top?.sku.erp_sku_id, raw).not.toBe("BR120");
+      expect(hit.extra_flags, raw).toContain("MISSING_SPEC");
+    }
+  });
+
+  it("does not concatenate QO 30 15 pzas into a 3-pole MPN", () => {
+    const parsed = parseMexicanElectricalQuery("QO 30 15 pzas");
+    expect(parsed.qty).toBe(15);
+    expect(parsed.specs.series).toBe("QO");
+    expect(parsed.specs.amps).toBe(30);
+    expect(parsed.specs.poles).not.toBe(3);
+    expect(parsed.mpn_guess).not.toBe("QO3015");
+    const qo130: CanonicalSkuRecord = {
+      ...qo,
+      erp_sku_id: "QO130",
+      erp_code: "SQD-QO130",
+      manufacturer_part_number: "QO130",
+      raw_description: "INT TERM QO 1P 30A SQD",
+    };
+    const qo330: CanonicalSkuRecord = {
+      ...qo,
+      erp_sku_id: "QO330",
+      erp_code: "SQD-QO330",
+      manufacturer_part_number: "QO330",
+      raw_description: "INT TERM QO 3P 30A SQD",
+    };
+    const matcher = new HybridSkuMatcher([enrichSku(qo130), enrichSku(qo330)], equivalents);
+    const hit = matcher.match("QO 30 15 pzas");
+    expect(hit.top?.sku.erp_sku_id).toBe("QO130");
+    expect(hit.top?.sku.erp_sku_id).not.toBe("QO330");
+  });
+
+  it("treats requested kAIC as a minimum and voltage as a hard constraint", () => {
+    const qoHighKa: CanonicalSkuRecord = {
+      ...qo,
+      erp_sku_id: "QO120-22K",
+      erp_code: "SQD-QO120-22K",
+      manufacturer_part_number: "QO12022K",
+      raw_description: "INT TERM QO 1P 20A SQD 22KA 120V",
+    };
+    const matcher = new HybridSkuMatcher(
+      [
+        enrichSku({
+          ...qo,
+          raw_description: "INT TERM QO 1P 20A SQD 10KA 120V",
+        }),
+        enrichSku(qoHighKa),
+      ],
+      equivalents,
+    );
+    const kaicHit = matcher.match("pastilla QO 1P 20A 22KA");
+    expect(kaicHit.top?.sku.erp_sku_id).toBe("QO120-22K");
+    expect(kaicHit.top?.sku.erp_sku_id).not.toBe("QO120");
+
+    const voltHit = matcher.match("pastilla QO 1P 20A 240V");
+    expect(voltHit.match_type).toBe("UNMATCHED");
+    expect(voltHit.top).toBeNull();
+  });
+});
+
 describe("Wave 1.1 matcher regressions", () => {
   it("E1: duplicate SKU tie-break prefers the canonical active in-stock row", () => {
     const stock = [...stockRows("QO120", 40), ...stockRows("SAE200001", 0)];
