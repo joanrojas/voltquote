@@ -5,6 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CanonicalSkuRecordSchema } from "@voltquote/schema";
 import { generateSandbox } from "../src/generate.js";
 import { generateCustomers } from "../src/customers.js";
+import {
+  DEMO_RESEND_CATCH_ALL_ALIAS,
+  demoChannelRoutes,
+} from "../src/channel-routes.js";
+import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { assertEquivalentSymmetry, mountsAreCompatible } from "../src/equivalents.js";
 import type { BrandEquivalent } from "@voltquote/schema";
 import type { CatalogSku } from "../src/catalog.js";
@@ -180,5 +185,19 @@ describe("sandbox generator", () => {
     for (const rfq of goldens) {
       expect(rfq.title, rfq.id).not.toMatch(BUYER_VISIBLE_SCAFFOLDING);
     }
+  });
+
+  it("seeds the demo Resend catch-all onto channel_routes for the sandbox tenant", async () => {
+    const outDir = sandboxTempDir("vq-routes-");
+    await generateSandbox({ outDir });
+    const routes = JSON.parse(readFileSync(join(outDir, "channel_routes.json"), "utf8")) as ReturnType<
+      typeof demoChannelRoutes
+    >;
+    expect(routes).toEqual(demoChannelRoutes());
+    expect(routes).toHaveLength(1);
+    expect(routes[0]?.channel).toBe("email");
+    expect(routes[0]?.address_or_phone_id).toBe(DEMO_RESEND_CATCH_ALL_ALIAS);
+    expect(routes[0]?.distributor_id).toBe(SANDBOX_DISTRIBUTOR_ID);
+    expect(routes[0]?.active).toBe(true);
   });
 });
