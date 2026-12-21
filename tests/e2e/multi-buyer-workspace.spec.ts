@@ -49,7 +49,8 @@ test.describe("Multi-buyer parallel RFQ workspace", () => {
     expect(rfqA.body.rfq.id).not.toBe(rfqB.body.rfq.id);
 
     await waitForInbox(page);
-    await page.getByLabel("Comprador").selectOption(buyerA.body.id);
+    await page.getByRole("button", { name: "Todos", exact: true }).click();
+    await page.getByTestId("quote-queue").getByLabel("Comprador", { exact: true }).selectOption(buyerA.body.id);
     await expect(page.getByRole("cell", { name: "Obra E2E Alfa", exact: true })).toBeVisible();
     await expect(page.getByRole("cell", { name: "Obra E2E Beta", exact: true })).toHaveCount(0);
 

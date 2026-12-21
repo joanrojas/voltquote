@@ -23,8 +23,8 @@ export async function ActorIdentity() {
     const actor = await resolveViewerActor(await headers());
     const demoSession = isDemoActorId(actor.actor_id);
     return (
-      <span className="flex items-center gap-2 text-slate-300">
-        <span>{actor.full_name}</span>
+      <span className="flex shrink-0 items-center gap-2 text-slate-200" data-testid="actor-identity">
+        <span className="max-w-[140px] truncate text-sm sm:max-w-[180px]">{actor.full_name}</span>
         {demoSession ? (
           <form action={logoutDemoSession}>
             <button type="submit" className="text-xs text-orange-200 underline-offset-2 hover:underline">
@@ -37,8 +37,8 @@ export async function ActorIdentity() {
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       return (
-        <span className="flex items-center gap-2 text-slate-300">
-          <span>Sin sesión</span>
+        <span className="flex shrink-0 items-center gap-2 text-slate-200" data-testid="actor-identity-signed-out">
+          <span className="text-sm">Sin sesión</span>
           <Link
             href="/entrar"
             className="rounded bg-orange-500/20 px-2 py-0.5 text-xs text-orange-100 underline-offset-2 hover:underline"

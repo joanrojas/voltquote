@@ -11,6 +11,8 @@ test.describe("VoltQuote E2E quote flow", () => {
     const exceptionRows = page.locator("table tbody tr");
     await expect(exceptionRows.first()).toBeVisible();
     expect(await exceptionRows.count()).toBeGreaterThan(0);
+    await expect(page.getByTestId("quote-queue-table")).toBeVisible();
+    await expect(page.locator("table thead th")).toHaveCount(6);
     await expect(page.locator("table tbody .traffic-red").first()).toBeVisible();
     await expect(page.locator("table tbody .traffic-yellow").first()).toBeVisible();
 

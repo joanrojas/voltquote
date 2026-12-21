@@ -2,8 +2,64 @@
 @tailwind components;
 @tailwind utilities;
 
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/fonts/ibm-plex/IBMPlexSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/fonts/ibm-plex/IBMPlexSans-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/fonts/ibm-plex/IBMPlexSans-SemiBold.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans";
+  src: url("/fonts/ibm-plex/IBMPlexSans-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/ibm-plex/IBMPlexMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/ibm-plex/IBMPlexMono-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
   color-scheme: light;
+  --vq-nav-height: 56px;
+  --vq-ink: #0b1220;
+  --vq-copper: #c2410c;
+  --vq-surface: #f4f6f8;
+  --vq-panel: #ffffff;
+  --vq-line: #d5dee8;
+  --font-ibm-plex-sans: "IBM Plex Sans";
+  --font-ibm-plex-mono: "IBM Plex Mono";
 }
 
 html,
@@ -12,15 +68,29 @@ body {
 }
 
 body {
-  @apply bg-slate-100 text-slate-900 antialiased;
+  @apply bg-steel-50 text-slate-900 antialiased;
+  font-family: var(--font-ibm-plex-sans), "IBM Plex Sans", "Segoe UI", sans-serif;
+}
+
+.vq-nav {
+  height: var(--vq-nav-height);
+  min-height: var(--vq-nav-height);
+}
+
+.vq-tabular,
+.money-cell {
+  font-family: var(--font-ibm-plex-mono), "IBM Plex Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  letter-spacing: -0.01em;
 }
 
 .traffic-green {
-  @apply bg-emerald-100 text-emerald-800;
+  @apply bg-emerald-100 text-emerald-900;
 }
 .traffic-yellow {
-  @apply bg-amber-100 text-amber-900;
+  @apply bg-amber-100 text-amber-950;
 }
 .traffic-red {
-  @apply bg-rose-100 text-rose-800;
+  @apply bg-rose-100 text-rose-900;
 }
