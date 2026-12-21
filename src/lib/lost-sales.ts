@@ -249,12 +249,39 @@ export async function markQuoteSent(tenant: TenantContext, rfqId: string, idempo
       !line.copper_price_confirmed_at,
   );
   if (staleCopper.length > 0) {
+    stored.quote = {
+      ...stored.quote,
+      status: "DRAFT",
+      approved_by_user_id: null,
+      approved_at: null,
+      version: stored.quote.version + 1,
+    };
+    stored.rfq = { ...stored.rfq, status: "IN_REVIEW" };
+    appendAudit({
+      id: newId(),
+      distributor_id: tenant.distributor_id,
+      user_id: tenant.user.id,
+      actor_id: tenant.actor_id,
+      entity_type: "quote",
+      entity_id: stored.quote.id,
+      action: "REOPEN_QUOTE",
+      payload: {
+        folio: stored.quote.folio,
+        previous_status: "APPROVED",
+        status: "DRAFT",
+        reason: "EXPIRED_COPPER_TTL",
+        line_ids: staleCopper.map((line) => line.id),
+        actor_id: tenant.actor_id,
+        viewer_mode: tenant.viewer_mode,
+      },
+      created_at: new Date().toISOString(),
+    });
     await persistStore(tenant.distributor_id);
     throw new ApiError(
       422,
       "EXPIRED_COPPER_TTL",
-      `${staleCopper.length} precio(s) de cobre superan el TTL y deben reconfirmarse antes de enviar`,
-      { line_ids: staleCopper.map((line) => line.id) },
+      `${staleCopper.length} precio(s) de cobre superan el TTL. La cotización volvió a Borrador: reconfirma el cobre y aprueba de nuevo.`,
+      { line_ids: staleCopper.map((line) => line.id), quote_status: "DRAFT" },
     );
   }
 

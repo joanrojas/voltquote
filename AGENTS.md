@@ -38,7 +38,7 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 ### Tenant Isolation & Security Baseline
 
 - Postgres RLS by `distributor_id` is required on every tenant table. Application connections must `SET app.distributor_id` and use the `voltquote_app` role. Never bypass RLS.
-- Auth is fail-closed. Hosted viewer identity is required; missing or invalid identity is unauthenticated. Supervisor PIN lockout is keyed by `distributor_id` plus client IP when available (`src/lib/pin-rate-limit.ts`), never by ephemeral `demo:<uuid>` actor IDs.
+- Auth is fail-closed. Hosted viewer identity is required; missing or invalid identity is unauthenticated. Supervisor PIN lockout is always keyed by `distributor_id` (`src/lib/pin-rate-limit.ts`), never by ephemeral `demo:<uuid>` actor IDs or spoofable `X-Forwarded-For`. A trusted edge client IP bucket (`x-vercel-forwarded-for` / `x-real-ip`) may be recorded alongside the distributor bucket.
 - Excel/CSV uploads are capped at 5 MB. Enforce the cap even when `Content-Length` is absent (chunked bodies included). See `src/lib/upload-limits.ts`.
 - `actor_id` is the opaque viewer identity key. It is separate from the ERP `app_user` UUID. Persist `actor_id` on audit events; do not overload ERP user ids.
 - Never write PII, secrets, PINs, tokens, or raw identity headers to logs.

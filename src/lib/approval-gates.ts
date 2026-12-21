@@ -6,6 +6,22 @@ function activeLines(lines: WorkspaceQuoteLine[]): WorkspaceQuoteLine[] {
   return lines.filter((line) => line.status_override !== "POR_COTIZAR" && line.status_override !== "DISCARDED");
 }
 
+function approvalSnapshotMatches(line: WorkspaceQuoteLine): boolean {
+  const snapshot = line.approval_snapshot;
+  if (!snapshot) return false;
+  return (
+    snapshot.sku_code === line.matched_sku_id &&
+    snapshot.quantity === line.requested_qty &&
+    snapshot.uom === line.requested_uom &&
+    snapshot.discount_pct === line.discount_pct &&
+    snapshot.margin_pct === line.line_margin_pct
+  );
+}
+
+function confirmationHolds(line: WorkspaceQuoteLine, confirmed: boolean): boolean {
+  return confirmed && approvalSnapshotMatches(line);
+}
+
 function redResolved(line: WorkspaceQuoteLine): boolean {
   if (line.status_override === "POR_COTIZAR" || line.status_override === "DISCARDED") return true;
   if (line.traffic_light !== "RED") return true;
@@ -17,7 +33,7 @@ function redResolved(line: WorkspaceQuoteLine): boolean {
     !line.uom_error &&
     line.match_type !== "UNMATCHED" &&
     Boolean(line.margin_override_reason) &&
-    Boolean(line.margin_approved_by_user_id);
+    confirmationHolds(line, Boolean(line.margin_approved_by_user_id));
   return onlyMargin;
 }
 
@@ -31,7 +47,11 @@ export function evaluateApprovalGates(
 
   const redIds = live.filter((line) => !redResolved(line)).map((line) => line.id);
   const uomIds = live
-    .filter((line) => line.flags.includes("UOM_CONVERTED") && !line.uom_confirmed_by_user_id)
+    .filter(
+      (line) =>
+        line.flags.includes("UOM_CONVERTED") &&
+        !confirmationHolds(line, Boolean(line.uom_confirmed_by_user_id)),
+    )
     .map((line) => line.id);
   const eqIds = live
     .filter((line) => requiresNomDisclaimer(line) && !line.equivalent_confirmed_by_user_id)
@@ -41,14 +61,17 @@ export function evaluateApprovalGates(
       (line) =>
         line.is_copper_indexed &&
         line.flags.includes("STALE_COPPER") &&
-        !line.copper_price_confirmed_at,
+        !confirmationHolds(line, Boolean(line.copper_price_confirmed_at)),
     )
     .map((line) => line.id);
   const marginIds = live
     .filter(
       (line) =>
         line.flags.includes("BELOW_MARGIN_FLOOR") &&
-        !(line.margin_override_reason && line.margin_approved_by_user_id),
+        !(
+          line.margin_override_reason &&
+          confirmationHolds(line, Boolean(line.margin_approved_by_user_id))
+        ),
     )
     .map((line) => line.id);
 

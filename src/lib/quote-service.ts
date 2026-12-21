@@ -42,10 +42,10 @@ import {
 } from "./pricing-bridge";
 import { loadSandboxCatalog, type SandboxCatalog } from "./sandbox-data";
 import {
-  assertPinAttemptAllowed,
-  pinAttemptKey,
-  recordPinFailure,
-  recordPinSuccess,
+  assertPinAttemptsAllowed,
+  pinAttemptKeys,
+  recordPinFailures,
+  recordPinSuccesses,
 } from "./pin-rate-limit";
 import {
   appendAudit,
@@ -561,6 +561,28 @@ function clearLineApprovals(line: WorkspaceQuoteLine): void {
   line.margin_override_reason = null;
   line.margin_override_note = null;
   line.approval_snapshot = null;
+}
+
+export function approvalSnapshotMatches(line: WorkspaceQuoteLine): boolean {
+  const snapshot = line.approval_snapshot;
+  if (!snapshot) return false;
+  return (
+    snapshot.sku_code === line.matched_sku_id &&
+    snapshot.quantity === line.requested_qty &&
+    snapshot.uom === line.requested_uom &&
+    snapshot.discount_pct === line.discount_pct &&
+    snapshot.margin_pct === line.line_margin_pct
+  );
+}
+
+export function invalidateStaleApprovals(line: WorkspaceQuoteLine): WorkspaceQuoteLine {
+  const hasApproval = Boolean(
+    line.uom_confirmed_by_user_id || line.copper_price_confirmed_at || line.margin_approved_by_user_id,
+  );
+  if (hasApproval && !approvalSnapshotMatches(line)) {
+    clearLineApprovals(line);
+  }
+  return line;
 }
 
 function commercialPatchChanged(
@@ -1426,7 +1448,7 @@ function supervisorFromPin(
   pin: string | undefined,
   tenant: TenantContext,
 ): AppUser {
-  const key = pinAttemptKey(tenant.distributor_id, tenant.client_ip);
+  const keys = pinAttemptKeys(tenant.distributor_id, tenant.client_ip);
   const expected = process.env.VOLTQUOTE_SUPERVISOR_PIN?.trim();
   if (!expected) {
     throw new ApiError(
@@ -1435,17 +1457,17 @@ function supervisorFromPin(
       "El PIN de supervisor no está configurado en este entorno",
     );
   }
-  assertPinAttemptAllowed(key);
+  assertPinAttemptsAllowed(keys);
   if (!pinsMatch(pin, expected)) {
-    recordPinFailure(key);
-    assertPinAttemptAllowed(key);
+    recordPinFailures(keys);
+    assertPinAttemptsAllowed(keys);
     throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
   }
   const supervisor = catalog.users.find((u) => u.role === "SUPERVISOR");
   if (!supervisor) {
     throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
   }
-  recordPinSuccess(key);
+  recordPinSuccesses(keys);
   return supervisor;
 }
 
@@ -1715,7 +1737,7 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
       ai_original_sku_id: line.ai_original_sku_id,
       preserve: line,
     });
-  }).map((line) => applyEffectiveTrafficLight(line));
+  }).map((line) => applyEffectiveTrafficLight(invalidateStaleApprovals(line)));
   bumpVersion(stored);
   recomputeQuote(stored, catalog);
   audit(tenant, "REPRICE_QUOTE", stored.quote.id, { version: stored.quote.version });
@@ -1744,7 +1766,7 @@ export async function approveQuote(
   assertVersion(stored, expectedVersion);
   const catalog = await loadSandboxCatalog();
   revalidateCopperTtl(stored, catalog);
-  stored.quote_lines.forEach((line) => applyEffectiveTrafficLight(line));
+  stored.quote_lines.forEach((line) => applyEffectiveTrafficLight(invalidateStaleApprovals(line)));
   const gates = evaluateApprovalGates(stored.quote, stored.quote_lines, catalog.distributor, tenant.user);
   if (!gatesAreClear(gates)) {
     await persistStore(tenant.distributor_id);

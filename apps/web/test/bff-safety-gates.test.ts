@@ -11,7 +11,14 @@ import {
 } from "../src/lib/quote-service";
 import { markQuoteSent } from "../src/lib/lost-sales";
 import { effectiveTrafficLight } from "../src/lib/exception-review";
-import { pinAttemptKey, pinFailureCount, PIN_MAX_FAILURES } from "../src/lib/pin-rate-limit";
+import {
+  clientIpFromHeaders,
+  pinAttemptKey,
+  pinFailureCount,
+  PIN_MAX_FAILURES,
+  resetPinRateLimit,
+} from "../src/lib/pin-rate-limit";
+import { PATCH as patchLineRoute } from "../../../app/api/rfqs/[id]/lines/[lineId]/route";
 import { loadSandboxCatalog } from "../src/lib/sandbox-data";
 import { getStore, persistStore } from "../src/lib/store";
 import { resetAll, sandboxTenant } from "./helpers";
@@ -159,6 +166,15 @@ describe("BFF safety, money, approval, copper TTL, and discount gates", () => {
     expect(pinAttemptKey(tenant.distributor_id)).not.toContain("demo:");
   });
 
+  it("ignores spoofable X-Forwarded-For when resolving the PIN client IP", () => {
+    const headers = new Headers({
+      "x-forwarded-for": "198.51.100.9, 10.0.0.1",
+      "x-real-ip": "203.0.113.10",
+    });
+    expect(clientIpFromHeaders(headers)).toBe("203.0.113.10");
+    expect(clientIpFromHeaders(new Headers({ "x-forwarded-for": "198.51.100.9" }))).toBeNull();
+  });
+
   it("re-evaluates copper TTL at approve and send and fails closed", async () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(
@@ -233,7 +249,126 @@ describe("BFF safety, money, approval, copper TTL, and discount gates", () => {
       status: 422,
       code: "EXPIRED_COPPER_TTL",
     });
+    const reopened = await getWorkspace(tenant, created.rfq.id);
+    expect(reopened.quote.status).toBe("DRAFT");
+    const staleLine = reopened.quote_lines.find((entry) => entry.is_copper_indexed && entry.matched_sku_id)!;
+    const recovered = await patchQuoteLine(tenant, created.rfq.id, staleLine.id, {
+      expected_quote_version: reopened.quote.version,
+      confirm_stale_copper: true,
+    });
+    expect(recovered.updated_line.copper_price_confirmed_at).toBeTruthy();
+    const readyAgain = await getWorkspace(tenant, created.rfq.id);
+    const reapproved = await approveQuote(
+      tenant,
+      created.rfq.id,
+      readyAgain.quote.version,
+      "idem-copper-reapprove",
+    );
+    expect(reapproved.quote.status).toBe("APPROVED");
     price.price_updated_at = originalUpdatedAt;
+    const sent = await markQuoteSent(tenant, created.rfq.id, "idem-copper-resend");
+    expect(sent).toMatchObject({ status: "SENT" });
+  });
+
+  it("clears supervisor approval on reprice when the line snapshot no longer matches", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(tenant, { golden_rfq_id: "GOLD-TRAP-16" }, "idem-reprice-snapshot");
+    const floorLine = created.quote_lines.find((entry) => entry.flags.includes("BELOW_MARGIN_FLOOR"));
+    expect(floorLine).toBeTruthy();
+    const approved = await patchQuoteLine(tenant, created.rfq.id, floorLine!.id, {
+      expected_quote_version: created.quote.version,
+      margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: TEST_SUPERVISOR_PIN },
+    });
+    expect(approved.updated_line.margin_approved_by_user_id).toBeTruthy();
+
+    const catalog = await loadSandboxCatalog();
+    const price = catalog.priceBySku.get(floorLine!.matched_sku_id!)!;
+    const originalCost = price.unit_cost;
+    price.unit_cost = originalCost + 25;
+    const repriced = await repriceQuote(tenant, created.rfq.id, approved.quote_version);
+    const after = repriced.quote_lines.find((entry) => entry.id === floorLine!.id)!;
+    expect(after.line_margin_pct).not.toBe(approved.updated_line.line_margin_pct);
+    expect(after.margin_approved_by_user_id).toBeNull();
+    expect(after.approval_snapshot).toBeNull();
+    price.unit_cost = originalCost;
+  });
+
+  it("does not let a rotated client IP or X-Forwarded-For reset the distributor PIN lockout", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(tenant, { golden_rfq_id: "GOLD-TRAP-16" }, "idem-pin-xff");
+    const floorLine = created.quote_lines.find((entry) => entry.flags.includes("BELOW_MARGIN_FLOOR"));
+    expect(floorLine).toBeTruthy();
+
+    for (let attempt = 1; attempt <= PIN_MAX_FAILURES; attempt += 1) {
+      await expect(
+        patchQuoteLine(
+          { ...tenant, client_ip: `198.51.100.${attempt}` },
+          created.rfq.id,
+          floorLine!.id,
+          {
+            expected_quote_version: created.quote.version,
+            margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: "0000" },
+          },
+        ),
+      ).rejects.toMatchObject({ status: attempt < PIN_MAX_FAILURES ? 403 : 429 });
+    }
+
+    await expect(
+      patchQuoteLine(
+        { ...tenant, client_ip: "203.0.113.77" },
+        created.rfq.id,
+        floorLine!.id,
+        {
+          expected_quote_version: created.quote.version,
+          margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: TEST_SUPERVISOR_PIN },
+        },
+      ),
+    ).rejects.toMatchObject({ status: 429, code: "PIN_RATE_LIMITED" });
+
+    resetPinRateLimit();
+    const previousAppId = process.env.CURSOR_APP_ID;
+    const previousVercel = process.env.VERCEL;
+    delete process.env.CURSOR_APP_ID;
+    delete process.env.VERCEL;
+    try {
+      for (let attempt = 1; attempt <= PIN_MAX_FAILURES; attempt += 1) {
+        const response = await patchLineRoute(
+          new Request(`http://voltquote.local/api/rfqs/${created.rfq.id}/lines/${floorLine!.id}`, {
+            method: "PATCH",
+            headers: {
+              "content-type": "application/json",
+              "x-forwarded-for": `198.51.100.${attempt}`,
+            },
+            body: JSON.stringify({
+              expected_quote_version: created.quote.version,
+              margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: "0000" },
+            }),
+          }),
+          { params: Promise.resolve({ id: created.rfq.id, lineId: floorLine!.id }) },
+        );
+        expect(response.status).toBe(attempt < PIN_MAX_FAILURES ? 403 : 429);
+      }
+      const locked = await patchLineRoute(
+        new Request(`http://voltquote.local/api/rfqs/${created.rfq.id}/lines/${floorLine!.id}`, {
+          method: "PATCH",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-for": "203.0.113.88",
+          },
+          body: JSON.stringify({
+            expected_quote_version: created.quote.version,
+            margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: TEST_SUPERVISOR_PIN },
+          }),
+        }),
+        { params: Promise.resolve({ id: created.rfq.id, lineId: floorLine!.id }) },
+      );
+      expect(locked.status).toBe(429);
+      const payload = (await locked.json()) as { error?: { code?: string } };
+      expect(payload.error?.code).toBe("PIN_RATE_LIMITED");
+    } finally {
+      if (previousAppId) process.env.CURSOR_APP_ID = previousAppId;
+      if (previousVercel) process.env.VERCEL = previousVercel;
+    }
   });
 
   it("re-resolves contractual discount after a manual match or cross-brand SKU swap", async () => {
