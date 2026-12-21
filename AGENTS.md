@@ -66,7 +66,7 @@ Never auto-swap incompatible mounts or series (for example Square D QO vs Siemen
 - Prefer deterministic scripts and code mode over prose-only checks. If a rule can be linted, lint it (`npm run lint:agents`, `npm run lint:migrations`).
 - Typed API boundaries: Zod-validate every API route and webhook body/query. Reject invalid input with 400 and a Spanish error envelope. Never return HTTP 401 on SSR pages (`app/**/page.tsx`, layouts). Unauthenticated hosted viewers see a rendered signed-out state; API routes may return 401.
 - **1-Bug = 1-Regression Test.** Every bug fix adds a unit or Playwright regression test that would have caught the bug.
-- Production parity: verify UI and routing against `npm run build` + the production server (`next start` / `npm start`), not only `next dev`. Playwright already boots the production server unless `VOLTQUOTE_E2E_URL` is set.
+- Production parity: verify UI and routing against a production build (`next start` / `npm start`). Playwright boots the production server unless `VOLTQUOTE_E2E_URL` is set. Use the targeted local checks below and let CI run the full suite.
 - Zero silent UI failures. Surface actionable Spanish error states and toasts. Do not swallow API errors in the client.
 
 ## PR, Merge Train & QA-Approved Auto-Merge Protocol
@@ -75,18 +75,17 @@ Never auto-swap incompatible mounts or series (for example Square D QO vs Siemen
 2. Rebase onto the latest `main` before the final push.
 3. Fill `.github/pull_request_template.md`. Keep the AGENTS.md compliance checklist honest.
 
-### Required verification before opening a PR
+### Fast Local Verification vs. CI Gate
 
-Run and pass:
+On Cloud Agents and T3 worktrees, run only `npm run typecheck`, `npm run test:fast` and targeted checks for the layers changed.
 
-- `npm run typecheck`
-- `npm test`
-- `npm run lint:migrations`
-- `npm run lint:agents` (`node scripts/check-agents-md.mjs`)
-- `npm run eval`
-- `npm run test:e2e`
-- `npm run roadmap:check`
-- If `agents/windows-sync-agent` changed: `go test ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync` in that directory
+- For contract or roadmap changes, run `npm run lint:agents` (`node scripts/check-agents-md.mjs`) or `npm run roadmap:check` as applicable.
+- Only for migrations or RLS, run `npm run lint:migrations` and `npm run test:db`.
+- Only for UI or E2E changes, run one relevant Playwright spec against production mode.
+- Only for `services/ai-matching` or `packages/sandbox`, run `npm run eval`.
+- Only for `agents/windows-sync-agent`, run `go test ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync` there.
+
+Push a Draft PR and let GitHub Actions run the Linux matrix in parallel under `CI Gate`. Do not run or repeat the full local gate after a rebase. Leave `npm test`, standalone `next build`, full `npm run test:e2e` and checks for untouched layers to CI.
 
 CI job names that auto-merge requires:
 
@@ -115,13 +114,27 @@ Auto-merge also refuses `changes-requested`, draft PRs, and PRs that do not targ
 
 These changes require the `needs-human-review` label and are never auto-merged unattended:
 
-- Postgres RLS / schema migrations (`packages/schema/migrations/`)
-- Auth / PIN / session code
-- `packages/pricing` math
-- `AGENTS.md`
-- `.github/workflows/`
+- Postgres RLS, `packages/schema/**`, `supabase/migrations/**` and `packages/pricing/**`
+- Auth, PIN, session and tenant code including `src/lib/viewer-identity.ts`, `src/lib/demo-session.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/**`, `app/api/auth/**`, `middleware.*` and `cursor/identity*`
+- `app/api/webhooks/**`, `src/lib/inbound/**` and corresponding web paths under `apps/web/`
+- `AGENTS.md`, `.github/workflows/**`, `.cursor/rules/**`, `scripts/check-agents-md.mjs`, `scripts/ci-path-filter.mjs` and `scripts/pr-factory-guard.mjs`
+- Playwright configs (`playwright.config.*` and `playwright.*.config.*`)
 
-The auto-merge workflow skips PRs that touch those boundaries unless the PR has the explicit `allow-auto-merge` label. Path checks cover `AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, `packages/pricing/`, `.cursor/rules/`, `scripts/check-agents-md.mjs`, `scripts/ci-path-filter.mjs`, auth/PIN/session/tenant files (`src/lib/viewer-identity.ts`, `src/lib/demo-session.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/`, `app/api/auth/`, `middleware.ts`, `cursor/identity*`), and Playwright configs (`playwright.config.*`, `playwright.*.config.*`). Authors must still apply `needs-human-review` on the boundaries above. Fork PRs are never auto-merged.
+### PR metadata, scope and watchdog
+
+End each PR body with the assigned owner, run identifier and repository-relative scope.
+
+```text
+Owner-Agent: VoltQuote Lead
+Run-ID: build-42
+Allowed-Paths: scripts/example.mjs, tests/example/**
+```
+
+The scope guard checks every changed path, including both names on renames. Separate paths with commas or continuation lines. Use `*` within one path segment and `**` for recursive segments. A blank or repeated declaration grants no paths. Legacy PRs without `Allowed-Paths:` skip scope validation.
+
+The guard and auto-merge share `scripts/pr-factory-guard.mjs`. The guard adds `needs-human-review` automatically and never removes it. Authors must still verify the label, especially on forks with read-only tokens. Forks are never auto-merged. Only after human review may `allow-auto-merge` override the path check. Blocking labels still take precedence.
+
+Run `node scripts/factory-watchdog.mjs --json` with authenticated `gh` for a read-only report of open non-drafts grouped by stuck CI, idle change requests, stalled auto-merges, human merges and pending QA. Use `--input fixture.json --now 2026-01-01T12:00:00Z` to replay REST pull requests with `checks`, `reviews`, `headCommittedAt` and `changesRequestedAt` offline.
 
 ## Structured Roadmap & Gates
 
