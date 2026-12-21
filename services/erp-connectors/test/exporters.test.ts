@@ -3,11 +3,11 @@ import { encodeWindows1252 } from "../src/cp1252.js";
 import { assertExportable, exportQuoteErp, type ExportQuoteInput } from "../src/exporters/index.js";
 import { readXlsxCells } from "./helpers.js";
 
-function approvedQuote(overrides: Partial<ExportQuoteInput> = {}): ExportQuoteInput {
+function wonQuote(overrides: Partial<ExportQuoteInput> = {}): ExportQuoteInput {
   return {
     id: "q-1",
     folio: "COT-0001",
-    status: "APPROVED",
+    status: "WON",
     approved_by_user_id: "user-1",
     currency: "MXN",
     fx_rate_applied: 1,
@@ -49,20 +49,26 @@ function approvedQuote(overrides: Partial<ExportQuoteInput> = {}): ExportQuoteIn
 }
 
 describe("outbound ERP quote import templates", () => {
-  it("blocks DRAFT quotes and unresolved RED lines", () => {
-    expect(assertExportable(approvedQuote({ status: "DRAFT" })).ok).toBe(false);
-    expect(assertExportable(approvedQuote({ status: "WON" })).ok).toBe(true);
+  it.each(["DRAFT", "APPROVED", "SENT", "LOST"])("blocks direct %s exports even with an approver", async (status) => {
+    const quote = wonQuote({ status });
+    expect(assertExportable(quote)).toMatchObject({ ok: false, reasons: ["QUOTE_NOT_WON"] });
+    for (const format of ["MICROSIP_TXT", "CONTPAQI_TXT", "ASPEL_SAE_CSV"] as const) {
+      await expect(exportQuoteErp(quote, format)).rejects.toMatchObject({ status: 409, reasons: ["QUOTE_NOT_WON"] });
+    }
+  });
+
+  it("still blocks unresolved RED lines on WON quotes", () => {
     expect(
       assertExportable(
-        approvedQuote({
-          lines: [{ ...approvedQuote().lines[0]!, traffic_light: "RED" }],
+        wonQuote({
+          lines: [{ ...wonQuote().lines[0]!, traffic_light: "RED" }],
         }),
       ).reasons,
     ).toContain("LINE_1_UNRESOLVED_RED");
   });
 
   it("exports Microsip CP1252 tab TXT with CFDI pass-through metadata", async () => {
-    const artifact = await exportQuoteErp(approvedQuote(), "MICROSIP_TXT");
+    const artifact = await exportQuoteErp(wonQuote(), "MICROSIP_TXT");
     const decoded = new TextDecoder("windows-1252").decode(artifact.bytes);
     expect(decoded).toContain("FOLIO\tFECHA\tCLAVE_CLIENTE");
     expect(decoded).toContain("COT-0001\t20/12/2026\tCLI-0482\tMN");
@@ -73,7 +79,7 @@ describe("outbound ERP quote import templates", () => {
   });
 
   it("exports CONTPAQi 2-sheet XLSX and Aspel UTF-8 BOM CSV", async () => {
-    const contpaqi = await exportQuoteErp(approvedQuote(), "CONTPAQI_XLSX");
+    const contpaqi = await exportQuoteErp(wonQuote(), "CONTPAQI_XLSX");
     const header = await readXlsxCells(contpaqi.bytes, "Encabezado");
     const mov = await readXlsxCells(contpaqi.bytes, "Movimientos");
     expect(header[0]).toContain("CUSOCFDI");
@@ -81,7 +87,7 @@ describe("outbound ERP quote import templates", () => {
     expect(mov[1]?.[2]).toBe("QO120");
     expect(mov[1]?.[9]).toBe("39121000");
 
-    const aspel = await exportQuoteErp(approvedQuote(), "ASPEL_SAE_CSV");
+    const aspel = await exportQuoteErp(wonQuote(), "ASPEL_SAE_CSV");
     expect(aspel.bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))).toBe(true);
     const csv = aspel.bytes.subarray(3).toString("utf8");
     expect(csv).toContain("CVE_DOC,CVE_CLPV,FECHA_DOC");
@@ -90,7 +96,7 @@ describe("outbound ERP quote import templates", () => {
   });
 
   it("exports SAP B1 DTW zip with 2-row headers and Odoo relational CSV", async () => {
-    const sap = await exportQuoteErp(approvedQuote(), "SAP_B1_DTW");
+    const sap = await exportQuoteErp(wonQuote(), "SAP_B1_DTW");
     expect(sap.filename.endsWith(".zip")).toBe(true);
     const asText = sap.bytes.toString("utf8");
     expect(asText).toContain("OQUT.txt");
@@ -100,19 +106,19 @@ describe("outbound ERP quote import templates", () => {
     expect(asText).toContain("IVAC16");
     expect(asText).toContain("U_UsoCFDI");
 
-    const odoo = await exportQuoteErp(approvedQuote(), "ODOO_CSV");
+    const odoo = await exportQuoteErp(wonQuote(), "ODOO_CSV");
     const csv = odoo.bytes.toString("utf8");
     expect(csv.split("\n")[0]).toContain("order_line/product_id");
     expect(csv).toContain("voltquote_Q-COT-0001");
     expect(csv).toContain("QO120");
-    const twoLine = approvedQuote({
+    const twoLine = wonQuote({
       subtotal: 240,
       iva_amount: 38.4,
       grand_total: 278.4,
       lines: [
-        approvedQuote().lines[0]!,
+        wonQuote().lines[0]!,
         {
-          ...approvedQuote().lines[0]!,
+          ...wonQuote().lines[0]!,
           line_number: 2,
           erp_code: "QO230",
           description: "Pastilla QO 30A 2P",
@@ -128,7 +134,7 @@ describe("outbound ERP quote import templates", () => {
   });
 
   it("matches golden Microsip / Odoo / Aspel payloads byte-for-byte", async () => {
-    const quote = approvedQuote();
+    const quote = wonQuote();
     const microsip = await exportQuoteErp(quote, "MICROSIP_TXT");
     const odoo = await exportQuoteErp(quote, "ODOO_CSV");
     const aspel = await exportQuoteErp(quote, "ASPEL_SAE_CSV");

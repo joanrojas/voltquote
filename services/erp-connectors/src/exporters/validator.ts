@@ -54,8 +54,8 @@ export interface ExportGateResult {
 
 export function assertExportable(quote: ExportQuoteInput): ExportGateResult {
   const reasons: string[] = [];
-  if (quote.status !== "APPROVED" && quote.status !== "SENT" && quote.status !== "WON") {
-    reasons.push("QUOTE_NOT_APPROVED");
+  if (quote.status !== "WON") {
+    reasons.push("QUOTE_NOT_WON");
   }
   if (!quote.approved_by_user_id) {
     reasons.push("MISSING_APPROVER");
