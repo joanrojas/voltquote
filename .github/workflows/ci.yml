@@ -5,6 +5,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+  # Auto-merge dispatches this on main, because GITHUB_TOKEN merges do not start `push` runs.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -35,7 +37,8 @@ jobs:
       - name: Classify changed paths
         id: filter
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
+          # push and workflow_dispatch always run the full suite
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
             node scripts/ci-path-filter.mjs --event push
           else
             node scripts/ci-path-filter.mjs \
@@ -83,7 +86,7 @@ jobs:
   postgres-rls:
     name: Postgres & RLS
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.postgres_rls == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.postgres_rls == 'true'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -123,7 +126,7 @@ jobs:
   playwright-e2e:
     name: Playwright E2E
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.playwright_e2e == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.playwright_e2e == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -165,7 +168,7 @@ jobs:
   windows-sync-agent:
     name: Go Windows Sync Agent
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.windows_sync == 'true'
+    if: github.event_name != 'pull_request' || needs.changes.outputs.windows_sync == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:

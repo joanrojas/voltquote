@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-21T15:20:00Z"
+    "updated_at": "2026-12-21T18:00:00Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -528,8 +528,8 @@
       "effort": "S",
       "depends_on": ["IN-02"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/33",
       "context": "The $0 demo needs a public inbound address that can receive contractor RFQ emails without a custom domain. Resend is the chosen provider because its free tier includes native inbound webhooks. Later the same route can swap to cotizaciones@voltquote.mx.",
       "decision": "Use Resend as the chosen inbound email provider: $0/mo free tier plus native inbound webhooks that post to POST /api/webhooks/email/inbound. Keep the handler domain-agnostic so a custom domain such as cotizaciones@voltquote.mx can replace the demo address later.",
       "acceptance": [
@@ -546,7 +546,9 @@
         "One delivered demo email that created an inbound_events row"
       ],
       "rollback": "Disable the demo inbound address and keep RFQ intake on paste/upload.",
-      "evidence": [],
+      "evidence": [
+        "PR #33 (4306308b) — The Resend demo receiving domain maps through channel_routes to the demo distributor_id without changing POST /api/webhooks/email/inbound. apps/web/test/em-01-channel-routing.test.ts covers alias routing and fail-closed disabled routes. docs/inbound-email-routing.md records the routing config."
+      ],
       "blocked_reason": ""
     },
     {
@@ -591,8 +593,8 @@
       "effort": "M",
       "depends_on": ["EM-02"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "https://github.com/joanrojas/voltquote/pull/16",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/34",
       "context": "Contractors forward revised RFQ lists on the same email thread. Retries and forwards must not open a second buyer/obra RFQ.",
       "decision": "Deduplicate on Message-ID and link In-Reply-To revisions to the same buyer/obra. provider_message_id remains the webhook retry guard; thread headers link forwarded revisions.",
       "acceptance": [
@@ -611,7 +613,8 @@
       ],
       "rollback": "Treat each inbound email as a new RFQ and hide revision linking.",
       "evidence": [
-        "PR #16 — Workspace records deduplicate Message-ID and link direct In-Reply-To replies. Forwarded revisions still need buyer/obra linking via References."
+        "PR #16 — Workspace records deduplicate Message-ID and link direct In-Reply-To replies.",
+        "PR #34 (04e181b0) — Normalized Message-ID dedup, In-Reply-To / References / forwarded-revision linking to the same buyer/obra thread. apps/web/test/em-03-email-threading.test.ts and em-03-email-threading-pg.test.ts cover dedup, revision linking and the 409 STALE_STORE_REVISION rollback."
       ],
       "blocked_reason": ""
     },
@@ -715,10 +718,10 @@
       "phase": "W2",
       "track": "matching",
       "effort": "M",
-      "depends_on": ["WA-03"],
+      "depends_on": ["W1-MATCH"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/24",
       "context": "Voice transcripts and handwritten photos are noisier than typed Golden RFQs. CI needs a locked eval suite before the live demo inbox treats those channels as quoting input.",
       "decision": "Add Golden fixtures for noisy es-MX voice transcripts and handwritten RFQ photos. Score extraction and downstream matching with the existing deterministic harness. LLMs still extract or rank text only.",
       "acceptance": [
@@ -734,7 +737,10 @@
         "Merged eval fixtures and CI scorecard for voice and photo RFQs"
       ],
       "rollback": "Remove the voice/photo Golden suite and keep evals on typed Golden RFQs.",
-      "evidence": [],
+      "evidence": [
+        "PR #24 (da0816e2) — 16 Golden RFQs / 50 gold lines in golden_rfqs_wa04.json (8 voice transcripts, 8 handwritten photos). npm run eval scores typed, voice_transcript and handwritten_photo channels and fails CI below the locked recall, Top-1/Top-3, UoM and unsafe-mount baselines.",
+        "The suite scores transcript and OCR text fixtures, so it shipped ahead of the WA-03 extractor. WA-03 remains todo."
+      ],
       "blocked_reason": ""
     },
     {
@@ -743,7 +749,7 @@
       "phase": "W2",
       "track": "web",
       "effort": "L",
-      "depends_on": ["EM-03", "WA-04"],
+      "depends_on": ["EM-03", "WA-03", "WA-04"],
       "gates": [],
       "status": "todo",
       "pr_url": "",

@@ -44,6 +44,74 @@ function writeFixture(mutator) {
   return { root, backlog };
 }
 
+// Self-contained backlog for behavior tests, so shipping real tasks never breaks them.
+function fixtureTask(id, overrides = {}) {
+  return {
+    id,
+    title: `Fixture task ${id}`,
+    phase: "FX",
+    track: "docs",
+    effort: "S",
+    depends_on: [],
+    gates: [],
+    status: "todo",
+    pr_url: "",
+    context: "Fixture context.",
+    decision: "Fixture decision.",
+    acceptance: ["Fixture acceptance."],
+    tests: ["Fixture test."],
+    evidence_required: ["Fixture evidence."],
+    rollback: "Fixture rollback.",
+    evidence: [],
+    blocked_reason: "",
+    ...overrides,
+  };
+}
+
+function fixtureBacklog() {
+  const stamp = "2026-01-01T00:00:00Z";
+  return {
+    project: {
+      id: "FIXTURE",
+      name: "Fixture roadmap",
+      repo: "example/fixture",
+      live_app: "https://example.invalid",
+      demo_tenant: "Fixture tenant",
+      updated_at: stamp,
+    },
+    contracts: {
+      pricing: "fixture",
+      state_separation: "fixture",
+      freshness: "fixture",
+      isolation: "fixture",
+      gates_rule: "fixture",
+    },
+    gates: [
+      { id: "FX-GATE", title: "Fixture gate", description: "Fixture gate.", status: "pending", owner: "Fixture owner", record: "", updated_at: stamp },
+    ],
+    phases: [{ id: "FX", title: "Fixture phase", goal: "Fixture goal.", exit_task: "FX-EXIT" }],
+    tasks: [
+      fixtureTask("FX-BASE", { status: "done", evidence: ["Fixture PR #1"] }),
+      fixtureTask("FX-READY-A", { depends_on: ["FX-BASE"] }),
+      fixtureTask("FX-READY-B"),
+      fixtureTask("FX-ACTIVE", { depends_on: ["FX-BASE"], status: "active" }),
+      fixtureTask("FX-GATED", { depends_on: ["FX-BASE"], gates: ["FX-GATE"] }),
+      fixtureTask("FX-WAITING", { depends_on: ["FX-READY-A"] }),
+      fixtureTask("FX-EXIT", { depends_on: ["FX-WAITING", "FX-GATED"] }),
+    ],
+  };
+}
+
+function writeSelfContainedFixture(backlog = fixtureBacklog()) {
+  const root = mkdtempSync(join(tmpdir(), "voltquote-roadmap-fx-"));
+  fixtureRoots.push(root);
+  mkdirSync(join(root, "roadmap"), { recursive: true });
+  cpSync(join(repoRoot, "roadmap", "BACKLOG.schema.json"), join(root, "roadmap", "BACKLOG.schema.json"));
+  writeFileSync(join(root, "roadmap", "BACKLOG.json"), `${JSON.stringify(backlog, null, 2)}\n`);
+  writeFileSync(join(root, "roadmap", "Mapa_VoltQuote.html"), renderHtml(backlog));
+  return { root, backlog };
+}
+
 describe("roadmap check", () => {
   it("accepts the committed VoltQuote backlog graph", () => {
     const result = checkRoadmap(repoRoot);
@@ -76,6 +144,35 @@ describe("roadmap check", () => {
     assert.ok(result.errors.some((error) => error.includes("done tasks require non-empty evidence")));
   });
 
+  it("rejects done tasks that depend on unfinished tasks", () => {
+    for (const status of ["todo", "active", "blocked"]) {
+      const backlog = fixtureBacklog();
+      const base = backlog.tasks.find((task) => task.id === "FX-BASE");
+      base.depends_on = ["FX-READY-B"];
+      const dep = backlog.tasks.find((task) => task.id === "FX-READY-B");
+      dep.status = status;
+      dep.blocked_reason = status === "blocked" ? "Fixture blocker." : "";
+      const { root } = writeSelfContainedFixture(backlog);
+      const result = checkRoadmap(root);
+      assert.equal(result.ok, false);
+      assert.deepEqual(result.errors, [
+        `task FX-BASE: done tasks cannot depend on FX-READY-B, which is ${status}`,
+      ]);
+      const cliResult = runCli(["check"], root);
+      assert.notEqual(cliResult.status, 0);
+      assert.match(cliResult.stderr, /done tasks cannot depend on FX-READY-B/);
+    }
+
+    const backlog = fixtureBacklog();
+    backlog.tasks.find((task) => task.id === "FX-BASE").depends_on = ["FX-READY-B"];
+    Object.assign(backlog.tasks.find((task) => task.id === "FX-READY-B"), {
+      status: "done",
+      evidence: ["Fixture PR #2"],
+    });
+    const done = checkRoadmap(writeSelfContainedFixture(backlog).root);
+    assert.equal(done.ok, true, done.errors.join("; "));
+  });
+
   it("rejects unknown gate references", () => {
     const { root } = writeFixture((backlog) => {
       const task = backlog.tasks.find((item) => item.id === "P1-TENANT");
@@ -89,28 +186,44 @@ describe("roadmap check", () => {
 
 describe("roadmap ready/route/show", () => {
   it("lists ready tasks and gated tasks separately", () => {
+    const { root, backlog } = writeSelfContainedFixture();
+    const check = checkRoadmap(root);
+    assert.equal(check.ok, true, check.errors.join("; "));
+
+    const { ready, gated } = listReady(backlog);
+    assert.deepEqual(ready.map((task) => task.id), ["FX-READY-A", "FX-READY-B"]);
+    assert.deepEqual(
+      gated.map((entry) => [entry.task.id, entry.pending_gates]),
+      [["FX-GATED", ["FX-GATE"]]],
+    );
+
+    const cliResult = runCli(["ready"], root);
+    assert.equal(cliResult.status, 0, cliResult.stderr);
+    assert.match(cliResult.stdout, /Ready tasks:\r?\n- FX-READY-A .*\r?\n- FX-READY-B /);
+    assert.match(cliResult.stdout, /Unblocked by code, waiting on gates:\r?\n- FX-GATED /);
+    assert.doesNotMatch(cliResult.stdout, /FX-BASE|FX-ACTIVE|FX-WAITING|FX-EXIT/);
+
+    const unlocked = fixtureBacklog();
+    Object.assign(unlocked.gates[0], { status: "confirmed", record: "fixture confirmation" });
+    Object.assign(unlocked.tasks.find((task) => task.id === "FX-READY-A"), {
+      status: "done",
+      evidence: ["Fixture PR #2"],
+    });
+    const after = listReady(unlocked);
+    assert.deepEqual(after.ready.map((task) => task.id), ["FX-READY-B", "FX-GATED", "FX-WAITING"]);
+    assert.equal(after.gated.length, 0);
+  });
+
+  it("never advertises done work from the committed backlog as ready", () => {
     const { backlog } = loadRoadmap(repoRoot);
     const { ready, gated } = listReady(backlog);
-    assert.deepEqual(ready.map((task) => task.id), ["EM-01", "EM-03", "WA-01"]);
-    assert.equal(gated.length, 0);
-
+    for (const task of [...ready, ...gated.map((entry) => entry.task)]) {
+      assert.equal(task.status, "todo", task.id);
+    }
     const cliResult = runCli(["ready"]);
     assert.equal(cliResult.status, 0, cliResult.stderr);
     assert.match(cliResult.stdout, /Ready tasks:/);
     assert.match(cliResult.stdout, /Unblocked by code, waiting on gates:/);
-
-    const { backlog: unlocked } = writeFixture((draft) => {
-      draft.tasks.find((task) => task.id === "W2-E2E").status = "done";
-      draft.tasks.find((task) => task.id === "W2-E2E").evidence = [
-        "https://github.com/joanrojas/voltquote/pull/7",
-      ];
-      draft.gates.find((gate) => gate.id === "PILOT-DISTRIBUTOR").status = "confirmed";
-      draft.gates.find((gate) => gate.id === "PILOT-DISTRIBUTOR").record =
-        "fixture confirmation for ready() coverage";
-    });
-    const after = listReady(unlocked);
-    assert.ok(after.ready.some((task) => task.id === "EM-03"));
-    assert.ok(!after.ready.some((task) => task.id === "P1-TENANT"));
   });
 
   it("computes the predecessor chain for a gated pilot task", () => {
@@ -121,7 +234,8 @@ describe("roadmap ready/route/show", () => {
     assert.ok(ids.includes("W2-SIGNOFF"));
     assert.ok(ids.includes("P1-TENANT"));
     assert.equal(ids.at(-1), "P1-CATALOG");
-    assert.ok(route.remaining.some((task) => task.id === "EM-03"));
+    assert.ok(route.remaining.some((task) => task.id === "P1-CATALOG"));
+    assert.ok(route.remaining.every((task) => task.status !== "done"));
     assert.ok(!route.remaining.some((task) => task.id === "W2-UX"));
     assert.ok(!route.remaining.some((task) => task.id === "W2-E2E"));
     assert.ok(route.pending_gates.includes("PILOT-DISTRIBUTOR"));

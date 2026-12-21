@@ -13,14 +13,14 @@ Live app: https://voltquote-hazel.vercel.app
 | `packages/sandbox` | Seed generator for the demo tenant: SKUs, curated `BrandEquivalent` pairs, Golden RFQs, ERP CSV/Excel fixtures. Output lands in `data/sandbox/` via `npm run seed`. |
 | `services/ai-matching` | One-hop enrichment, slang dictionary, BM25/trigram matcher, eval harness. LLMs may extract or rank text only. |
 | `services/erp-connectors` | Read-only canonical ingest API, Tier 1 CSV/Excel/Microsip mapper, outbound ERP quote templates. CFDI fields are pass-through metadata. |
-| `agents/windows-sync-agent` | Tier 2 Go Windows sync agent: read-only ERP views, HTTPS push. Run Go tests and the `windows/amd64` build when this tree changes. |
+| `agents/windows-sync-agent` | Tier 2 Go Windows sync agent: read-only ERP views, HTTPS push. Currently a scaffold: its ERP views are not yet verified against a pilot ERP database (see its README). Run Go tests and the `windows/amd64` build when this tree changes. |
 | `app/` | Next.js App Router pages and route handlers (`app/api/**`, `app/rfqs/**`, `app/clientes/**`, `app/perdidas/**`, `app/catalog/import/**`, `app/api/webhooks/**`). SSR pages must render; they must never return HTTP 401. |
 | `src/` | Shared web libraries and UI (`src/lib/**`, `src/components/**`): tenant/viewer identity, PIN lockout, upload caps, BFF quote service, PDF, money display helpers, signed inbound email & WhatsApp Cloud API intake (`src/lib/inbound/**`), customer directory (`customer-service.ts`), lost-sale tracking (`lost-sales.ts`), ERP order export (`erp-order-export.ts`), and catalog import (`catalog-import.ts`). |
 | `apps/web` | Workspace wrapper. `apps/web/app` and `apps/web/src` symlink to the root `app/` and `src/` trees. Vitest lives in `apps/web/test/`. |
 | `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`, `ci-path-filter.mjs`, `roadmap.mjs`, `dev-board.mjs`). Prefer scripts over prose-only checks. |
 | `roadmap/` | Structured backlog source of truth (`BACKLOG.json`, `BACKLOG.schema.json`) and the offline viewer `Mapa_VoltQuote.html`. |
 | `tests/` | Playwright E2E (`tests/e2e/`), roadmap unit tests (`tests/roadmap.test.mjs`), and `tests/dev-board.test.ts`. Production-parity runs use `npm run build` + `next start`, not `next dev`. |
-| `.github/workflows/` | CI (`ci.yml`) and QA-approved auto-merge (`auto-merge.yml`). |
+| `.github/workflows/` | CI (`ci.yml`), QA-approved auto-merge (`auto-merge.yml`) and PR scope/label guardrails (`pr-factory-guardrails.yml`). `.github/CODEOWNERS` assigns `.github/**` and `scripts/pr-factory-guard.mjs` to `@joanrojas`. |
 | Live app | https://voltquote-hazel.vercel.app — hosted Next.js production surface used for Fresh-Eyes audits. |
 
 Working demo tenant: **Distribuidora Eléctrica del Norte — Demo**.
@@ -92,7 +92,7 @@ CI job names that auto-merge requires:
 - `Fast Checks`
 - `CI Gate`
 
-Path-filtered CI jobs (`Postgres & RLS`, `Playwright E2E`, `Go Windows Sync Agent`) may be skipped on a PR when `scripts/ci-path-filter.mjs` reports they are out of scope. `CI Gate` still fails if any of those jobs fails or is cancelled. Pushes to `main` always run the full suite.
+Path-filtered CI jobs (`Postgres & RLS`, `Playwright E2E`, `Go Windows Sync Agent`) may be skipped on a PR when `scripts/ci-path-filter.mjs` reports they are out of scope. `CI Gate` still fails if any of those jobs fails or is cancelled. A change to `apps/web/test/*-pg.test.ts` triggers `Postgres & RLS`. Pushes to `main` and `workflow_dispatch` runs always run the full suite.
 
 ### Draft-first PR & batched QA review protocol
 
@@ -110,14 +110,23 @@ When `@VoltQuote QA & Reviewer` signs off and adds the `qa-approved` label **and
 
 Auto-merge also refuses `changes-requested`, draft PRs, and PRs that do not target `main`.
 
+Merge-gate hardening rules:
+
+- `auto-merge.yml` runs on `pull_request_target` from `main` with a write token. It must never check out, install, build or run PR head code. It calls the GitHub API and runs `scripts/pr-factory-guard.mjs` from a `main` checkout only.
+- `qa-approved` and `allow-auto-merge` count only when the account that applied the label last is in `TRUSTED_LABEL_ACTORS` in `scripts/pr-factory-guard.mjs` (`--check-label-actors`). A label from any other account is ignored. Adding an account to that list is a human-reviewed change.
+- Any new commit (`synchronize`) removes `qa-approved` and `allow-auto-merge`. An approval covers the reviewed head only, so a new review and a new label are required.
+- A merge made with `GITHUB_TOKEN` does not start `push` workflows. After each auto-merge the workflow dispatches `ci.yml` on `main` (`workflow_dispatch`) so the full suite still runs.
+
 ### Human-review boundaries
 
 These changes require the `needs-human-review` label and are never auto-merged unattended:
 
-- Postgres RLS, `packages/schema/**`, `supabase/migrations/**` and `packages/pricing/**`
+- Postgres RLS, `packages/schema/**`, `packages/pricing/**` and `packages/sandbox/**`
+- Persistence and quoting core: `src/lib/store.ts` and `src/lib/quote-service.ts`
+- Build and dependency manifests: `package.json` and `next.config.*`
 - Auth, PIN, session and tenant code including `src/lib/viewer-identity.ts`, `src/lib/demo-session.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/**`, `app/api/auth/**`, `middleware.*` and `cursor/identity*`
 - `app/api/webhooks/**`, `src/lib/inbound/**` and corresponding web paths under `apps/web/`
-- `AGENTS.md`, `.github/workflows/**`, `.cursor/rules/**`, `scripts/check-agents-md.mjs`, `scripts/ci-path-filter.mjs` and `scripts/pr-factory-guard.mjs`
+- `AGENTS.md`, `.github/**` (workflows, `CODEOWNERS`, PR template), `.cursor/rules/**`, `scripts/check-agents-md.mjs`, `scripts/ci-path-filter.mjs` and `scripts/pr-factory-guard.mjs`
 - Playwright configs (`playwright.config.*` and `playwright.*.config.*`)
 
 ### PR metadata, scope and watchdog
@@ -143,7 +152,7 @@ Run `node scripts/factory-watchdog.mjs --json` with authenticated `gh` for a rea
 - `npm run roadmap -- ready` lists `todo` tasks whose dependencies are `done` and whose gates are `confirmed`, plus tasks unblocked by code but waiting on pending business gates.
 - `npm run roadmap -- route <TASK_ID>` prints the predecessor chain, remaining tasks, and pending gates.
 - `npm run roadmap -- show <TASK_ID>` prints a self-contained agent brief (context, decision, acceptance, tests, evidence, rollback, and this file).
-- `npm run roadmap -- check` validates schema, IDs, cycles, evidence, and HTML sync. `npm run roadmap:check` also runs `tests/roadmap.test.mjs`.
+- `npm run roadmap -- check` validates schema, IDs, cycles, evidence, and HTML sync. It rejects a `done` task that depends on a task that is not `done`. `npm run roadmap:check` also runs `tests/roadmap.test.mjs`.
 - `npm run roadmap -- render` regenerates `roadmap/Mapa_VoltQuote.html`.
 
 When a milestone ships, update the matching task in `roadmap/BACKLOG.json` (`status`, `pr_url`, `evidence`) in the same PR and re-render the HTML map. A task marked `done` never authorizes a real distributor, ERP homologation, or WhatsApp Cloud API rollout; those require the matching gate `confirmed` with a `record`.

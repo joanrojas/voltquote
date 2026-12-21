@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { classifyPaths } from "../scripts/ci-path-filter.mjs";
-import { checkScope, checkSensitive, isSensitivePath, parseMetadata } from "../scripts/pr-factory-guard.mjs";
+import {
+  checkLabelActors, checkScope, checkSensitive, isSensitivePath, parseMetadata, TRUSTED_LABEL_ACTORS,
+} from "../scripts/pr-factory-guard.mjs";
 import { buildReport, classifyPullRequest } from "../scripts/factory-watchdog.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -27,7 +29,7 @@ describe("PR factory sensitive paths", () => {
       "playwright.hosted.config.js", "playwright.mobile.mx.config.mts", "playwright.ci.config.cjs"];
     for (const file of configs) assert.equal(classifyPaths([file]).playwright_e2e, true);
     const files = [...configs, "AGENTS.md", ".github/workflows/ci.yml", ".cursor/rules/test.mdc",
-      "packages/schema/migrations/001.sql", "supabase/migrations/test.sql", "packages/schema/src/types.ts",
+      "packages/schema/migrations/001.sql", "packages/schema/src/types.ts",
       "packages/pricing/src/index.ts", "scripts/ci-path-filter.mjs", "scripts/pr-factory-guard.mjs",
       "scripts/check-agents-md.mjs", "app/api/webhooks/whatsapp/route.ts", "src/lib/inbound/verify.ts",
       "app/api/auth/login/route.ts", "app/api/session/route.ts", "middleware.ts", "cursor/identity.dev.js",
@@ -36,11 +38,32 @@ describe("PR factory sensitive paths", () => {
         "upload-limits", "pricing-bridge", "http"].map(name => "src/lib/" + name + ".ts")];
     assert.deepEqual(checkSensitive(files), { needsHumanReview: true, matchedFiles: files });
     for (const file of ["README.md", "packages/schema-old/x", "app/api/webhooks-evil/x",
-      "playwright.a/b.config.ts", "playwright..config.js", "playwright.config.", "src/lib/help.ts"]) {
+      "playwright.a/b.config.ts", "playwright..config.js", "playwright.config.", "src/lib/help.ts",
+      "supabase/migrations/test.sql"]) {
       assert.equal(isSensitivePath(file), false, file);
     }
     assert.deepEqual(cli([guard, "--check-sensitive"], "README.md\r\nAGENTS.md\n"),
       { needsHumanReview: true, matchedFiles: ["AGENTS.md"] });
+  });
+
+  it("protects the store, quote service, sandbox seed, root manifests and all of .github", () => {
+    const files = ["src/lib/store.ts", "src/lib/quote-service.ts", "apps/web/src/lib/store.ts",
+      "packages/sandbox/src/generate.ts", "packages/sandbox/package.json", "package.json",
+      "apps/web/package.json", "next.config.ts", "next.config.mjs", "apps/web/next.config.ts",
+      ".github/CODEOWNERS", ".github/pull_request_template.md", ".github/workflows/auto-merge.yml"];
+    assert.deepEqual(checkSensitive(files), { needsHumanReview: true, matchedFiles: files });
+    for (const file of ["src/lib/store.test.ts", "src/lib/store.ts.bak", "src/lib/quote-service-helpers.ts",
+      "packages/sandbox-old/x.ts", "packages/ai/package.json", "docs/package.json", "package.json.md",
+      "next.config", "src/next.config.ts", ".githubx/workflows/ci.yml", "docs/.github/CODEOWNERS"]) {
+      assert.equal(isSensitivePath(file), false, file);
+    }
+  });
+
+  it("keeps CODEOWNERS on the merge-gate files", () => {
+    const owners = readFileSync(join(root, ".github/CODEOWNERS"), "utf8").split(/\r?\n/)
+      .map(line => line.trim()).filter(line => line && !line.startsWith("#"));
+    assert.ok(owners.includes("/.github/ @joanrojas"));
+    assert.ok(owners.includes("/scripts/pr-factory-guard.mjs @joanrojas"));
   });
 
   it("uses the same guard for labeling and merging without shell body interpolation", () => {
@@ -53,6 +76,85 @@ describe("PR factory sensitive paths", () => {
         assert.match(line, /^\s*PR_BODY: /);
       }
     }
+  });
+});
+
+describe("Approval label actors", () => {
+  const labeled = (name: string, login: string | null) =>
+    ({ event: "labeled", label: { name }, actor: login === null ? null : { login } });
+
+  it("trusts a label only when an allowlisted account applied it last", () => {
+    assert.deepEqual([...TRUSTED_LABEL_ACTORS], ["joanrojas"]);
+    assert.deepEqual(checkLabelActors([labeled("qa-approved", "JoanRojas")], ["qa-approved"]),
+      { trusted: true, untrusted: [] });
+    // A later untrusted re-application wins over an earlier trusted one, and the reverse.
+    assert.deepEqual(
+      checkLabelActors([labeled("qa-approved", "joanrojas"), labeled("qa-approved", "mallory")], ["qa-approved"]),
+      { trusted: false, untrusted: ["qa-approved"] });
+    assert.equal(
+      checkLabelActors([labeled("qa-approved", "mallory"), labeled("qa-approved", "joanrojas")], ["qa-approved"]).trusted,
+      true);
+    assert.deepEqual(
+      checkLabelActors([labeled("qa-approved", "joanrojas"), labeled("allow-auto-merge", "some-app[bot]")],
+        ["qa-approved", "allow-auto-merge"]),
+      { trusted: false, untrusted: ["allow-auto-merge"] });
+    assert.equal(checkLabelActors([labeled("qa-approved", "some-app[bot]")], ["qa-approved"], ["Some-App[bot]"]).trusted, true);
+  });
+
+  it("fails closed on missing, malformed or lookalike events", () => {
+    const cases: unknown[] = [[], null, {}, [null], [labeled("qa-approved", null)],
+      [labeled("qa-approved", "joanrojas-evil")], [labeled("qa-approved", "joanrojas[bot]")],
+      [labeled("other", "joanrojas")],
+      [{ event: "unlabeled", label: { name: "qa-approved" }, actor: { login: "joanrojas" } }]];
+    for (const events of cases) {
+      assert.equal(checkLabelActors(events, ["qa-approved"]).trusted, false, JSON.stringify(events));
+    }
+  });
+
+  it("exposes the check on the CLI with a failing exit code", () => {
+    const flag = ["--check-label-actors", "qa-approved,allow-auto-merge"];
+    const good = JSON.stringify([labeled("qa-approved", "joanrojas"), labeled("allow-auto-merge", "joanrojas")]);
+    assert.deepEqual(cli([guard, ...flag], good), { trusted: true, untrusted: [] });
+    assert.deepEqual(cli([guard, ...flag], JSON.stringify([labeled("qa-approved", "joanrojas")]), "", 1),
+      { trusted: false, untrusted: ["allow-auto-merge"] });
+    for (const args of [[guard, "--check-label-actors", " , "], [guard, ...flag, "--check-sensitive"]]) {
+      assert.equal(spawnSync(process.execPath, args, { cwd: root, input: "[]", encoding: "utf8" }).status, 1);
+    }
+  });
+});
+
+describe("Auto-merge workflow hardening", () => {
+  const autoMerge = readFileSync(join(root, ".github/workflows/auto-merge.yml"), "utf8");
+  const ci = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
+
+  it("runs from main on pull_request_target and never checks out PR head code", () => {
+    assert.match(autoMerge, /^  pull_request_target:$/m);
+    assert.doesNotMatch(autoMerge, /^  pull_request:$/m);
+    assert.match(autoMerge, /^permissions: \{\}$/m);
+    assert.match(autoMerge, /uses: actions\/checkout@v4\n\s+with:\n\s+ref: refs\/heads\/main\n/);
+    assert.equal(autoMerge.match(/uses: actions\/checkout@/g)?.length, 1);
+    assert.doesNotMatch(autoMerge, /head\.(ref|sha)\s*\}\}|npm (ci|install|run)|^\s+run:/m);
+    assert.match(autoMerge, /github\.event\.workflow_run\.event == 'pull_request'/);
+  });
+
+  it("revokes approval labels on new commits and verifies who applied them", () => {
+    const revoke = autoMerge.slice(autoMerge.indexOf("  revoke-stale-approval:"), autoMerge.indexOf("  auto-merge:"));
+    assert.match(revoke, /github\.event\.action == 'synchronize'/);
+    assert.match(revoke, /const APPROVAL_LABELS = \["qa-approved", "allow-auto-merge"\];/);
+    assert.match(revoke, /issues\.removeLabel/);
+    const merge = autoMerge.slice(autoMerge.indexOf("  auto-merge:"));
+    assert.match(merge, /github\.event\.action != 'synchronize'/);
+    assert.ok(merge.indexOf("--check-label-actors") > 0);
+    assert.ok(merge.indexOf("--check-label-actors") < merge.indexOf("pulls.merge"));
+    assert.match(merge, /overridden \? "qa-approved,allow-auto-merge" : "qa-approved"/);
+  });
+
+  it("dispatches the full CI suite on main after a GITHUB_TOKEN merge", () => {
+    assert.ok(autoMerge.indexOf("createWorkflowDispatch") > autoMerge.indexOf("pulls.merge"));
+    assert.match(autoMerge, /^      actions: write$/m);
+    assert.match(ci, /^  workflow_dispatch:$/m);
+    assert.doesNotMatch(ci, /github\.event_name == 'push'|"\$\{\{ github\.event_name \}\}" = "push"/);
+    assert.equal(ci.match(/if: github\.event_name != 'pull_request' \|\| needs\.changes\.outputs\./g)?.length, 3);
   });
 });
 
