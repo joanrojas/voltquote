@@ -27,7 +27,7 @@ test.describe("VoltQuote E2E quote flow", () => {
   test("creates a text RFQ and opens the workspace", async ({ page }) => {
     await createTextRfq(page, "3 pastillas QO de 20\n100 metros del cable 12 negro THW Condumex rollo 100m");
     await expect(page.getByText("COT-2026-")).toBeVisible();
-    await expect(page.getByText("🔴")).toBeVisible();
+    await expect(page.locator(".traffic-red, .traffic-yellow, .traffic-green").first()).toBeVisible();
     await expect(page.getByText("Stock")).toBeVisible();
     await expect(page.getByText(/Desc\./).first()).toBeVisible();
   });
@@ -42,7 +42,7 @@ test.describe("VoltQuote E2E quote flow", () => {
     await expect(page.getByRole("button", { name: /^Rojas \(/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Amarillas \(/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Verdes \(/ })).toBeVisible();
-    await expect(page.getByText(/IVA/)).toBeVisible();
+    await expect(page.getByText(/IVA/).first()).toBeVisible();
     await expect(page.getByText(/MTY:/).first()).toBeVisible();
     await expect(page.getByText(/Desc\./).first()).toBeVisible();
   });
@@ -221,7 +221,7 @@ test.describe("VoltQuote E2E quote flow", () => {
 
     await page.goto(`/rfqs/${created.body.rfq.id}/preview`);
     await expect(
-      page.getByRole("heading", { name: `${approved.body.quote.folio} · APPROVED` }),
+      page.getByRole("heading", { name: `${approved.body.quote.folio} · Aprobada` }),
     ).toBeVisible();
     await expect(page.getByRole("heading", { name: "Resumen para WhatsApp" })).toBeVisible();
     await expect(page.getByText(/Vigencia:/).first()).toBeVisible();

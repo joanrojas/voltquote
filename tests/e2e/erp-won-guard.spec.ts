@@ -18,7 +18,7 @@ test("requires buyer confirmation before downloading any ERP order", async ({ pa
   const format = page.getByRole("combobox", { name: "Formato ERP" });
   const exportOrder = page.getByRole("button", { name: "Exportar pedido a ERP" });
   await page.goto(preview);
-  await expect(page.getByRole("heading", { name: /· DRAFT$/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /· Borrador$/ })).toBeVisible();
   await expect(open).toHaveCount(0);
   await expect(format).toHaveCount(0);
   await expect(exportOrder).toHaveCount(0);
@@ -31,7 +31,7 @@ test("requires buyer confirmation before downloading any ERP order", async ({ pa
   expect(approved.status).toBe(200);
   const { quote, totals, customer } = approved.body;
   await page.reload();
-  await expect(page.getByRole("heading", { name: `${quote.folio} · APPROVED` })).toBeVisible();
+  await expect(page.getByRole("heading", { name: `${quote.folio} · Aprobada` })).toBeVisible();
   await expect(open).toBeVisible();
   await expect(format).toHaveCount(0);
   await expect(exportOrder).toHaveCount(0);
