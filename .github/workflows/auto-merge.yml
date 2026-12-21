@@ -21,6 +21,12 @@ jobs:
     name: QA-approved auto-merge
     runs-on: ubuntu-latest
     steps:
+      # This job can merge code. Only execute the guard from trusted main.
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: scripts
       - name: Evaluate and squash-merge
         uses: actions/github-script@v7
         with:
@@ -31,50 +37,13 @@ jobs:
             ];
             const BLOCKING_LABELS = ["needs-human-review", "do-not-merge", "changes-requested"];
             const HUMAN_REVIEW_COMMENT_MARKER = "<!-- voltquote-auto-merge-human-review -->";
-            const SENSITIVE_FILES = new Set([
-              "AGENTS.md",
-              "scripts/check-agents-md.mjs",
-              "scripts/ci-path-filter.mjs",
-              "src/lib/viewer-identity.ts",
-              "src/lib/demo-session.ts",
-              "apps/web/src/lib/demo-session.ts",
-              "src/lib/pin-rate-limit.ts",
-              "src/lib/tenant.ts",
-              "src/lib/approval-gates.ts",
-              "src/lib/upload-limits.ts",
-              "src/lib/pricing-bridge.ts",
-              "src/lib/http.ts",
-              "app/api/session/route.ts",
-              "middleware.ts",
-              "middleware.js",
-              "cursor/identity.js",
-              "cursor/identity.dev.js",
-              "cursor/identity.d.ts",
-              "playwright.config.ts",
-              "playwright.config.js",
-              "playwright.hosted.config.ts",
-              "playwright.hosted.config.js",
-            ]);
-            const SENSITIVE_PREFIXES = [
-              ".github/workflows/",
-              "packages/schema/migrations/",
-              "packages/pricing/",
-              ".cursor/rules/",
-              "app/api/auth/",
-            ];
+            const { execFileSync } = require("node:child_process");
 
             const owner = context.repo.owner;
             const repo = context.repo.repo;
 
             function labelNames(pr) {
               return (pr.labels || []).map((label) => (typeof label === "string" ? label : label.name));
-            }
-
-            function isSensitivePath(filename) {
-              return (
-                SENSITIVE_FILES.has(filename) ||
-                SENSITIVE_PREFIXES.some((prefix) => filename.startsWith(prefix))
-              );
             }
 
             async function resolvePullNumbers() {
@@ -176,16 +145,24 @@ jobs:
                 pull_number,
                 per_page: 100,
               });
-              const sensitive = files
-                .flatMap((file) => [file.filename, file.previous_filename].filter(Boolean))
-                .filter(isSensitivePath);
+              const paths = files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean));
+              if (files.length !== pr.changed_files || paths.some(path => /[\r\n\\]/.test(path))) {
+                throw new Error("Cannot verify all PR paths");
+              }
+              const guard = mode => JSON.parse(execFileSync("node", ["scripts/pr-factory-guard.mjs", mode], {
+                input: paths.join("\n"), encoding: "utf8", maxBuffer: 8 * 1024 * 1024,
+                env: { PATH: process.env.PATH, PR_BODY: pr.body || "" },
+              }));
+              // Check the current body again, even if a separate scope check is still pending.
+              guard("--check-scope");
+              const { matchedFiles: sensitive } = guard("--check-sensitive");
               if (sensitive.length > 0 && !labels.includes("allow-auto-merge")) {
                 core.info(`#${pull_number} touches human-review paths: ${sensitive.join(", ")}`);
                 await commentOnce(
                   pull_number,
                   [
                     HUMAN_REVIEW_COMMENT_MARKER,
-                    "Auto-merge skipped: this PR changes a human-review boundary (auth/PIN/session, RLS migrations, `packages/pricing`, `AGENTS.md`, contract lint/rules, or `.github/workflows/`).",
+                    "Auto-merge skipped because this PR changes a human-review boundary listed in `AGENTS.md`.",
                     "A human must review and merge it. Add `allow-auto-merge` only after that review if squash auto-merge is still desired.",
                   ].join("\n\n"),
                 );

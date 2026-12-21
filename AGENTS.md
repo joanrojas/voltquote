@@ -115,13 +115,27 @@ Auto-merge also refuses `changes-requested`, draft PRs, and PRs that do not targ
 
 These changes require the `needs-human-review` label and are never auto-merged unattended:
 
-- Postgres RLS / schema migrations (`packages/schema/migrations/`)
-- Auth / PIN / session code
-- `packages/pricing` math
-- `AGENTS.md`
-- `.github/workflows/`
+- Postgres RLS, `packages/schema/**`, `supabase/migrations/**` and `packages/pricing/**`
+- Auth, PIN, session and tenant code including `src/lib/viewer-identity.ts`, `src/lib/demo-session.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/**`, `app/api/auth/**`, `middleware.*` and `cursor/identity*`
+- `app/api/webhooks/**`, `src/lib/inbound/**` and corresponding web paths under `apps/web/`
+- `AGENTS.md`, `.github/workflows/**`, `.cursor/rules/**`, `scripts/check-agents-md.mjs`, `scripts/ci-path-filter.mjs` and `scripts/pr-factory-guard.mjs`
+- Playwright configs (`playwright.config.*` and `playwright.*.config.*`)
 
-The auto-merge workflow skips PRs that touch those boundaries unless the PR has the explicit `allow-auto-merge` label. Path checks cover `AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, `packages/pricing/`, `.cursor/rules/`, `scripts/check-agents-md.mjs`, `scripts/ci-path-filter.mjs`, auth/PIN/session/tenant files (`src/lib/viewer-identity.ts`, `src/lib/demo-session.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/`, `app/api/auth/`, `middleware.ts`, `cursor/identity*`), and Playwright configs (`playwright.config.*`, `playwright.*.config.*`). Authors must still apply `needs-human-review` on the boundaries above. Fork PRs are never auto-merged.
+### PR metadata, scope and watchdog
+
+End each PR body with the assigned owner, run identifier and repository-relative scope.
+
+```text
+Owner-Agent: VoltQuote Lead
+Run-ID: build-42
+Allowed-Paths: scripts/example.mjs, tests/example/**
+```
+
+The scope guard checks every changed path, including both names on renames. Separate paths with commas or continuation lines. Use `*` within one path segment and `**` for recursive segments. A blank or repeated declaration grants no paths. Legacy PRs without `Allowed-Paths:` skip scope validation.
+
+The guard and auto-merge share `scripts/pr-factory-guard.mjs`. The guard adds `needs-human-review` automatically and never removes it. Authors must still verify the label, especially on forks with read-only tokens. Forks are never auto-merged. Only after human review may `allow-auto-merge` override the path check. Blocking labels still take precedence.
+
+Run `node scripts/factory-watchdog.mjs --json` with authenticated `gh` for a read-only report of open non-drafts grouped by stuck CI, idle change requests, stalled auto-merges, human merges and pending QA. Use `--input fixture.json --now 2026-01-01T12:00:00Z` to replay REST pull requests with `checks`, `reviews`, `headCommittedAt` and `changesRequestedAt` offline.
 
 ## Structured Roadmap & Gates
 
