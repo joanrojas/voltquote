@@ -12,6 +12,7 @@ import {
   parseMexicanElectricalQuery,
   type ParsedQuery,
 } from "./slang.js";
+import { NOM_001_SEDE_SUBSTITUTE_DISCLAIMER } from "./preprocess.js";
 
 export interface MatchHints {
   uom?: string | null;
@@ -36,6 +37,8 @@ export interface MatchResult {
   candidates: MatchCandidate[];
   match_type: "EXACT" | "EQUIVALENT" | "UNMATCHED";
   extra_flags: QuoteLineFlag[];
+  nom_disclaimer: string | null;
+  substitute_disclaimer?: string | null;
 }
 
 export class HybridSkuMatcher {
@@ -86,7 +89,7 @@ export class HybridSkuMatcher {
     if (parsed.missing_critical_spec) extra_flags.push("MISSING_SPEC");
 
     if (shouldLeaveUnmatched(parsed)) {
-      return { parsed, top: null, candidates: [], match_type: "UNMATCHED", extra_flags };
+      return withNomDisclaimer({ parsed, top: null, candidates: [], match_type: "UNMATCHED", extra_flags });
     }
 
     const scored = new Map<string, MatchCandidate>();
@@ -162,7 +165,7 @@ export class HybridSkuMatcher {
     candidates = candidates.slice(0, 8);
 
     if (candidates.length === 0) {
-      return { parsed, top: null, candidates: [], match_type: "UNMATCHED", extra_flags };
+      return withNomDisclaimer({ parsed, top: null, candidates: [], match_type: "UNMATCHED", extra_flags });
     }
 
     let top = candidates[0]!;
@@ -202,18 +205,18 @@ export class HybridSkuMatcher {
     }
 
     if (top.score < 0.55) {
-      return { parsed, top: null, candidates, match_type: "UNMATCHED", extra_flags };
+      return withNomDisclaimer({ parsed, top: null, candidates, match_type: "UNMATCHED", extra_flags });
     }
 
     if (top.score < 0.9 || parsed.missing_critical_spec) extra_flags.push("AMBIGUOUS_MATCH");
 
-    return {
+    return withNomDisclaimer({
       parsed,
       top,
       candidates: candidates.slice(0, 5),
       match_type,
       extra_flags,
-    };
+    });
   }
 
   totalStock(erpSkuId: string): number {
@@ -262,6 +265,17 @@ export class HybridSkuMatcher {
     }
     return out;
   }
+}
+
+function withNomDisclaimer(
+  result: Omit<MatchResult, "nom_disclaimer" | "substitute_disclaimer">,
+): MatchResult {
+  const disclaimer = result.match_type === "EQUIVALENT" ? NOM_001_SEDE_SUBSTITUTE_DISCLAIMER : null;
+  return {
+    ...result,
+    nom_disclaimer: disclaimer,
+    substitute_disclaimer: disclaimer,
+  };
 }
 
 function shouldLeaveUnmatched(parsed: ParsedQuery): boolean {

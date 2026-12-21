@@ -23,7 +23,7 @@ import {
 } from "./extract.js";
 import { HybridSkuMatcher, type MatchCandidate } from "./match.js";
 import { hasCleanMpn, normalizeText } from "./normalize.js";
-import { NOM_001_SEDE_SUBSTITUTE_DISCLAIMER, prepareElectricalQuery } from "./preprocess.js";
+import { prepareElectricalQuery } from "./preprocess.js";
 
 const NOW = new Date("2026-12-20T12:00:00-06:00");
 
@@ -236,6 +236,8 @@ async function scoreGoldenSuite(
             candidates: [],
             match_type: "UNMATCHED" as const,
             extra_flags: [],
+            nom_disclaimer: null,
+            substitute_disclaimer: null,
           };
       const ranked = uniqueCandidates(match.top, match.candidates);
       const predictedIds = ranked.map((c) => c.sku.erp_sku_id);
@@ -246,10 +248,12 @@ async function scoreGoldenSuite(
         if (expected && match.top && matcher.isMountCompatible(expected, match.top.sku)) {
           validEquivalent += 1;
         }
+        const runtimeDisclaimer = match.substitute_disclaimer ?? match.nom_disclaimer;
         if (
           !match.extra_flags.includes("EQUIVALENT_SUGGESTED") ||
-          !/NOM-001-SEDE/.test(NOM_001_SEDE_SUBSTITUTE_DISCLAIMER) ||
-          !/no garantiza NOM-001-SEDE/i.test(NOM_001_SEDE_SUBSTITUTE_DISCLAIMER)
+          !runtimeDisclaimer ||
+          !/NOM-001-SEDE/.test(runtimeDisclaimer) ||
+          !/no garantiza NOM-001-SEDE/i.test(runtimeDisclaimer)
         ) {
           nomDisclaimerFailures += 1;
         }
@@ -338,7 +342,10 @@ async function scoreGoldenSuite(
         ) {
           pricingUomErrors += 1;
         }
-        if (extractedLine?.parsed_qty != null && extractedLine.parsed_uom) {
+        if (extractedQuantityError(extractedLine, gold)) {
+          pricingChecked += 1;
+          pricingUomErrors += 1;
+        } else if (extractedLine?.parsed_qty != null && extractedLine.parsed_uom) {
           const extractedPriced = priceLine(
             {
               sku,
@@ -369,8 +376,13 @@ async function scoreGoldenSuite(
       if (match.top && gold.expected_erp_sku_id === match.top.sku.erp_sku_id && gold.expected_quoted_qty !== null) {
         const sku = skuById.get(match.top.sku.erp_sku_id)!;
         const price = priceBySku.get(sku.erp_sku_id)!;
-        const qty = extractedLine?.parsed_qty ?? gold.requested_qty;
-        const uom = extractedLine?.parsed_uom ?? gold.requested_uom;
+        if (extractedQuantityError(extractedLine, gold)) {
+          uomChecked += 1;
+          uomErrors += 1;
+          continue;
+        }
+        const qty = extractedLine!.parsed_qty!;
+        const uom = extractedLine!.parsed_uom!;
         const priced = priceLine(
           {
             sku,
@@ -508,6 +520,31 @@ export const EVAL_GATES = {
 
 const PRICE_LEAK = /(?:\$\s*\d|\baprox(?:imadamente)?\b|\b~\s*\$?\s*\d)/i;
 
+export function extractedQuantityError(
+  extracted: { parsed_qty: number | null; parsed_uom: string | null } | null,
+  gold: { requested_qty: number; requested_uom: string },
+): boolean {
+  if (!extracted || extracted.parsed_qty == null || !extracted.parsed_uom) return true;
+  if (extracted.parsed_qty !== gold.requested_qty) return true;
+  return extracted.parsed_uom.toUpperCase() !== gold.requested_uom.toUpperCase();
+}
+
+export function substituteDisclaimerMissing(match: {
+  match_type: string;
+  extra_flags: string[];
+  substitute_disclaimer?: string | null;
+  nom_disclaimer?: string | null;
+}): boolean {
+  if (match.match_type !== "EQUIVALENT") return false;
+  const runtimeDisclaimer = match.substitute_disclaimer ?? match.nom_disclaimer;
+  return (
+    !match.extra_flags.includes("EQUIVALENT_SUGGESTED") ||
+    !runtimeDisclaimer ||
+    !/NOM-001-SEDE/.test(runtimeDisclaimer) ||
+    !/no garantiza NOM-001-SEDE/i.test(runtimeDisclaimer)
+  );
+}
+
 export function assertEvalGates(card: EvalScorecard): string[] {
   const failures = assertChannelGates(card, card.channel ?? "combined");
   if (card.channels) {
@@ -518,6 +555,16 @@ export function assertEvalGates(card: EvalScorecard): string[] {
         continue;
       }
       failures.push(...assertChannelGates(channelCard, name).map((failure) => `${name}: ${failure}`));
+    }
+    const wa04Rfqs =
+      (card.channels.voice_transcript?.rfq_count ?? 0) + (card.channels.handwritten_photo?.rfq_count ?? 0);
+    const wa04Lines =
+      (card.channels.voice_transcript?.line_count ?? 0) + (card.channels.handwritten_photo?.line_count ?? 0);
+    if (wa04Rfqs < EVAL_GATES.minWa04Rfqs) {
+      failures.push(`WA-04 Golden RFQs ${wa04Rfqs} < ${EVAL_GATES.minWa04Rfqs}`);
+    }
+    if (wa04Lines < EVAL_GATES.minWa04Lines) {
+      failures.push(`WA-04 gold lines ${wa04Lines} < ${EVAL_GATES.minWa04Lines}`);
     }
   }
   return failures;

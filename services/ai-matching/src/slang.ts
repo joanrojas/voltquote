@@ -264,11 +264,25 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   if (category === "load_center" && (!specs.spaces || specs.flush_mount === undefined)) missing_critical_spec = true;
   if (category === "lighting" && (!specs.series || !specs.amps)) missing_critical_spec = true;
 
+  const resolvedCategory = category ?? (specs.series === "QOD" ? "load_center" : null);
+  let qty = qtyUom.qty;
+  let uom = packUom ?? qtyUom.uom;
+  if (qty == null && resolvedCategory) qty = 1;
+  if (!uom && resolvedCategory) {
+    if (resolvedCategory === "cable") {
+      uom = /\b(METRO|METROS|MTS)\b/.test(text) ? "M" : "RLL100";
+    } else if (resolvedCategory === "conduit" && /\b(POLIDUCTO|METRO|METROS|MTS)\b/.test(text)) {
+      uom = "M";
+    } else {
+      uom = "PZA";
+    }
+  }
+
   return {
     raw,
-    qty: qtyUom.qty,
-    uom: packUom ?? qtyUom.uom,
-    category: category ?? (specs.series === "QOD" ? "load_center" : null),
+    qty,
+    uom,
+    category: resolvedCategory,
     brand,
     specs,
     tokens,
@@ -375,6 +389,10 @@ function extractQtyUom(text: string, packUom: string | null): { qty: number | nu
     { re: /\b(\d+(?:\.\d+)?)\s*(?:TRAMOS?|TRM3M)\b/, uom: "TRM3M" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:CAJAS|CJA10)\b/, uom: "CJA10" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:PZA|PZAS|PZS|PIEZAS?|PZ)\b/, uom: "PZA" },
+    {
+      re: /\b(\d+(?:\.\d+)?)\s*(?:PASTILLAS?|CENTROS?|GABINETES?|LUMINARIAS?|REFLECTORES?|CONTACTORES?|APAGADORES?|INTERRUPTORES?|TABLEROS?|CANALETAS?|CHALUPAS?|CAJAS?|BREAKERS?|CONTACTOS?|CODOS?|COPLES?|CONECTORES?|FUSIBLES?)\b/,
+      uom: "PZA",
+    },
   ];
   for (const p of patterns) {
     const m = sanitized.match(p.re);

@@ -68,10 +68,12 @@ const SPOKEN_HUNDREDS: Record<string, number> = {
 };
 
 const NUMBER_FOLLOWERS =
-  /^(?:rollos?|rllos?|rll|carretes?|car|metros?|mts?|m|pastillas?|piezas?|pzas?|pzs|pz|tramos?|contactos?|codos?|coples?|fusibles?|tubos?|amperes?|amps?|polos?|polo|espacios?|awg|watts?|w)$/i;
+  /^(?:rollos?|rllos?|rll|carretes?|car|metros?|mts?|m|pastillas?|piezas?|pzas?|pzs|pz|tramos?|contactos?|codos?|coples?|conector(?:es)?|abrazaderas?|fusibles?|tubos?|amperes?|amps?|polos?|polo|espacios?|awg|watts?|w|centros?|gabinetes?|luminarias?|reflector(?:es)?|contactor(?:es)?|apagador(?:es)?|interruptor(?:es)?|tableros?|canaletas?|chalupas?|cajas?|breakers?|cintas?)$/i;
 
-const PRICE_NOTE =
-  /(?:~+\s*)?(?:\$\s*)\d{1,3}(?:[.,]\d{3})*(?:[.,]\d{1,2})?|(?:~+\s*)?\$\s*\d+(?:[.,]\d+)?|\b(?:aprox(?:imadamente)?|aprox\.|alrededor de|como)\s*\$?\s*\d{2,6}(?:[.,]\d{1,2})?\b|\bprecio\s*(?:aprox\.?)?\s*\$?\s*\d+(?:[.,]\d+)?/gi;
+const QTY_OR_ITEM_FOLLOWER =
+  /^(?:metros?|mts?|m|rollos?|rllos?|rll|carretes?|car|pzas?|pzs|pz|piezas?|pastillas?|tramos?|contactos?|codos?|coples?|conector(?:es)?|abrazaderas?|fusibles?|tubos?|luminarias?|reflector(?:es)?|gabinetes?|centros?|apagador(?:es)?|contactor(?:es)?|interruptor(?:es)?|tableros?|canaletas?|chalupas?|cajas?|breakers?|cintas?)\b/i;
+
+const CURRENCY_PRICE_MARKER = /(?:\$|mxn|usd|pesos|c\/u|cada uno|\/\s*m\b|\/\s*pza|por metro|por pieza)/i;
 
 const HEADER_LINE =
   /^(?:obra|lista(?:\s+de)?\s+material(?:es)?|bom|pedido|solicitud|material(?:es)?\s+obra)\b|\bing\.?\s+[a-záéíóúñ]+|\b\d{1,2}\s*[\/\-]\s*(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)\b/i;
@@ -83,7 +85,29 @@ const VOICE_FILLER_PREFIX =
   /^(?:oye|oiga|qué onda|que onda|fíjate(?:\s+que)?|fijate(?:\s+que)?|mira|pues|este+|eh+|mmm+|a ver|bueno|entonces|también(?:\s+échame|\s+echame)?|tambien(?:\s+echame)?|me urge(?:\s+cotizar)?|porfa|por favor|urgente)[:\s,¡!¿?]*/i;
 
 export function stripPriceAnnotations(text: string): string {
-  return text.replace(PRICE_NOTE, " ").replace(/\s+/g, " ").trim();
+  let out = text.replace(
+    /\(\s*(?:~+\s*)?(?:aprox(?:imadamente)?|aprox\.)?\s*\$?\s*\d{1,6}(?:[.,]\d{3})*(?:[.,]\d{1,2})?\s*(?:mxn|usd|pesos|c\/u|cada uno)?\s*\)/gi,
+    " ",
+  );
+  out = out.replace(
+    /(?:~+\s*)?\$\s*\d{1,6}(?:[.,]\d{3})*(?:[.,]\d{1,2})?(?:\s*(?:mxn|usd|pesos|c\/u|cada uno|\/\s*m|\/\s*pza|por metro|por pieza))?/gi,
+    " ",
+  );
+  out = out.replace(/\bprecio\s*(?:aprox\.?)?\s*\$?\s*\d+(?:[.,]\d+)?(?:\s*(?:mxn|usd|pesos))?/gi, " ");
+  out = out.replace(
+    /(?:aprox(?:imadamente)?|aprox\.|alrededor de|como)\s*\$?\s*\d{1,6}(?:[.,]\d{3})*(?:[.,]\d{1,2})?(?:\s*(?:mxn|usd|pesos|c\/u|cada uno|\/\s*m|\/\s*pza|por metro|por pieza))?/gi,
+    (match, offset: number, whole: string) => {
+      const after = whole.slice(offset + match.length).trim();
+      if (QTY_OR_ITEM_FOLLOWER.test(after)) return match;
+      if (CURRENCY_PRICE_MARKER.test(match)) return " ";
+      const before = whole.slice(0, offset);
+      const trailing = after === "" || /^[)\],.;:]+$/.test(after);
+      const precededBySep = /[-~(]\s*$/.test(before);
+      if (trailing && precededBySep) return " ";
+      return match;
+    },
+  );
+  return out.replace(/\(\s*\)/g, " ").replace(/\s+/g, " ").trim();
 }
 
 export function looksLikeHeaderOrFooter(text: string): boolean {
@@ -160,11 +184,9 @@ export function replaceSpokenNumbers(text: string): string {
     const nextWord = nextContentToken(tokens, parsed.endIndex);
     const prevWord = previousContentToken(out);
     const followerOk = nextWord ? NUMBER_FOLLOWERS.test(stripAccents(nextWord).toLowerCase()) : false;
-    const delGauge = prevWord ? /^del$/i.test(stripAccents(prevWord)) : false;
     const seriesAmp = prevWord
       ? /^(?:qo|qob|qp|br|sh200|cuo)$/i.test(stripAccents(prevWord).replace(/[^a-z0-9]/gi, ""))
       : false;
-    const dePack = prevWord ? /^de$/i.test(stripAccents(prevWord)) && /^(?:cien|ciento|mil|metros?)$/i.test(stripAccents(token)) : false;
     if (parsed.value === 1 && /^(?:un|una)$/i.test(stripAccents(token)) && !followerOk && !seriesAmp) {
       out.push(token);
       continue;
@@ -341,9 +363,3 @@ function previousContentToken(out: string[]): string | null {
   return null;
 }
 
-function isStandaloneQuantityWord(token: string, nextWord: string | null): boolean {
-  const word = contentWord(token);
-  if (SPOKEN_HUNDREDS[word] !== undefined || word === "mil") return true;
-  if (SPOKEN_UNITS[word] !== undefined && nextWord && NUMBER_FOLLOWERS.test(contentWord(nextWord))) return true;
-  return false;
-}

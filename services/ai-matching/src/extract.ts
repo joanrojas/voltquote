@@ -108,7 +108,7 @@ function linesFromChunks(chunks: string[]): ExtractedLine[] {
     ) {
       return;
     }
-    if (/\bdel\s+\d+\b/i.test(text) && /\b(?:no es calibre|tampoco)\b/i.test(text)) {
+    if (looksLikeCommentaryNote(text)) {
       return;
     }
     const parsed = parseMexicanElectricalQuery(text);
@@ -124,6 +124,11 @@ function linesFromChunks(chunks: string[]): ExtractedLine[] {
     });
   });
   return lines;
+}
+
+export function looksLikeCommentaryNote(text: string): boolean {
+  const folded = stripAccents(text).toLowerCase().trim();
+  return /^(?:ojo|nota|aviso|cuidado|no usar)\b/.test(folded);
 }
 
 export function isChatFiller(text: string): boolean {

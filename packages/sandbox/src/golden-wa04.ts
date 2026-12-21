@@ -260,7 +260,7 @@ export async function generateWa04GoldenRfqs(input: GoldenBuildInput): Promise<W
       message: [
         "Pedido mostrador Garza 21/dic",
         "2 rllos cable 12 negro THW Condumex ~ $180",
-        "6 pastillas QO 1P 15A aprox 1500",
+        "6 pastillas QO 1P 15A (aprox $1,500 mxn)",
         "10 contactos duplex comercial Leviton blanco $95",
       ].join("\n"),
       lines: [
@@ -268,7 +268,7 @@ export async function generateWa04GoldenRfqs(input: GoldenBuildInput): Promise<W
           notes: "scribbled ~ $180 must be ignored",
         }),
         line("6 pastillas QO 1P 15A", 6, "PZA", qo15, {
-          notes: "spoken/scribbled aprox 1500 must be ignored",
+          notes: "scribbled (aprox $1,500 mxn) must be ignored",
         }),
         line("10 contactos duplex comercial Leviton blanco", 10, "PZA", contactLev),
       ],

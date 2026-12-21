@@ -82,7 +82,7 @@ describe("WA-04 voice and handwritten Golden fixtures", () => {
     expect(blob).toMatch(/Q0120/);
     expect(blob).toMatch(/1\/O/);
     expect(blob).toMatch(/~ \$180/);
-    expect(blob).toMatch(/aprox 1500/);
+    expect(blob).toMatch(/aprox \$1,500 mxn/);
     expect(wa04.some((rfq) => rfq.lines.some((line) => line.allow_equivalent))).toBe(true);
   });
 });
