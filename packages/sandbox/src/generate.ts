@@ -10,6 +10,7 @@ import { generateCustomers } from "./customers.js";
 import { generateBrandEquivalents } from "./equivalents.js";
 import { writeCatalogExcel } from "./excel.js";
 import { generateGoldenRfqs } from "./golden.js";
+import { generateWa04GoldenRfqs } from "./golden-wa04.js";
 import { Rng, SANDBOX_SEED } from "./rng.js";
 
 export interface GenerateOptions {
@@ -34,13 +35,15 @@ export async function generateSandbox(options: GenerateOptions) {
     throw new Error(`BrandEquivalent seed must be 400–550 rows, got ${equivalents.length}`);
   }
 
-  const golden = await generateGoldenRfqs({
+  const goldenInput = {
     outDir,
     skus: catalog.skus,
     prices: catalog.prices,
     stock: catalog.stock,
     customers,
-  });
+  };
+  const golden = await generateGoldenRfqs(goldenInput);
+  const wa04Golden = await generateWa04GoldenRfqs(goldenInput);
 
   writeJsonl(join(outDir, "skus.jsonl"), catalog.skus);
   writeJsonl(join(outDir, "prices.jsonl"), catalog.prices);
@@ -48,6 +51,7 @@ export async function generateSandbox(options: GenerateOptions) {
   writeJsonl(join(outDir, "customers.jsonl"), customers);
   writeFileSync(join(outDir, "brand_equivalents.json"), JSON.stringify(equivalents, null, 2));
   writeFileSync(join(outDir, "golden_rfqs.json"), JSON.stringify(golden, null, 2));
+  writeFileSync(join(outDir, "golden_rfqs_wa04.json"), JSON.stringify(wa04Golden, null, 2));
   writeFileSync(
     join(outDir, "manifest.json"),
     JSON.stringify(
@@ -63,6 +67,7 @@ export async function generateSandbox(options: GenerateOptions) {
         customer_count: customers.length,
         brand_equivalent_count: equivalents.length,
         golden_rfq_count: golden.length,
+        golden_rfq_wa04_count: wa04Golden.length,
         branches: ["CEDIS_MTY", "SUC_CDMX_VALLEJO", "SUC_GDL"],
         generated_at: "2026-12-20T12:00:00-06:00",
       },

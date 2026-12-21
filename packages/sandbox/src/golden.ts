@@ -135,9 +135,9 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
       }),
     ]),
     waTpl("GOLD-WA-06", "ALL CAPS ERP truncado breakers", [
-      line("INT TERM QO 1P 15A SQD", 12, "PZA", qo115),
-      line("INT TERM QOB 1P 20A SQD ATORNILLABLE", 6, "PZA", qob120),
-      line("PASTILLA ABB SH200 1P 20A RIEL DIN", 4, "PZA", abb20),
+      line("12 INT TERM QO 1P 15A SQD", 12, "PZA", qo115),
+      line("6 INT TERM QOB 1P 20A SQD ATORNILLABLE", 6, "PZA", qob120),
+      line("4 PASTILLA ABB SH200 1P 20A RIEL DIN", 4, "PZA", abb20),
     ]),
     waTpl("GOLD-WA-07", "Cables calibres mixtos", [
       line("1 rollo cable 10 negro THW Condumex", 1, "RLL100", cableCdx10Ng),

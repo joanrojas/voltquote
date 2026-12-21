@@ -11,11 +11,19 @@ import type {
 } from "@voltquote/schema";
 import { DEFAULT_FX_USD_MXN } from "@voltquote/schema";
 import { priceLine, priceQuote } from "@voltquote/pricing";
-import { generateSandbox, type CatalogSku } from "@voltquote/sandbox";
+import { generateSandbox, type CatalogSku, type Wa04GoldenRfq } from "@voltquote/sandbox";
 import { enrichCatalog } from "./enrich.js";
-import { extractCsvBomFile, extractExcelBom, extractWhatsAppLines, type ExtractedLine } from "./extract.js";
+import {
+  extractCsvBomFile,
+  extractExcelBom,
+  extractHandwrittenPhotoLines,
+  extractVoiceTranscriptLines,
+  extractWhatsAppLines,
+  type ExtractedLine,
+} from "./extract.js";
 import { HybridSkuMatcher, type MatchCandidate } from "./match.js";
 import { hasCleanMpn, normalizeText } from "./normalize.js";
+import { prepareElectricalQuery } from "./preprocess.js";
 
 const NOW = new Date("2026-12-20T12:00:00-06:00");
 
@@ -51,6 +59,8 @@ export interface MissDumpRow {
   candidates: DumpCandidate[];
 }
 
+export type EvalChannelName = "typed" | "voice_transcript" | "handwritten_photo" | "combined";
+
 export interface EvalScorecard {
   rfq_count: number;
   line_count: number;
@@ -74,6 +84,10 @@ export interface EvalScorecard {
   latency_whatsapp_10_p95_ms: number;
   latency_excel_100_p95_ms: number;
   misses: MissDumpRow[];
+  nom_disclaimer_failures: number;
+  price_text_leaks: number;
+  channel?: EvalChannelName;
+  channels?: Partial<Record<Exclude<EvalChannelName, "combined">, EvalScorecard>>;
 }
 
 export interface RunEvalOptions {
@@ -81,7 +95,7 @@ export interface RunEvalOptions {
 }
 
 export async function runEval(dataDir: string, options: RunEvalOptions = {}): Promise<EvalScorecard> {
-  if (!existsSync(join(dataDir, "golden_rfqs.json"))) {
+  if (!existsSync(join(dataDir, "golden_rfqs.json")) || !existsSync(join(dataDir, "golden_rfqs_wa04.json"))) {
     await generateSandbox({ outDir: dataDir });
   }
 
@@ -91,7 +105,62 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
   const customers = readJsonl<CanonicalCustomerRecord>(join(dataDir, "customers.jsonl"));
   const equivalents = JSON.parse(readFileSync(join(dataDir, "brand_equivalents.json"), "utf8")) as BrandEquivalent[];
   const goldens = JSON.parse(readFileSync(join(dataDir, "golden_rfqs.json"), "utf8")) as GoldenRfq[];
+  const wa04 = JSON.parse(readFileSync(join(dataDir, "golden_rfqs_wa04.json"), "utf8")) as Wa04GoldenRfq[];
 
+  const ctx: EvalContext = {
+    dataDir,
+    skus,
+    prices,
+    stock,
+    customers,
+    equivalents,
+  };
+
+  const typed = await scoreGoldenSuite(goldens, ctx, "typed");
+  const voice = await scoreGoldenSuite(
+    wa04.filter((rfq) => goldenEvalChannel(rfq) === "voice_transcript"),
+    ctx,
+    "voice_transcript",
+  );
+  const photo = await scoreGoldenSuite(
+    wa04.filter((rfq) => goldenEvalChannel(rfq) === "handwritten_photo"),
+    ctx,
+    "handwritten_photo",
+  );
+  const combined = await scoreGoldenSuite([...goldens, ...wa04], ctx, "combined");
+  combined.channels = {
+    typed,
+    voice_transcript: voice,
+    handwritten_photo: photo,
+  };
+
+  if (options.dumpMisses) {
+    console.log(formatMissDump(combined.misses));
+  }
+  return combined;
+}
+
+export function goldenEvalChannel(rfq: GoldenRfq & { eval_channel?: string }): Exclude<EvalChannelName, "combined"> {
+  if (rfq.eval_channel === "voice_transcript" || rfq.id.startsWith("GOLD-VOICE-")) return "voice_transcript";
+  if (rfq.eval_channel === "handwritten_photo" || rfq.id.startsWith("GOLD-PHOTO-")) return "handwritten_photo";
+  return "typed";
+}
+
+interface EvalContext {
+  dataDir: string;
+  skus: CatalogSku[];
+  prices: CanonicalPriceRecord[];
+  stock: CanonicalStockRecord[];
+  customers: CanonicalCustomerRecord[];
+  equivalents: BrandEquivalent[];
+}
+
+async function scoreGoldenSuite(
+  goldens: GoldenRfq[],
+  ctx: EvalContext,
+  channel: EvalChannelName,
+): Promise<EvalScorecard> {
+  const { dataDir, skus, prices, stock, customers, equivalents } = ctx;
   const enriched = enrichCatalog(skus);
   const matcher = new HybridSkuMatcher(enriched, equivalents, stock);
   const priceBySku = new Map(prices.map((p) => [p.erp_sku_id, p]));
@@ -113,6 +182,8 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
   let equivalentSuggested = 0;
   let validEquivalent = 0;
   let unsafeMountSwaps = 0;
+  let nomDisclaimerFailures = 0;
+  let priceTextLeaks = 0;
   const misses: MissDumpRow[] = [];
   const lightHits: Record<TrafficLight, { hit: number; pred: number }> = {
     GREEN: { hit: 0, pred: 0 },
@@ -165,6 +236,8 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
             candidates: [],
             match_type: "UNMATCHED" as const,
             extra_flags: [],
+            nom_disclaimer: null,
+            substitute_disclaimer: null,
           };
       const ranked = uniqueCandidates(match.top, match.candidates);
       const predictedIds = ranked.map((c) => c.sku.erp_sku_id);
@@ -175,6 +248,18 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
         if (expected && match.top && matcher.isMountCompatible(expected, match.top.sku)) {
           validEquivalent += 1;
         }
+        const runtimeDisclaimer = match.substitute_disclaimer ?? match.nom_disclaimer;
+        if (
+          !match.extra_flags.includes("EQUIVALENT_SUGGESTED") ||
+          !runtimeDisclaimer ||
+          !/NOM-001-SEDE/.test(runtimeDisclaimer) ||
+          !/no garantiza NOM-001-SEDE/i.test(runtimeDisclaimer)
+        ) {
+          nomDisclaimerFailures += 1;
+        }
+      }
+      if (extractedLine && PRICE_LEAK.test(extractedLine.raw_text)) {
+        priceTextLeaks += 1;
       }
       if (gold.expected_erp_sku_id && match.top) {
         const expected = enrichedById.get(gold.expected_erp_sku_id);
@@ -257,13 +342,47 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
         ) {
           pricingUomErrors += 1;
         }
+        if (extractedQuantityError(extractedLine, gold)) {
+          pricingChecked += 1;
+          pricingUomErrors += 1;
+        } else if (extractedLine?.parsed_qty != null && extractedLine.parsed_uom) {
+          const extractedPriced = priceLine(
+            {
+              sku,
+              price,
+              customer,
+              stock: stockBySku.get(sku.erp_sku_id) ?? [],
+              requested_qty: extractedLine.parsed_qty,
+              requested_uom: extractedLine.parsed_uom,
+              category: sku.category,
+              match_confidence: 0.95,
+              match_type: "EXACT",
+            },
+            { fx_usd_mxn: DEFAULT_FX_USD_MXN, now: NOW },
+          );
+          pricingChecked += 1;
+          if (
+            extractedPriced.quoted_qty !== gold.expected_quoted_qty ||
+            extractedPriced.quoted_uom !== gold.expected_selling_uom
+          ) {
+            pricingUomErrors += 1;
+          }
+          if (PRICE_LEAK.test(JSON.stringify(extractedPriced))) {
+            priceTextLeaks += 1;
+          }
+        }
       }
 
       if (match.top && gold.expected_erp_sku_id === match.top.sku.erp_sku_id && gold.expected_quoted_qty !== null) {
         const sku = skuById.get(match.top.sku.erp_sku_id)!;
         const price = priceBySku.get(sku.erp_sku_id)!;
-        const qty = extractedLine?.parsed_qty ?? gold.requested_qty;
-        const uom = extractedLine?.parsed_uom ?? gold.requested_uom;
+        if (extractedQuantityError(extractedLine, gold)) {
+          uomChecked += 1;
+          uomErrors += 1;
+          continue;
+        }
+        const qty = extractedLine!.parsed_qty!;
+        const uom = extractedLine!.parsed_uom!;
         const priced = priceLine(
           {
             sku,
@@ -374,11 +493,11 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
     latency_whatsapp_10_p95_ms: percentile(wa10Latencies.length ? wa10Latencies : rfqLatencies, 0.95),
     latency_excel_100_p95_ms: percentile(xl100Latencies.length ? xl100Latencies : rfqLatencies, 0.95),
     misses,
+    nom_disclaimer_failures: nomDisclaimerFailures,
+    price_text_leaks: priceTextLeaks,
+    channel,
   };
 
-  if (options.dumpMisses) {
-    console.log(formatMissDump(misses));
-  }
   return card;
 }
 
@@ -395,22 +514,82 @@ export const EVAL_GATES = {
   minUniqueSkus: 60,
   maxWhatsapp10P95Ms: 12_000,
   maxExcel100P95Ms: 45_000,
+  minWa04Rfqs: 12,
+  minWa04Lines: 50,
 } as const;
 
+const PRICE_LEAK = /(?:\$\s*\d|\baprox(?:imadamente)?\b|\b~\s*\$?\s*\d)/i;
+
+export function extractedQuantityError(
+  extracted: { parsed_qty: number | null; parsed_uom: string | null } | null,
+  gold: { requested_qty: number; requested_uom: string },
+): boolean {
+  if (!extracted || extracted.parsed_qty == null || !extracted.parsed_uom) return true;
+  if (extracted.parsed_qty !== gold.requested_qty) return true;
+  return extracted.parsed_uom.toUpperCase() !== gold.requested_uom.toUpperCase();
+}
+
+export function substituteDisclaimerMissing(match: {
+  match_type: string;
+  extra_flags: string[];
+  substitute_disclaimer?: string | null;
+  nom_disclaimer?: string | null;
+}): boolean {
+  if (match.match_type !== "EQUIVALENT") return false;
+  const runtimeDisclaimer = match.substitute_disclaimer ?? match.nom_disclaimer;
+  return (
+    !match.extra_flags.includes("EQUIVALENT_SUGGESTED") ||
+    !runtimeDisclaimer ||
+    !/NOM-001-SEDE/.test(runtimeDisclaimer) ||
+    !/no garantiza NOM-001-SEDE/i.test(runtimeDisclaimer)
+  );
+}
+
 export function assertEvalGates(card: EvalScorecard): string[] {
+  const failures = assertChannelGates(card, card.channel ?? "combined");
+  if (card.channels) {
+    for (const name of ["typed", "voice_transcript", "handwritten_photo"] as const) {
+      const channelCard = card.channels[name];
+      if (!channelCard) {
+        failures.push(`missing ${name} channel scorecard`);
+        continue;
+      }
+      failures.push(...assertChannelGates(channelCard, name).map((failure) => `${name}: ${failure}`));
+    }
+    const wa04Rfqs =
+      (card.channels.voice_transcript?.rfq_count ?? 0) + (card.channels.handwritten_photo?.rfq_count ?? 0);
+    const wa04Lines =
+      (card.channels.voice_transcript?.line_count ?? 0) + (card.channels.handwritten_photo?.line_count ?? 0);
+    if (wa04Rfqs < EVAL_GATES.minWa04Rfqs) {
+      failures.push(`WA-04 Golden RFQs ${wa04Rfqs} < ${EVAL_GATES.minWa04Rfqs}`);
+    }
+    if (wa04Lines < EVAL_GATES.minWa04Lines) {
+      failures.push(`WA-04 gold lines ${wa04Lines} < ${EVAL_GATES.minWa04Lines}`);
+    }
+  }
+  return failures;
+}
+
+export function assertChannelGates(card: EvalScorecard, channel: EvalChannelName): string[] {
   const failures: string[] = [];
   const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
+  const typedLike = channel === "typed" || channel === "combined";
 
-  if (card.rfq_count < EVAL_GATES.minGoldenRfqs) {
+  if (typedLike && card.rfq_count < EVAL_GATES.minGoldenRfqs) {
     failures.push(`expected ${EVAL_GATES.minGoldenRfqs}+ Golden RFQs, got ${card.rfq_count}`);
   }
-  if (card.unique_expected_skus < EVAL_GATES.minUniqueSkus) {
+  if ((channel === "voice_transcript" || channel === "handwritten_photo") && card.rfq_count < 6) {
+    failures.push(`expected 6+ ${channel} Golden RFQs, got ${card.rfq_count}`);
+  }
+  if (typedLike && card.unique_expected_skus < EVAL_GATES.minUniqueSkus) {
     failures.push(`unique ground-truth SKUs ${card.unique_expected_skus} < ${EVAL_GATES.minUniqueSkus}`);
   }
-  const needed = ["breaker", "cable", "conduit", "contactor", "enclosure", "fuse", "lighting", "load_center", "wiring_device"];
-  for (const category of needed) {
-    if (!card.categories_covered.includes(category)) {
-      failures.push(`Golden suite missing category ${category}`);
+  if (typedLike) {
+    const needed = ["breaker", "cable", "conduit", "contactor", "enclosure", "fuse", "lighting", "load_center", "wiring_device"];
+    for (const category of needed) {
+      if (!card.categories_covered.includes(category)) {
+        failures.push(`Golden suite missing category ${category}`);
+      }
     }
   }
   if (card.line_recall < EVAL_GATES.minLineRecall) {
@@ -442,19 +621,36 @@ export function assertEvalGates(card: EvalScorecard): string[] {
       failures.push(`traffic-light ${light} precision ${pct(card.traffic_light_precision[light])} < 100%`);
     }
   }
-  if (card.latency_whatsapp_10_p95_ms > EVAL_GATES.maxWhatsapp10P95Ms) {
+  if ((card.nom_disclaimer_failures ?? 0) > 0) {
+    failures.push(`NOM-001-SEDE substitute disclaimer failures ${card.nom_disclaimer_failures} > 0`);
+  }
+  if ((card.price_text_leaks ?? 0) > 0) {
+    failures.push(`scribbled/spoken price text leaked into extraction or pricing ${card.price_text_leaks} > 0`);
+  }
+  if (typedLike && card.latency_whatsapp_10_p95_ms > EVAL_GATES.maxWhatsapp10P95Ms) {
     failures.push(`10-line WhatsApp P95 latency ${card.latency_whatsapp_10_p95_ms.toFixed(0)}ms > 12000ms`);
   }
-  if (card.latency_excel_100_p95_ms > EVAL_GATES.maxExcel100P95Ms) {
+  if (typedLike && card.latency_excel_100_p95_ms > EVAL_GATES.maxExcel100P95Ms) {
     failures.push(`100-line Excel P95 latency ${card.latency_excel_100_p95_ms.toFixed(0)}ms > 45000ms`);
   }
   return failures;
 }
 
 export function formatScorecard(card: EvalScorecard): string {
+  const blocks = [formatChannelScorecard(card, card.channel ?? "combined")];
+  if (card.channels) {
+    for (const name of ["typed", "voice_transcript", "handwritten_photo"] as const) {
+      const channelCard = card.channels[name];
+      if (channelCard) blocks.push("", formatChannelScorecard(channelCard, name));
+    }
+  }
+  return blocks.join("\n");
+}
+
+function formatChannelScorecard(card: EvalScorecard, channel: EvalChannelName): string {
   const pct = (n: number) => `${(n * 100).toFixed(1)}%`;
   return [
-    "VoltQuote MX — Wave 1 Eval Scorecard",
+    `VoltQuote MX — Eval Scorecard (${channel})`,
     "===================================",
     `Golden RFQs:              ${card.rfq_count}`,
     `Gold lines:               ${card.line_count}`,
@@ -469,6 +665,8 @@ export function formatScorecard(card: EvalScorecard): string {
     `Pricing UoM/arith errors: ${pct(card.pricing_uom_error_rate)}`,
     `Traffic-light precision:  G ${pct(card.traffic_light_precision.GREEN)} | Y ${pct(card.traffic_light_precision.YELLOW)} | R ${pct(card.traffic_light_precision.RED)}`,
     `Traffic-light overall:    ${pct(card.traffic_light_overall_precision)}`,
+    `NOM-001-SEDE disclaimer:  ${card.nom_disclaimer_failures ?? 0} failures`,
+    `Price-text leaks:         ${card.price_text_leaks ?? 0}`,
     `Latency P50/P95:          ${card.latency_p50_ms.toFixed(0)}ms / ${card.latency_p95_ms.toFixed(0)}ms`,
     `WA 10-line P95:           ${card.latency_whatsapp_10_p95_ms.toFixed(0)}ms`,
     `Excel 100-line P95:       ${card.latency_excel_100_p95_ms.toFixed(0)}ms`,
@@ -497,7 +695,11 @@ async function extractGolden(dataDir: string, rfq: GoldenRfq): Promise<Extracted
   if (rfq.source_kind === "CSV" && rfq.csv_path) {
     return extractCsvBomFile(resolve(dataDir, rfq.csv_path));
   }
-  return extractWhatsAppLines(rfq.raw_message ?? rfq.lines.map((l) => l.raw_text).join("\n"));
+  const message = rfq.raw_message ?? rfq.lines.map((l) => l.raw_text).join("\n");
+  const channel = goldenEvalChannel(rfq);
+  if (channel === "voice_transcript") return extractVoiceTranscriptLines(message);
+  if (channel === "handwritten_photo") return extractHandwrittenPhotoLines(message);
+  return extractWhatsAppLines(message);
 }
 
 export function alignExtractedLines(
@@ -507,16 +709,22 @@ export function alignExtractedLines(
   const used = new Set<number>();
   const aligned = new Map<number, ExtractedLine>();
   const scorePair = (gold: string, got: string): number => {
-    const a = normalizeText(gold);
-    const b = normalizeText(got);
-    if (!a || !b) return 0;
-    if (a === b) return 1;
-    if (a.includes(b) || b.includes(a)) return 0.92;
-    const at = new Set(a.split(" ").filter(Boolean));
-    const bt = new Set(b.split(" ").filter(Boolean));
-    let inter = 0;
-    for (const t of at) if (bt.has(t)) inter += 1;
-    return inter / Math.max(at.size, bt.size, 1);
+    const forms = [
+      [normalizeText(gold), normalizeText(got)],
+      [normalizeText(prepareElectricalQuery(gold)), normalizeText(prepareElectricalQuery(got))],
+    ] as const;
+    let best = 0;
+    for (const [a, b] of forms) {
+      if (!a || !b) continue;
+      if (a === b) return 1;
+      if (a.includes(b) || b.includes(a)) best = Math.max(best, 0.92);
+      const at = new Set(a.split(" ").filter(Boolean));
+      const bt = new Set(b.split(" ").filter(Boolean));
+      let inter = 0;
+      for (const t of at) if (bt.has(t)) inter += 1;
+      best = Math.max(best, inter / Math.max(at.size, bt.size, 1));
+    }
+    return best;
   };
 
   for (const gold of goldLines) {
