@@ -1,4 +1,4 @@
-import { SANDBOX_DISTRIBUTOR_ID, SANDBOX_SLUG } from "@voltquote/schema";
+import { SANDBOX_DISTRIBUTOR_ID, SANDBOX_SLUG, type AuditEvent } from "@voltquote/schema";
 import { ApiError } from "../errors";
 import { loadSandboxCatalog } from "../sandbox-data";
 import {
@@ -11,6 +11,7 @@ import {
   withAppClient,
   writeWorkspaceSnapshot,
 } from "../store";
+import { MAX_STORED_AUDIT_EVENTS } from "../upload-limits";
 import { TENANT_B_ID } from "../types";
 import type { TenantContext } from "../tenant";
 import { publicActor } from "../tenant";
@@ -158,6 +159,45 @@ async function lookupInboundEventFromPostgres(
   });
 }
 
+export async function lookupEmailThreadByBuyerObra(
+  distributorId: string,
+  sender: string,
+  subjectKey: string,
+): Promise<InboundIdempotencyRecord | null> {
+  if (!postgresStoreEnabled() || !sender.trim() || !subjectKey.trim()) return null;
+  return withAppClient(distributorId, async (client) => {
+    const result = await client.query<{
+      provider_message_id: string;
+      rfq_id: string | null;
+      payload_jsonb: Record<string, unknown> | null;
+      sender_handle: string | null;
+      subject: string | null;
+      received_at: Date | string;
+      channel: string;
+      distributor_id: string;
+    }>(
+      `SELECT provider_message_id, rfq_id, payload_jsonb, sender_handle, subject, received_at, channel, distributor_id
+         FROM inbound_events
+        WHERE distributor_id = $1
+          AND channel = 'email'
+          AND lower(btrim(coalesce(sender_handle, ''))) = $2
+        ORDER BY received_at DESC`,
+      [distributorId, sender.trim().toLowerCase()],
+    );
+    for (const row of result.rows) {
+      const record = rowToRecord(row);
+      if (!record) continue;
+      const obra = (record.subject ?? "")
+        .replace(/^(?:(?:re|fw|fwd|rv|reenv[ií]o|reenviado)\s*:\s*)+/i, "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+      if (obra === subjectKey) return record;
+    }
+    return null;
+  });
+}
+
 async function insertInboundEvent(
   client: import("pg").PoolClient,
   record: InboundIdempotencyRecord,
@@ -193,8 +233,7 @@ async function insertInboundEvent(
   );
 }
 
-function writeMemoryRecord(record: InboundIdempotencyRecord): void {
-  const store = getStore(record.distributor_id);
+function writeMemoryRecord(store: ReturnType<typeof getStore>, record: InboundIdempotencyRecord): void {
   const body = { ...record };
   store.idempotency.set(inboundKey(record.channel, record.distributor_id, record.provider_message_id), {
     key: record.provider_message_id,
@@ -290,29 +329,45 @@ export async function lookupThreadRfq(
   return byMessageId.thread_rfq_id ?? byMessageId.rfq_id;
 }
 
-export async function recordInboundMessage(record: InboundIdempotencyRecord): Promise<void> {
-  await hydrateStore(record.distributor_id);
-  const current = getStore(record.distributor_id);
+function appendAuditToStore(store: ReturnType<typeof getStore>, event: AuditEvent): void {
+  store.audit.push(Object.freeze({ ...event, payload: { ...event.payload } }));
+  if (store.audit.length > MAX_STORED_AUDIT_EVENTS) {
+    store.audit.splice(0, store.audit.length - MAX_STORED_AUDIT_EVENTS);
+  }
+}
+
+export async function recordInboundMessage(
+  record: InboundIdempotencyRecord,
+  audits: AuditEvent[] = [],
+): Promise<void> {
+  let current = getStore(record.distributor_id);
+  if (current.revision === 0 && current.rfqs.size === 0 && current.idempotency.size === 0) {
+    await hydrateStore(record.distributor_id);
+    current = getStore(record.distributor_id);
+  }
   const next = cloneStore(current);
-  replaceStore(record.distributor_id, next);
-  writeMemoryRecord(record);
+  writeMemoryRecord(next, record);
+  for (const event of audits) appendAuditToStore(next, event);
 
   if (!postgresStoreEnabled()) {
-    await persistStore(record.distributor_id);
+    replaceStore(record.distributor_id, next);
+    try {
+      await persistStore(record.distributor_id);
+    } catch (error) {
+      replaceStore(record.distributor_id, current);
+      throw error;
+    }
     return;
   }
 
-  const pending = getStore(record.distributor_id);
-  const committed = cloneStore(pending);
-  committed.revision = current.revision + 1;
+  next.revision = current.revision + 1;
   try {
     await withAppClient(record.distributor_id, async (client) => {
       await insertInboundEvent(client, record);
-      await writeWorkspaceSnapshot(client, record.distributor_id, committed);
+      await writeWorkspaceSnapshot(client, record.distributor_id, next);
     });
-    replaceStore(record.distributor_id, committed);
+    replaceStore(record.distributor_id, next);
   } catch (error) {
-    await hydrateStore(record.distributor_id);
     throw error;
   }
 }

@@ -1,12 +1,14 @@
+import type { AuditEvent } from "@voltquote/schema";
 import { ApiError } from "../errors";
 import { createInboundRfq } from "../quote-service";
-import { appendAudit, getStore, hydrateStore, withDistributorStore } from "../store";
+import { getStore, hydrateStore, withDistributorStore } from "../store";
 import { newId } from "../ids";
-import { parseInboundEmailPayload, type ParsedInboundEmail } from "./email-parser";
+import { extractInboundBom, parseInboundEmailPayload, type ParsedInboundEmail } from "./email-parser";
 import { normalizeInboundEmailRfq } from "./email-intake";
 import {
   assertSenderAllowed,
   inboundTenantContext,
+  lookupEmailThreadByBuyerObra,
   lookupInboundByMessageId,
   lookupInboundMessage,
   lookupThreadRfq,
@@ -14,7 +16,7 @@ import {
   resolveInboundDistributor,
   type InboundIdempotencyRecord,
 } from "./idempotency";
-import { handleInboundEmail, type InboundAcceptResult } from "./intake";
+import type { InboundAcceptResult } from "./intake";
 import {
   getResendReceivingClient,
   type FetchedResendEmail,
@@ -157,7 +159,13 @@ async function findBuyerObraThread(
       };
     }
   }
-  return best ? { rfqId: best.rfqId, messageId: best.messageId } : null;
+  if (best) return { rfqId: best.rfqId, messageId: best.messageId };
+
+  const fromPg = await lookupEmailThreadByBuyerObra(distributorId, headers.sender, obra);
+  if (!fromPg) return null;
+  const messageId = normalizeRfcMessageId(fromPg.message_id) ?? normalizeRfcMessageId(fromPg.provider_message_id);
+  if (!messageId) return null;
+  return { rfqId: fromPg.thread_rfq_id ?? fromPg.rfq_id, messageId };
 }
 
 export async function resolveEmailThreadParent(
@@ -188,83 +196,28 @@ function headersFromParsed(email: ParsedInboundEmail): EmailThreadHeaders {
   };
 }
 
-function injectInReplyTo(payload: unknown, parentMessageId: string): unknown {
-  if (!payload || typeof payload !== "object") return payload;
-  const clone = structuredClone(payload) as Record<string, unknown>;
-  const header = { Name: "In-Reply-To", name: "In-Reply-To", Value: parentMessageId, value: parentMessageId };
-
-  if (Array.isArray(clone.Headers)) {
-    const headers = clone.Headers as Array<Record<string, unknown>>;
-    const existing = headers.find((entry) => String(entry.Name ?? entry.name ?? "").toLowerCase() === "in-reply-to");
-    if (existing) {
-      existing.Value = parentMessageId;
-      existing.value = parentMessageId;
-    } else {
-      headers.push(header);
-    }
-    clone.Headers = headers;
-    return clone;
-  }
-
-  const data =
-    clone.data && typeof clone.data === "object" && !Array.isArray(clone.data)
-      ? ({ ...(clone.data as Record<string, unknown>) } as Record<string, unknown>)
-      : clone;
-  const headers = data.headers;
-  if (Array.isArray(headers)) {
-    const list = headers as Array<Record<string, unknown>>;
-    const existing = list.find((entry) => String(entry.Name ?? entry.name ?? "").toLowerCase() === "in-reply-to");
-    if (existing) {
-      existing.Value = parentMessageId;
-      existing.value = parentMessageId;
-    } else {
-      list.push(header);
-    }
-    data.headers = list;
-  } else {
-    const record = headers && typeof headers === "object" ? { ...(headers as Record<string, string>) } : {};
-    record["In-Reply-To"] = parentMessageId;
-    data.headers = record;
-  }
-  if (data !== clone) clone.data = data;
-  return clone;
-}
-
-async function annotateAcceptedEmail(args: {
+async function revisionLinkedAudit(args: {
   distributorId: string;
-  providerMessageId: string;
+  rfqId: string;
+  threadRfqId: string;
   headers: EmailThreadHeaders;
-  result: InboundAcceptResult;
-}): Promise<void> {
-  const existing = await lookupInboundMessage("EMAIL", args.distributorId, args.providerMessageId);
-  if (!existing) return;
-  await recordInboundMessage({
-    ...existing,
-    message_id: args.headers.messageId,
-    sender: args.headers.sender,
-    subject: args.headers.subject,
-    references: args.headers.references,
-    in_reply_to: args.headers.inReplyTo ?? existing.in_reply_to,
-    thread_rfq_id: args.result.thread_rfq_id,
-  });
-  if (!args.result.duplicate && args.result.thread_rfq_id) {
-    const tenant = await inboundTenantContext(args.distributorId);
-    appendAudit({
-      id: newId(),
-      distributor_id: args.distributorId,
-      user_id: tenant.user.id,
-      actor_id: tenant.actor_id,
-      entity_type: "rfq",
-      entity_id: args.result.rfq_id,
-      action: "INBOUND_EMAIL_REVISION_LINKED",
-      payload: {
-        thread_rfq_id: args.result.thread_rfq_id,
-        message_id: args.headers.messageId,
-        in_reply_to: args.headers.inReplyTo,
-      },
-      created_at: new Date().toISOString(),
-    });
-  }
+}): Promise<AuditEvent> {
+  const tenant = await inboundTenantContext(args.distributorId);
+  return {
+    id: newId(),
+    distributor_id: args.distributorId,
+    user_id: tenant.user.id,
+    actor_id: tenant.actor_id,
+    entity_type: "rfq",
+    entity_id: args.rfqId,
+    action: "INBOUND_EMAIL_REVISION_LINKED",
+    payload: {
+      thread_rfq_id: args.threadRfqId,
+      message_id: args.headers.messageId,
+      in_reply_to: args.headers.inReplyTo,
+    },
+    created_at: new Date().toISOString(),
+  };
 }
 
 export async function handleThreadedInboundEmail(
@@ -289,16 +242,64 @@ export async function handleThreadedInboundEmail(
   }
 
   const parent = await resolveEmailThreadParent(distributorId, headers);
-  const nextPayload =
-    parent && !headers.inReplyTo ? injectInReplyTo(payload, parent.messageId) : payload;
-  const result = await handleInboundEmail(nextPayload, provider);
-  await annotateAcceptedEmail({
-    distributorId,
-    providerMessageId: email.messageId,
-    headers,
-    result,
+  const threadRfqId = parent?.rfqId ?? null;
+  const bom = await extractInboundBom(email);
+  const tenant = await inboundTenantContext(distributorId);
+  const workspace = await withDistributorStore(distributorId, () =>
+    createInboundRfq(
+      tenant,
+      {
+        pasted_text: bom.pasted_text || undefined,
+        files: bom.files,
+        title: headers.subject || "RFQ email",
+      },
+      `EMAIL:${email.messageId}`,
+      "EMAIL",
+    ),
+  );
+
+  const audits = threadRfqId
+    ? [
+        await revisionLinkedAudit({
+          distributorId,
+          rfqId: workspace.rfq.id,
+          threadRfqId,
+          headers,
+        }),
+      ]
+    : [];
+  await recordInboundMessage(
+    {
+      channel: "EMAIL",
+      distributor_id: distributorId,
+      provider_message_id: email.messageId,
+      message_id: headers.messageId,
+      rfq_id: workspace.rfq.id,
+      in_reply_to: headers.inReplyTo,
+      thread_rfq_id: threadRfqId,
+      sender: headers.sender,
+      subject: headers.subject,
+      references: headers.references,
+      created_at: Date.now(),
+    },
+    audits,
+  );
+
+  inboundLog("inbound_accepted", {
+    channel: "EMAIL",
+    distributor_id: distributorId,
+    duplicate: false,
+    line_count: workspace.rfq_lines.length,
   });
-  return result;
+
+  return {
+    ok: true,
+    channel: "EMAIL",
+    rfq_id: workspace.rfq.id,
+    duplicate: false,
+    thread_rfq_id: threadRfqId,
+    line_count: workspace.rfq_lines.length,
+  };
 }
 
 function firstAddress(value: string | string[] | { email?: string } | undefined): string {
@@ -368,37 +369,32 @@ async function createRfqFromFetchedEmail(args: {
     ),
   );
 
-  await recordInboundMessage({
-    channel: "EMAIL",
-    distributor_id: args.distributorId,
-    provider_message_id: args.event.email_id,
-    message_id: args.headers.messageId,
-    rfq_id: workspace.rfq.id,
-    in_reply_to: args.headers.inReplyTo,
-    thread_rfq_id: args.threadRfqId,
-    sender: args.headers.sender,
-    subject: args.headers.subject,
-    references: args.headers.references,
-    created_at: Date.now(),
-  });
-
-  if (args.threadRfqId) {
-    appendAudit({
-      id: newId(),
+  const audits = args.threadRfqId
+    ? [
+        await revisionLinkedAudit({
+          distributorId: args.distributorId,
+          rfqId: workspace.rfq.id,
+          threadRfqId: args.threadRfqId,
+          headers: args.headers,
+        }),
+      ]
+    : [];
+  await recordInboundMessage(
+    {
+      channel: "EMAIL",
       distributor_id: args.distributorId,
-      user_id: tenant.user.id,
-      actor_id: tenant.actor_id,
-      entity_type: "rfq",
-      entity_id: workspace.rfq.id,
-      action: "INBOUND_EMAIL_REVISION_LINKED",
-      payload: {
-        thread_rfq_id: args.threadRfqId,
-        message_id: args.headers.messageId,
-        in_reply_to: args.headers.inReplyTo,
-      },
-      created_at: new Date().toISOString(),
-    });
-  }
+      provider_message_id: args.event.email_id,
+      message_id: args.headers.messageId,
+      rfq_id: workspace.rfq.id,
+      in_reply_to: args.headers.inReplyTo,
+      thread_rfq_id: args.threadRfqId,
+      sender: args.headers.sender,
+      subject: args.headers.subject,
+      references: args.headers.references,
+      created_at: Date.now(),
+    },
+    audits,
+  );
 
   inboundLog("inbound_accepted", {
     channel: "EMAIL",
