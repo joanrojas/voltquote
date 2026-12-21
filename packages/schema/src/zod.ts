@@ -360,7 +360,11 @@ export const ChannelRouteSchema = z.object({
   id: z.string().min(1),
   distributor_id: z.string().min(1),
   channel: InboundChannelSchema,
-  address_or_phone_id: z.string().min(1),
+  address_or_phone_id: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((value) => value === value.toLowerCase(), "address_or_phone_id debe estar en minúsculas"),
   active: z.boolean(),
   created_at: isoDateTime,
   updated_at: isoDateTime,
@@ -370,7 +374,7 @@ export const InboundEventSchema = z.object({
   id: z.string().min(1),
   distributor_id: z.string().min(1),
   channel: InboundChannelSchema,
-  external_message_id: z.string().min(1),
+  external_message_id: z.string().trim().min(1),
   sender_handle: z.string().nullable(),
   subject: z.string().nullable(),
   payload_jsonb: z.record(z.unknown()),

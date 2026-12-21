@@ -481,4 +481,100 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
       query(`SELECT payload_jsonb->>'attempt' FROM inbound_events WHERE external_message_id = '<rollback@obra.mx>';`),
     ).toBe("1");
   });
+
+  it("rejects cross-tenant channel_routes collisions from case or whitespace variants", () => {
+    resetTestDatabase();
+    applyMigrations();
+
+    const tenantA = "00000000-0000-4000-8000-00000000000a";
+    const tenantB = "00000000-0000-4000-8000-00000000000b";
+    const email = "cotizaciones+norte@inbound.voltquote.mx";
+    const phoneId = "109876543210";
+
+    asAppLocal(
+      tenantA,
+      `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+       VALUES
+         ('${tenantA}', 'email', '${email}'),
+         ('${tenantA}', 'whatsapp', '${phoneId}');`,
+    );
+
+    for (const address of [email, "Cotizaciones+Norte@inbound.voltquote.mx", ` ${email} `, ` ${email}`]) {
+      expect(() =>
+        asAppLocal(
+          tenantB,
+          `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+           VALUES ('${tenantB}', 'email', '${address}');`,
+        ),
+      ).toThrow();
+    }
+
+    for (const address of [phoneId, ` ${phoneId} `, `${phoneId} `]) {
+      expect(() =>
+        asAppLocal(
+          tenantB,
+          `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+           VALUES ('${tenantB}', 'whatsapp', '${address}');`,
+        ),
+      ).toThrow();
+    }
+
+    expect(() =>
+      asAppLocal(
+        tenantA,
+        `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+         VALUES ('${tenantA}', 'email', ' <retry-ws@obra.mx> ', '{}'::jsonb);`,
+      ),
+    ).toThrow();
+
+    asAppLocal(
+      tenantA,
+      `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+       VALUES ('${tenantA}', 'whatsapp', 'wamid.CASE', '{}'::jsonb);`,
+    );
+    asAppLocal(
+      tenantA,
+      `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+       VALUES ('${tenantA}', 'whatsapp', 'wamid.case', '{}'::jsonb);`,
+    );
+
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM channel_routes;")).toBe("2");
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM channel_routes;")).toBe("0");
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM inbound_events;")).toBe("2");
+  });
+
+  it("denies inbound_events deletes and tenant reassignment under voltquote_app", () => {
+    resetTestDatabase();
+    applyMigrations();
+
+    const tenantA = "00000000-0000-4000-8000-00000000000a";
+    const tenantB = "00000000-0000-4000-8000-00000000000b";
+
+    asAppLocal(
+      tenantA,
+      `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+       VALUES ('${tenantA}', 'email', 'cotizaciones@inbound.voltquote.mx');
+       INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+       VALUES ('${tenantA}', 'email', '<keep@obra.mx>', '{}'::jsonb);`,
+    );
+
+    expect(() => asAppLocal(tenantA, "DELETE FROM inbound_events;")).toThrow();
+    expect(() =>
+      asAppLocal(
+        tenantA,
+        `UPDATE channel_routes SET distributor_id = '${tenantB}';`,
+      ),
+    ).toThrow();
+    expect(() =>
+      asAppLocal(
+        tenantA,
+        `UPDATE inbound_events SET distributor_id = '${tenantB}';`,
+      ),
+    ).toThrow();
+
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM channel_routes;")).toBe("1");
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM inbound_events;")).toBe("1");
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM channel_routes;")).toBe("0");
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM inbound_events;")).toBe("0");
+  });
 });

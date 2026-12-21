@@ -10,14 +10,19 @@ CREATE TABLE channel_routes (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   distributor_id UUID NOT NULL,
   channel TEXT NOT NULL CHECK (channel IN ('email', 'whatsapp')),
-  address_or_phone_id TEXT NOT NULL CHECK (char_length(btrim(address_or_phone_id)) > 0),
+  -- Canonical form: trimmed + lowercased so email aliases and WhatsApp
+  -- phone_number_ids cannot collide across tenants via case or whitespace.
+  address_or_phone_id TEXT NOT NULL CHECK (
+    address_or_phone_id = lower(btrim(address_or_phone_id))
+    AND char_length(address_or_phone_id) > 0
+  ),
   active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE UNIQUE INDEX channel_routes_channel_address_uidx
-  ON channel_routes (channel, address_or_phone_id);
+  ON channel_routes (channel, lower(btrim(address_or_phone_id)));
 
 CREATE INDEX channel_routes_tenant_active_idx
   ON channel_routes (distributor_id, channel, active);
@@ -27,7 +32,11 @@ CREATE TABLE inbound_events (
   distributor_id UUID NOT NULL,
   channel TEXT NOT NULL CHECK (channel IN ('email', 'whatsapp')),
   -- Message-ID (email) or WhatsApp wamid. BACKLOG names this provider_message_id.
-  external_message_id TEXT NOT NULL CHECK (char_length(btrim(external_message_id)) > 0),
+  -- Trimmed, but case-sensitive so WhatsApp wamids stay intact.
+  external_message_id TEXT NOT NULL CHECK (
+    external_message_id = btrim(external_message_id)
+    AND char_length(external_message_id) > 0
+  ),
   sender_handle TEXT,
   subject TEXT,
   payload_jsonb JSONB NOT NULL DEFAULT '{}'::jsonb,

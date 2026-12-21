@@ -292,5 +292,23 @@ describe("canonical Zod validators", () => {
       error_message: null,
     });
     expect(event.external_message_id).toBe("<rfq-1@contractor.mx>");
+    expect(() =>
+      ChannelRouteSchema.parse({
+        ...route,
+        address_or_phone_id: "   ",
+      }),
+    ).toThrow();
+    expect(() =>
+      ChannelRouteSchema.parse({
+        ...route,
+        address_or_phone_id: "ABC123",
+      }),
+    ).toThrow();
+    expect(
+      InboundEventSchema.parse({
+        ...event,
+        external_message_id: "  wamid.CASE  ",
+      }).external_message_id,
+    ).toBe("wamid.CASE");
   });
 });
