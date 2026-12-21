@@ -89,6 +89,7 @@ export interface WorkspaceQuoteLine extends Omit<QuoteLine, "candidate_alternati
   equivalence_type: EquivalenceType | null;
   mount_compatible: boolean | null;
   compatibility_notes: string | null;
+  nom_disclaimer_required: boolean;
   lock_reason: string | null;
   line_subtotal: number;
   mount_warning: string | null;

@@ -16,6 +16,12 @@ import { IVA_RATE, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { decodeCsvText, extractCsvBom, extractExcelBom, extractWhatsAppLines } from "@voltquote/ai-matching";
 import { canSendQuote, DiscountCeilingError, assertDiscountWithinCeiling, discountCeilingPct } from "@voltquote/pricing";
 import { evaluateApprovalGates, gatesAreClear } from "./approval-gates";
+import {
+  applyEffectiveTrafficLight,
+  brandsDiffer,
+  normalizeBrandKey,
+  requiresNomDisclaimer,
+} from "./exception-review";
 import { ApiError } from "./errors";
 import { goldenLineId, goldenQuoteId, goldenRfqId, newId } from "./ids";
 import { pesosToCentavos } from "./money";
@@ -37,14 +43,22 @@ import {
   appendAudit,
   boundIdempotencyRecords,
   boundStoredQuotes,
+  cloneStore,
+  emptyStore,
   getStore,
   hydrateStore,
   idempotencyKey,
   listAudit,
   nextFolio,
   persistStore,
+  postgresStoreEnabled,
+  readLostSaleEvents,
+  readWorkspaceSnapshot,
+  replaceStore,
+  withSeedLock,
+  writeWorkspaceSnapshot,
 } from "./store";
-import { assertUploadBuffersWithinCap } from "./upload-limits";
+import { assertSupportedRfqUploadName, assertUploadBuffersWithinCap } from "./upload-limits";
 import type { TenantContext } from "./tenant";
 import type {
   AppUser,
@@ -106,19 +120,71 @@ function allowedUomsForSku(sku: { selling_uom: string; base_uom?: string } | nul
   return [...set];
 }
 
-export function detectMountWarning(raw: string): string | null {
+export function detectRequestedBusbarFamilies(raw: string): string[] {
   const text = raw.toUpperCase();
   const families: string[] = [];
   if (/\bQO\b/.test(text) || /SQUARE\s*D/.test(text) || /\bQOD\b/.test(text)) families.push("QO");
   if (/\bQP\b/.test(text) || (/\bSIEMENS\b/.test(text) && /\b(QP|PASTILLA|INT)/.test(text))) families.push("QP");
   if (/\bSH200\b/.test(text) || (/\bABB\b/.test(text) && /\b(PASTILLA|BREAKER|INT)/.test(text))) families.push("DIN");
   if (/\bBR\b/.test(text) && /\bEATON\b/.test(text)) families.push("BR");
-  const unique = [...new Set(families)];
+  return [...new Set(families)];
+}
+
+export function detectMountWarning(raw: string): string | null {
+  const unique = detectRequestedBusbarFamilies(raw);
   if (unique.includes("QO") && unique.includes("QP")) return "Incompatibilidad de montaje: QO ≠ QP";
   if (unique.includes("QO") && unique.includes("DIN")) return "Incompatibilidad de montaje: QO ≠ SH200";
   if (unique.includes("QO") && unique.includes("BR")) return "Incompatibilidad de montaje: QO ≠ BR";
   if (unique.length >= 2) return `Incompatibilidad de montaje: ${unique.join(" ≠ ")}`;
   return null;
+}
+
+function requestedBusbarFamily(
+  raw: string,
+  currentFamily?: string | null,
+  originalFamily?: string | null,
+): string | null {
+  if (currentFamily) return currentFamily;
+  if (originalFamily) return originalFamily;
+  const families = detectRequestedBusbarFamilies(raw);
+  if (families.includes("QO")) return "QO";
+  return families[0] ?? null;
+}
+
+function assertMountCompatibleTarget(
+  catalog: SandboxCatalog,
+  current: WorkspaceQuoteLine,
+  rfqRaw: string,
+  nextSku: string,
+): void {
+  const target = catalog.skuById.get(nextSku);
+  if (!target || target.category !== "breaker" || !target.structured_specs.busbar_family) return;
+  const original = current.ai_original_sku_id ? catalog.skuById.get(current.ai_original_sku_id) : null;
+  const requested = requestedBusbarFamily(
+    `${current.raw_text} ${rfqRaw}`,
+    current.sku?.busbar_family,
+    original?.structured_specs.busbar_family,
+  );
+  if (requested && requested !== target.structured_specs.busbar_family) {
+    throw new ApiError(
+      422,
+      "MOUNT_INCOMPATIBLE",
+      "Montaje físico incompatible (p. ej. Siemens QP no entra en tablero Square D QO)",
+    );
+  }
+}
+
+function nomDisclaimerRequired(args: {
+  matchType: MatchType;
+  raw: string;
+  selectedBrand?: string | null;
+  originalBrand?: string | null;
+}): boolean {
+  if (args.matchType === "EQUIVALENT") return true;
+  if (args.matchType !== "MANUAL") return false;
+  if (brandsDiffer(args.originalBrand, args.selectedBrand)) return true;
+  const requested = normalizeBrandKey(args.raw);
+  return brandsDiffer(requested, args.selectedBrand);
 }
 
 function enrichCandidates(
@@ -285,6 +351,7 @@ function unmatchedLine(args: {
     equivalence_type: null,
     mount_compatible: null,
     compatibility_notes: null,
+    nom_disclaimer_required: false,
     lock_reason: "SKU no identificado",
     line_subtotal: 0,
     mount_warning: detectMountWarning(args.rfqLine.raw_text),
@@ -319,7 +386,7 @@ function priceRfqLine(args: {
       requested_qty: args.requested_qty,
       requested_uom: args.requested_uom,
     });
-    return { ...line, ...args.preserve, id: args.preserve?.id ?? line.id };
+    return applyEffectiveTrafficLight({ ...line, ...args.preserve, id: args.preserve?.id ?? line.id });
   }
 
   const sku = catalog.skuById.get(skuId);
@@ -355,7 +422,7 @@ function priceRfqLine(args: {
   const eq = findEquivalentMeta(catalog, null, skuId);
   const preserve = args.preserve ?? {};
 
-  return {
+  const pricedLine: WorkspaceQuoteLine = {
     id: preserve.id ?? newId(),
     quote_id: args.quoteId,
     rfq_line_id: rfqLine.id,
@@ -402,13 +469,32 @@ function priceRfqLine(args: {
     sku: skuView(catalog, skuId),
     equivalence_type: args.match_type === "EQUIVALENT" ? eq.equivalence_type : null,
     mount_compatible: args.match_type === "EQUIVALENT" ? eq.mount_compatible : null,
-    compatibility_notes: args.match_type === "EQUIVALENT" ? eq.compatibility_notes : null,
+    compatibility_notes:
+      args.match_type === "EQUIVALENT"
+        ? eq.compatibility_notes
+        : nomDisclaimerRequired({
+              matchType: args.match_type ?? "EXACT",
+              raw: rfqLine.raw_text,
+              selectedBrand: sku.canonical_brand,
+              originalBrand: catalog.skuById.get(args.ai_original_sku_id ?? preserve.ai_original_sku_id ?? "")
+                ?.canonical_brand,
+            })
+          ? "Cambio de marca — no garantiza NOM-001-SEDE / UVIE"
+          : null,
+    nom_disclaimer_required: nomDisclaimerRequired({
+      matchType: args.match_type ?? "EXACT",
+      raw: rfqLine.raw_text,
+      selectedBrand: sku.canonical_brand,
+      originalBrand: catalog.skuById.get(args.ai_original_sku_id ?? preserve.ai_original_sku_id ?? "")
+        ?.canonical_brand,
+    }),
     lock_reason: priced.lock_reason,
     line_subtotal: priced.line_subtotal,
     mount_warning: detectMountWarning(rfqLine.raw_text),
     discount_ceiling_pct: discountCeilingPct(customer, sku.brand_raw),
     allowed_uoms: allowedUomsForSku(sku),
   };
+  return applyEffectiveTrafficLight(pricedLine);
 }
 
 function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
@@ -650,6 +736,7 @@ async function persistNewRfq(args: {
   rfq_id?: string;
   quote_id?: string;
   folio?: string;
+  persist?: boolean;
 }): Promise<StoredRfq> {
   const rfqId = args.rfq_id ?? (args.golden_rfq_id ? goldenRfqId(args.golden_rfq_id) : newId());
   const quoteId = args.quote_id ?? (args.golden_rfq_id ? goldenQuoteId(args.golden_rfq_id) : newId());
@@ -709,16 +796,17 @@ async function persistNewRfq(args: {
   getStore(args.tenant.distributor_id).rfqs.set(rfqId, stored);
   if (args.golden_rfq_id) getStore(args.tenant.distributor_id).goldenIndex.set(args.golden_rfq_id, rfqId);
   boundStoredQuotes(args.tenant.distributor_id);
-  await persistStore(args.tenant.distributor_id);
+  if (args.persist !== false) await persistStore(args.tenant.distributor_id);
   return stored;
 }
 
-export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
-  await hydrateStore(tenant.distributor_id);
-  await ensureSeededCustomers(tenant);
-  if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return;
+async function seedInboxInMemory(tenant: TenantContext): Promise<boolean> {
+  await ensureSeededCustomers(tenant, { persist: false, hydrate: false });
+  if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) {
+    return getStore(tenant.distributor_id).customersSeeded;
+  }
   const store = getStore(tenant.distributor_id);
-  if (store.seeded && store.rfqs.size > 0) return;
+  if (store.seeded && store.rfqs.size > 0) return false;
   const catalog = await loadSandboxCatalog();
   const customer = catalog.customerByErpId.get("CLI-0482")!;
   let folioIndex = 0;
@@ -758,11 +846,56 @@ export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
       rfq_id: deterministicId,
       quote_id: goldenQuoteId(golden.id),
       folio: `COT-2026-${String(folioIndex).padStart(4, "0")}`,
+      persist: false,
     });
   }
   store.folioSeq = Math.max(store.folioSeq, catalog.goldens.length + 1);
   store.seeded = true;
-  await persistStore(tenant.distributor_id);
+  return true;
+}
+
+async function seedInboxWithPostgresLock(tenant: TenantContext): Promise<void> {
+  const distributorId = tenant.distributor_id;
+  await withSeedLock(distributorId, async (client) => {
+    const snapshot = (await readWorkspaceSnapshot(client, distributorId)) ?? emptyStore();
+    replaceStore(distributorId, snapshot);
+    const store = getStore(distributorId);
+    if (
+      tenant.distributor_id === SANDBOX_DISTRIBUTOR_ID
+        ? store.seeded && store.rfqs.size > 0 && store.customersSeeded
+        : store.customersSeeded
+    ) {
+      return;
+    }
+    const changed = await seedInboxInMemory(tenant);
+    if (!changed && snapshot.revision === store.revision) return;
+    const next = cloneStore(store);
+    next.revision = store.revision + 1;
+    await writeWorkspaceSnapshot(client, distributorId, next);
+    store.revision = next.revision;
+  });
+  getStore(distributorId).lostSaleEvents = await readLostSaleEvents(distributorId);
+}
+
+export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
+  if (postgresStoreEnabled()) {
+    await seedInboxWithPostgresLock(tenant);
+    return;
+  }
+  await hydrateStore(tenant.distributor_id);
+  const store = getStore(tenant.distributor_id);
+  const alreadySeeded =
+    tenant.distributor_id === SANDBOX_DISTRIBUTOR_ID
+      ? store.seeded && store.rfqs.size > 0 && store.customersSeeded
+      : true;
+  if (alreadySeeded) {
+    if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) {
+      await ensureSeededCustomers(tenant, { persist: false, hydrate: false });
+    }
+    return;
+  }
+  const changed = await seedInboxInMemory(tenant);
+  if (changed) await persistStore(tenant.distributor_id);
 }
 
 export async function listRfqs(
@@ -780,6 +913,7 @@ export async function listRfqs(
   const catalog = await loadSandboxCatalog();
   const items: RfqListItem[] = [];
   for (const stored of getStore(tenant.distributor_id).rfqs.values()) {
+    stored.quote_lines.forEach((line) => applyEffectiveTrafficLight(line));
     if (stored.rfq.distributor_id !== tenant.distributor_id) continue;
     if (query.status && stored.rfq.status !== query.status) continue;
     if (query.quote_status && stored.quote.status !== query.quote_status) continue;
@@ -818,6 +952,7 @@ export async function listRfqs(
 export async function getWorkspace(tenant: TenantContext, rfqId: string): Promise<RfqWorkspaceResponse> {
   await ensureSeededInbox(tenant);
   const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
+  stored.quote_lines.forEach((line) => applyEffectiveTrafficLight(line));
   const catalog = await loadSandboxCatalog();
   const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
   const gates = evaluateApprovalGates(stored.quote, stored.quote_lines, catalog.distributor, tenant.user);
@@ -1030,6 +1165,9 @@ async function persistExtractedRfq(args: {
     throw new ApiError(400, "VALIDATION_ERROR", "El texto pegado excede el límite permitido");
   }
   assertUploadBuffersWithinCap(files);
+  for (const file of files) {
+    assertSupportedRfqUploadName(file.name);
+  }
 
   let extracted: Array<{
     line_number: number;
@@ -1041,13 +1179,12 @@ async function persistExtractedRfq(args: {
   let preview: SourcePreview = { kind: "TEXT", text: args.input.pasted_text ?? "" };
   const source_files: Rfq["source_files"] = files.map((f) => ({ name: f.name, mime: f.mime }));
 
-  const excel = files.find((f) => /\.(xlsx|xls)$/i.test(f.name));
+  const excel = files.find((f) => /\.xlsx$/i.test(f.name));
   const csv = files.find((f) => /\.csv$/i.test(f.name));
   if (excel) {
     const dir = mkdtempSync(join(tmpdir(), "vq-"));
     try {
-      const extension = /\.xls$/i.test(excel.name) && !/\.xlsx$/i.test(excel.name) ? ".xls" : ".xlsx";
-      const path = resolveInside(dir, `upload${extension}`);
+      const path = resolveInside(dir, "upload.xlsx");
       writeFileSync(path, excel.buffer);
       try {
         extracted = await extractExcelBom(path);
@@ -1078,16 +1215,7 @@ async function persistExtractedRfq(args: {
     extracted = extractWhatsAppLines(args.input.pasted_text);
     preview = { kind: "TEXT", text: args.input.pasted_text };
   } else if (files.length > 0) {
-    extracted = [
-      {
-        line_number: 1,
-        raw_text: `Documento ${files[0]!.name} — pegar partidas o cargar Excel/CSV para extracción`,
-        source_ref: { file: files[0]!.name },
-        parsed_qty: 1,
-        parsed_uom: "PZA",
-      },
-    ];
-    preview = { kind: "DOCUMENT", file_name: files[0]!.name, text: extracted[0]!.raw_text };
+    throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Por ahora aceptamos Excel .xlsx, CSV o texto pegado");
   } else {
     throw new ApiError(400, "VALIDATION_ERROR", "Envía texto pegado, CSV, Excel o un Golden RFQ");
   }
@@ -1171,9 +1299,16 @@ function supervisorFromPin(
   tenant: TenantContext,
 ): AppUser {
   const key = pinAttemptKey(tenant.distributor_id, tenant.actor_id);
-  assertPinAttemptAllowed(key);
   const expected = process.env.VOLTQUOTE_SUPERVISOR_PIN?.trim();
-  if (!expected || !pinsMatch(pin, expected)) {
+  if (!expected) {
+    throw new ApiError(
+      503,
+      "PIN_NOT_CONFIGURED",
+      "El PIN de supervisor no está configurado en este entorno",
+    );
+  }
+  assertPinAttemptAllowed(key);
+  if (!pinsMatch(pin, expected)) {
     recordPinFailure(key);
     assertPinAttemptAllowed(key);
     throw new ApiError(403, "MARGIN_OVERRIDE_UNAUTHORIZED", "PIN de supervisor inválido");
@@ -1245,19 +1380,8 @@ export async function patchQuoteLine(
         : "MANUAL"
       : current.match_type);
 
-  if (nextSku && current.sku?.busbar_family) {
-    const target = catalog.skuById.get(nextSku);
-    if (
-      target?.category === "breaker" &&
-      target.structured_specs.busbar_family &&
-      current.sku.busbar_family !== target.structured_specs.busbar_family
-    ) {
-      throw new ApiError(
-        422,
-        "MOUNT_INCOMPATIBLE",
-        "Montaje físico incompatible (p. ej. Siemens QP no entra en tablero Square D QO)",
-      );
-    }
+  if (nextSku) {
+    assertMountCompatibleTarget(catalog, current, rfqLine.raw_text, nextSku);
   }
 
   const requested_qty = body.requested_qty ?? body.quoted_qty ?? current.requested_qty;
@@ -1307,8 +1431,8 @@ export async function patchQuoteLine(
     });
   }
   if (body.confirm_equivalent_nom_disclaimer) {
-    if (updated.match_type !== "EQUIVALENT") {
-      throw new ApiError(400, "VALIDATION_ERROR", "La línea no es un equivalente");
+    if (!requiresNomDisclaimer(updated)) {
+      throw new ApiError(400, "VALIDATION_ERROR", "La línea no requiere el aviso NOM-001-SEDE");
     }
     updated.equivalent_confirmed_by_user_id = tenant.user.id;
     audit(tenant, "CONFIRM_EQUIVALENT", updated.id, {
@@ -1350,6 +1474,7 @@ export async function patchQuoteLine(
     updated.equivalent_confirmed_by_user_id = null;
   }
 
+  applyEffectiveTrafficLight(updated);
   stored.quote_lines[idx] = updated;
   bumpVersion(stored);
   recomputeQuote(stored, catalog);
@@ -1373,10 +1498,18 @@ export async function bulkApproveGreen(tenant: TenantContext, rfqId: string, exp
   assertVersion(stored, expectedVersion);
   const approved: string[] = [];
   for (const line of stored.quote_lines) {
-    if (line.traffic_light === "GREEN" && isLiveLine(line)) {
+    applyEffectiveTrafficLight(line);
+    if (line.traffic_light === "GREEN" && isLiveLine(line) && !line.green_confirmed_by_user_id) {
       line.green_confirmed_by_user_id = tenant.user.id;
       approved.push(line.id);
     }
+  }
+  if (approved.length === 0) {
+    throw new ApiError(
+      422,
+      "NO_GREEN_LINES",
+      "No hay líneas verdes pendientes de aprobar. Resuelve las excepciones o marca Por Cotizar.",
+    );
   }
   bumpVersion(stored);
   audit(tenant, "BULK_APPROVE_GREEN", stored.quote.id, { line_ids: approved, count: approved.length });
@@ -1412,7 +1545,7 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
       ai_original_sku_id: line.ai_original_sku_id,
       preserve: line,
     });
-  });
+  }).map((line) => applyEffectiveTrafficLight(line));
   bumpVersion(stored);
   recomputeQuote(stored, catalog);
   audit(tenant, "REPRICE_QUOTE", stored.quote.id, { version: stored.quote.version });

@@ -93,6 +93,7 @@ function line(overrides: Partial<WorkspaceQuoteLine> = {}): WorkspaceQuoteLine {
     equivalence_type: null,
     mount_compatible: null,
     compatibility_notes: null,
+    nom_disclaimer_required: false,
     lock_reason: null,
     line_subtotal: 10,
     mount_warning: null,
@@ -161,6 +162,37 @@ describe("evaluateApprovalGates", () => {
       user,
     );
     expect(gates.find((g) => g.code === "UNCONFIRMED_EQUIVALENT")?.blocked).toBe(true);
+  });
+
+  it("blocks cross-brand MANUAL swaps until the NOM-001-SEDE disclaimer is confirmed", () => {
+    const blocked = evaluateApprovalGates(
+      quote(),
+      [
+        line({
+          traffic_light: "YELLOW",
+          match_type: "MANUAL",
+          nom_disclaimer_required: true,
+        }),
+      ],
+      distributor,
+      user,
+    );
+    expect(blocked.find((g) => g.code === "UNCONFIRMED_EQUIVALENT")?.blocked).toBe(true);
+
+    const cleared = evaluateApprovalGates(
+      quote(),
+      [
+        line({
+          traffic_light: "GREEN",
+          match_type: "MANUAL",
+          nom_disclaimer_required: true,
+          equivalent_confirmed_by_user_id: "rep",
+        }),
+      ],
+      distributor,
+      user,
+    );
+    expect(cleared.find((g) => g.code === "UNCONFIRMED_EQUIVALENT")?.blocked).toBe(false);
   });
 
   it("blocks stale copper without confirmation", () => {

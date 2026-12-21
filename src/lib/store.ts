@@ -57,7 +57,7 @@ export function withDistributorStore<T>(distributorId: string, fn: () => T): T {
   return distributorAls.run(distributorId, fn);
 }
 
-function emptyStore(): MemoryStore {
+export function emptyStore(): MemoryStore {
   return {
     rfqs: new Map(),
     customers: new Map(),
@@ -143,16 +143,86 @@ function postgresEnabled(): boolean {
   return postgresStoreEnabled();
 }
 
+const STORE_CONNECT_MESSAGE =
+  "No pudimos conectar con la base de datos; reintenta en unos segundos";
+
+type PgPool = import("pg").Pool;
+type PgPoolClient = import("pg").PoolClient;
+
+const globalPg = globalThis as typeof globalThis & {
+  __voltquotePgPool?: PgPool;
+  __voltquotePgPoolUrl?: string;
+};
+
+function sslConfigForUrl(url: string): { rejectUnauthorized: boolean } | undefined {
+  try {
+    const parsed = new URL(url);
+    const sslmode = (parsed.searchParams.get("sslmode") ?? process.env.PGSSLMODE ?? "").toLowerCase();
+    if (sslmode === "disable") return undefined;
+    const hosted =
+      /supabase\.co|neon\.tech|amazonaws\.com|pooler\.supabase\.com/i.test(parsed.hostname) ||
+      sslmode === "require" ||
+      sslmode === "verify-ca" ||
+      sslmode === "verify-full" ||
+      sslmode === "prefer";
+    if (!hosted) return undefined;
+    return { rejectUnauthorized: sslmode === "verify-full" || sslmode === "verify-ca" };
+  } catch {
+    if ((process.env.PGSSLMODE ?? "").toLowerCase() === "require") {
+      return { rejectUnauthorized: false };
+    }
+    return undefined;
+  }
+}
+
+async function getPool(): Promise<PgPool> {
+  const url = process.env.DATABASE_URL?.trim();
+  if (!url) throw new ApiError(503, "STORE_UNAVAILABLE", STORE_CONNECT_MESSAGE);
+  if (globalPg.__voltquotePgPool && globalPg.__voltquotePgPoolUrl === url) {
+    return globalPg.__voltquotePgPool;
+  }
+  if (globalPg.__voltquotePgPool) {
+    await globalPg.__voltquotePgPool.end().catch(() => undefined);
+    globalPg.__voltquotePgPool = undefined;
+    globalPg.__voltquotePgPoolUrl = undefined;
+  }
+  const { default: pg } = await import("pg");
+  const pool = new pg.Pool({
+    connectionString: url,
+    max: 2,
+    connectionTimeoutMillis: 8_000,
+    idleTimeoutMillis: 10_000,
+    ssl: sslConfigForUrl(url),
+    options: "-c statement_timeout=15000",
+  });
+  pool.on("error", () => {
+    // Idle client errors must not crash the process or leak connection details.
+  });
+  globalPg.__voltquotePgPool = pool;
+  globalPg.__voltquotePgPoolUrl = url;
+  return pool;
+}
+
+export async function resetPostgresPool(): Promise<void> {
+  const pool = globalPg.__voltquotePgPool;
+  globalPg.__voltquotePgPool = undefined;
+  globalPg.__voltquotePgPoolUrl = undefined;
+  if (pool) await pool.end().catch(() => undefined);
+}
+
+function translateStoreError(error: unknown): never {
+  if (error instanceof ApiError) throw error;
+  throw new ApiError(503, "STORE_UNAVAILABLE", STORE_CONNECT_MESSAGE);
+}
+
 export async function withAppClient<T>(
   distributorId: string,
-  fn: (client: import("pg").PoolClient) => Promise<T>,
+  fn: (client: PgPoolClient) => Promise<T>,
 ): Promise<T> {
-  const url = process.env.DATABASE_URL?.trim();
-  if (!url) throw new ApiError(500, "STORE_UNAVAILABLE", "DATABASE_URL no está configurado");
-  const { default: pg } = await import("pg");
-  const pool = new pg.Pool({ connectionString: url, max: 4 });
-  const client = await pool.connect();
+  const pool = await getPool();
+  let client: PgPoolClient | undefined;
   try {
+    client = await pool.connect();
     await client.query("BEGIN");
     await client.query("SET LOCAL ROLE voltquote_app");
     await client.query("SELECT set_config('app.distributor_id', $1, true)", [distributorId]);
@@ -160,53 +230,76 @@ export async function withAppClient<T>(
     await client.query("COMMIT");
     return result;
   } catch (error) {
-    try {
-      await client.query("ROLLBACK");
-    } catch {
-      // ignore rollback failure after the original error
+    if (client) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        // ignore rollback failure after the original error
+      }
     }
-    if (error instanceof ApiError) throw error;
-    throw new ApiError(
-      500,
-      "STORE_PG_FAILED",
-      error instanceof Error ? error.message : "Fallo de persistencia Postgres",
-    );
+    translateStoreError(error);
   } finally {
-    client.release();
-    await pool.end();
+    client?.release();
   }
+  throw new ApiError(503, "STORE_UNAVAILABLE", STORE_CONNECT_MESSAGE);
+}
+
+export async function withSeedLock<T>(
+  distributorId: string,
+  fn: (client: PgPoolClient) => Promise<T>,
+): Promise<T> {
+  return withAppClient(distributorId, async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`voltquote-seed:${distributorId}`]);
+    return fn(client);
+  });
+}
+
+export async function readWorkspaceSnapshot(
+  client: PgPoolClient,
+  distributorId: string,
+): Promise<MemoryStore | null> {
+  const result = await client.query<{ payload: SerializedStore }>(
+    "SELECT payload FROM workspace_snapshot WHERE distributor_id = $1 AND snapshot_key = 'default' FOR UPDATE",
+    [distributorId],
+  );
+  const payload = result.rows[0]?.payload;
+  return payload ? deserialize(payload) : null;
+}
+
+export async function writeWorkspaceSnapshot(
+  client: PgPoolClient,
+  distributorId: string,
+  store: MemoryStore,
+): Promise<void> {
+  const current = await client.query<{ payload: SerializedStore }>(
+    "SELECT payload FROM workspace_snapshot WHERE distributor_id = $1 AND snapshot_key = 'default' FOR UPDATE",
+    [distributorId],
+  );
+  const existing = current.rows[0]?.payload;
+  if (existing && (existing.revision ?? 0) !== store.revision - 1) {
+    throw new ApiError(409, "STALE_STORE_REVISION", "El workspace cambió en otra solicitud; recarga");
+  }
+  await client.query(
+    `INSERT INTO workspace_snapshot (distributor_id, snapshot_key, payload, updated_at)
+     VALUES ($1, 'default', $2::jsonb, NOW())
+     ON CONFLICT (distributor_id, snapshot_key)
+     DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
+    [distributorId, JSON.stringify(serialize(store))],
+  );
 }
 
 async function readPostgresStore(distributorId: string): Promise<MemoryStore | null> {
   if (!postgresEnabled()) return null;
   return withAppClient(distributorId, async (client) => {
-    const result = await client.query<{ payload: SerializedStore }>(
-      "SELECT payload FROM workspace_snapshot WHERE distributor_id = $1 AND snapshot_key = 'default' FOR UPDATE",
-      [distributorId],
-    );
-    const payload = result.rows[0]?.payload;
-    return payload ? deserialize(payload) : emptyStore();
+    const snapshot = await readWorkspaceSnapshot(client, distributorId);
+    return snapshot ?? emptyStore();
   });
 }
 
 async function writePostgresStore(distributorId: string, store: MemoryStore): Promise<void> {
   if (!postgresEnabled()) return;
   await withAppClient(distributorId, async (client) => {
-    const current = await client.query<{ payload: SerializedStore }>(
-      "SELECT payload FROM workspace_snapshot WHERE distributor_id = $1 AND snapshot_key = 'default' FOR UPDATE",
-      [distributorId],
-    );
-    const existing = current.rows[0]?.payload;
-    if (existing && (existing.revision ?? 0) !== store.revision - 1) {
-      throw new ApiError(409, "STALE_STORE_REVISION", "El workspace cambió en otra solicitud; recarga");
-    }
-    await client.query(
-      `INSERT INTO workspace_snapshot (distributor_id, snapshot_key, payload, updated_at)
-       VALUES ($1, 'default', $2::jsonb, NOW())
-       ON CONFLICT (distributor_id, snapshot_key)
-       DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
-      [distributorId, JSON.stringify(serialize(store))],
-    );
+    await writeWorkspaceSnapshot(client, distributorId, store);
   });
 }
 
@@ -238,12 +331,14 @@ export async function hydrateStore(distributorId?: string): Promise<MemoryStore>
 export async function persistStore(distributorId?: string): Promise<void> {
   const id = activeDistributorId(distributorId);
   const store = getStore(id);
-  store.revision += 1;
+  const next = cloneStore(store);
+  next.revision = store.revision + 1;
   if (postgresEnabled()) {
-    await writePostgresStore(id, store);
-    return;
+    await writePostgresStore(id, next);
+  } else {
+    writeFileStore(id, next);
   }
-  writeFileStore(id, store);
+  store.revision = next.revision;
 }
 
 export function cloneStore(store: MemoryStore): MemoryStore {

@@ -1,4 +1,5 @@
 import type { Distributor, Quote } from "@voltquote/schema";
+import { requiresNomDisclaimer } from "./exception-review";
 import type { AppUser, ApprovalGateResult, WorkspaceQuoteLine } from "./types";
 
 function activeLines(lines: WorkspaceQuoteLine[]): WorkspaceQuoteLine[] {
@@ -31,7 +32,7 @@ export function evaluateApprovalGates(
     .filter((line) => line.flags.includes("UOM_CONVERTED") && !line.uom_confirmed_by_user_id)
     .map((line) => line.id);
   const eqIds = live
-    .filter((line) => line.match_type === "EQUIVALENT" && !line.equivalent_confirmed_by_user_id)
+    .filter((line) => requiresNomDisclaimer(line) && !line.equivalent_confirmed_by_user_id)
     .map((line) => line.id);
   const copperIds = live
     .filter(
@@ -81,7 +82,7 @@ export function evaluateApprovalGates(
       blocked: eqIds.length > 0,
       message:
         eqIds.length > 0
-          ? `${eqIds.length} equivalente(s) sin confirmar el aviso NOM-001-SEDE`
+          ? `${eqIds.length} equivalente(s) o cambio(s) de marca sin confirmar el aviso NOM-001-SEDE`
           : "Equivalentes confirmados",
       line_ids: eqIds,
     },

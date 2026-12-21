@@ -4,8 +4,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { api, newIdempotencyKey } from "@/lib/api-client";
+import { inboxItemHasExceptions } from "@/lib/exception-review";
 import { copperTtlLabel, formatMxn } from "@/lib/money";
 import type { CustomerView, RfqListItem, RfqWorkspaceResponse } from "@/lib/types";
+import { CLIENT_UPLOAD_GUARD_BYTES, UNSUPPORTED_RFQ_UPLOAD_MESSAGE } from "@/lib/upload-limits";
 
 interface GoldenItem {
   id: string;
@@ -16,7 +18,7 @@ interface GoldenItem {
 }
 
 const STATUS_FILTERS = [
-  ["", "Todos"],
+  ["", "Cualquier estado"],
   ["DRAFT", "Borrador"],
   ["APPROVED", "Aprobada"],
   ["SENT", "Enviada"],
@@ -48,6 +50,7 @@ export default function IntakeQueuePage() {
   const [customerId, setCustomerId] = useState("");
   const [projectName, setProjectName] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [inboxView, setInboxView] = useState<"exceptions" | "all">("exceptions");
   const [buyerFilter, setBuyerFilter] = useState("");
   const [obraQuery, setObraQuery] = useState("");
   const [quickOpen, setQuickOpen] = useState(false);
@@ -109,6 +112,16 @@ export default function IntakeQueuePage() {
   const create = useMutation({
     mutationFn: async (payload: { golden_rfq_id?: string; pasted_text?: string; files?: File[] }) => {
       if (payload.files?.length) {
+        const unsupported = payload.files.find((file) => !/\.(xlsx|csv)$/i.test(file.name));
+        if (unsupported) {
+          throw new Error(UNSUPPORTED_RFQ_UPLOAD_MESSAGE);
+        }
+        const oversized = payload.files.find((file) => file.size > CLIENT_UPLOAD_GUARD_BYTES);
+        if (oversized) {
+          throw new Error(
+            `El archivo ${oversized.name} supera 4 MB. Reduce el Excel/CSV o pega el texto; el servidor acepta hasta 5 MB.`,
+          );
+        }
         const form = new FormData();
         payload.files.forEach((file) => form.append("files", file));
         if (payload.pasted_text) form.append("pasted_text", payload.pasted_text);
@@ -141,12 +154,17 @@ export default function IntakeQueuePage() {
   });
 
   const items = inbox.data?.items ?? [];
+  const visibleItems = useMemo(
+    () => (inboxView === "all" ? items : items.filter((item) => inboxItemHasExceptions(item.traffic))),
+    [inboxView, items],
+  );
   const counts = useMemo(
     () => ({
-      total: items.length,
-      review: items.filter((i) => i.quote_status === "DRAFT").length,
+      total: visibleItems.length,
+      review: visibleItems.filter((i) => i.quote_status === "DRAFT").length,
+      hidden: items.length - visibleItems.length,
     }),
-    [items],
+    [items.length, visibleItems],
   );
 
   return (
@@ -154,7 +172,10 @@ export default function IntakeQueuePage() {
       <aside className="space-y-4">
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Nueva cotización</h2>
-          <p className="mt-1 text-sm text-slate-600">Arrastra Excel/CSV o pega un chat de WhatsApp / correo.</p>
+          <p className="mt-1 text-sm text-slate-600">
+            Arrastra Excel .xlsx o CSV (máx. 4 MB) o pega un chat de WhatsApp / correo. PDF, imágenes y .xls aún no se
+            extraen aquí.
+          </p>
           <label className="mt-3 block text-xs font-medium text-slate-600">Comprador</label>
           <select
             className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"
@@ -256,7 +277,7 @@ export default function IntakeQueuePage() {
               type="file"
               className="hidden"
               multiple
-              accept=".xlsx,.xls,.csv,.pdf,.jpg,.jpeg,.png"
+              accept=".xlsx,.csv"
               onChange={(e) => {
                 const files = [...(e.target.files ?? [])];
                 if (files.length) create.mutate({ files });
@@ -312,6 +333,7 @@ export default function IntakeQueuePage() {
             <h2 className="text-lg font-semibold">Bandeja de RFQs</h2>
             <p className="text-sm text-slate-500">
               {counts.total} {counts.total === 1 ? "solicitud" : "solicitudes"} · {counts.review} en borrador
+              {inboxView === "exceptions" ? " · solo excepciones (Rojo, Amarillo, Por Cotizar)" : ""}
             </p>
           </div>
           <Link href="/clientes" className="text-sm text-copper-700 underline">
@@ -319,6 +341,18 @@ export default function IntakeQueuePage() {
           </Link>
         </div>
         <div className="flex flex-wrap gap-2 border-b border-slate-100 px-4 py-3 text-xs">
+          <button
+            className={`rounded px-2 py-1 ${inboxView === "exceptions" ? "bg-ink-950 text-white" : "bg-slate-100"}`}
+            onClick={() => setInboxView("exceptions")}
+          >
+            Excepciones
+          </button>
+          <button
+            className={`rounded px-2 py-1 ${inboxView === "all" ? "bg-ink-950 text-white" : "bg-slate-100"}`}
+            onClick={() => setInboxView("all")}
+          >
+            Todos
+          </button>
           {STATUS_FILTERS.map(([value, label]) => (
             <button
               key={label}
@@ -370,14 +404,16 @@ export default function IntakeQueuePage() {
                     Cargando sandbox (2,500 SKUs / Golden RFQs)…
                   </td>
                 </tr>
-              ) : items.length === 0 ? (
+              ) : visibleItems.length === 0 ? (
                 <tr>
                   <td className="px-3 py-6 text-slate-500" colSpan={9}>
-                    No hay RFQs con esos filtros. Cambia el estado, el comprador o la obra.
+                    {inboxView === "exceptions"
+                      ? "No hay RFQs con excepciones. Cambia a Todos para ver las cotizaciones en verde, o ajusta estado, comprador u obra."
+                      : "No hay RFQs con esos filtros. Cambia el estado, el comprador o la obra."}
                   </td>
                 </tr>
               ) : (
-                items.map((item) => (
+                visibleItems.map((item) => (
                   <tr key={item.rfq.id} className="border-t border-slate-100 hover:bg-orange-50/40">
                     <td className="px-3 py-2 font-mono text-xs">
                       <Link className="text-copper-600 underline" href={`/rfqs/${item.rfq.id}`}>

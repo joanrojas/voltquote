@@ -6,11 +6,23 @@ test.describe("VoltQuote E2E quote flow", () => {
     await waitForInbox(page);
     await expect(page.getByRole("heading", { name: "Bandeja de RFQs" })).toBeVisible();
     await expect(page.getByText("Dev Viewer (local/dev)")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Excepciones" })).toBeVisible();
+    await expect(page.getByText(/solo excepciones/)).toBeVisible();
+    const exceptionRows = page.locator("table tbody tr");
+    await expect(exceptionRows.first()).toBeVisible();
+    expect(await exceptionRows.count()).toBeGreaterThan(0);
+    await expect(page.locator("table tbody").getByText("Trampa mixta").first()).toBeVisible();
+    await expect(page.locator("table tbody").getByText(/PC /).first()).toBeVisible();
+
+    await page.getByRole("button", { name: "Todos", exact: true }).click();
     const rows = page.locator("table tbody tr");
     await expect(rows.first()).toBeVisible();
     expect(await rows.count()).toBeGreaterThanOrEqual(50);
     await expect(page.getByText(/solicitudes/)).toBeVisible();
+<<<<<<< HEAD
     await expect(page.locator("table tbody").getByText("Remodelación eléctrica local Centro Apodaca").first()).toBeVisible();
+=======
+>>>>>>> bea8dc7 (Harden Postgres persistence, safety locks, and exception-only quoting UX)
   });
 
   test("creates a text RFQ and opens the workspace", async ({ page }) => {
@@ -204,12 +216,17 @@ test.describe("VoltQuote E2E quote flow", () => {
     expect(approved.status).toBe(200);
     expect(approved.body.quote.status).toBe("APPROVED");
     expect(approved.body.whatsapp_summary).toBeTruthy();
+    expect(approved.body.whatsapp_summary).toContain("Vigencia:");
+    expect(approved.body.whatsapp_summary).toContain("IVA (16%):");
+    expect(approved.body.whatsapp_summary).toContain("PDF pendiente");
 
     await page.goto(`/rfqs/${created.body.rfq.id}/preview`);
     await expect(
       page.getByRole("heading", { name: `${approved.body.quote.folio} · APPROVED` }),
     ).toBeVisible();
     await expect(page.getByRole("heading", { name: "Resumen para WhatsApp" })).toBeVisible();
+    await expect(page.getByText(/Vigencia:/)).toBeVisible();
+    await expect(page.getByText(/IVA \(16%\)/)).toBeVisible();
     await page.getByRole("button", { name: "Copiar resumen para WhatsApp" }).click();
     await expect(page.getByRole("button", { name: "Copiado" })).toBeVisible();
 
@@ -221,5 +238,21 @@ test.describe("VoltQuote E2E quote flow", () => {
     const bytes = await pdf.body();
     expect(bytes.byteLength).toBeGreaterThan(500);
     expect(bytes.subarray(0, 4).toString()).toBe("%PDF");
+    const exportedSummary = decodeURIComponent(pdf.headers()["x-whatsapp-summary"] ?? "");
+    expect(exportedSummary).toContain("Vigencia:");
+    expect(exportedSummary).toContain("IVA (16%):");
+    expect(exportedSummary).toContain("Adjuntamos PDF");
+  });
+
+  test("rejects PDF uploads with an actionable Spanish 415", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
+    const chooser = page.locator('input[type="file"]');
+    await chooser.setInputFiles({
+      name: "lista.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from("%PDF-1.4 fake"),
+    });
+    await expect(page.getByText("Por ahora aceptamos Excel .xlsx, CSV o texto pegado")).toBeVisible();
   });
 });
