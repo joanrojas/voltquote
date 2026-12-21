@@ -8,3 +8,4 @@ export * from "./limits";
 export * from "./resend-client";
 export * from "./email-intake";
 export * from "./channel-routes";
+export * from "./email-threading";

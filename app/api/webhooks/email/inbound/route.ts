@@ -1,6 +1,6 @@
 import { parseWebhookJson, readSignedWebhookBytes } from "@/lib/inbound/ingress";
-import { handleResendReceivedEmail, parseResendWebhookDecision } from "@/lib/inbound/email-intake";
-import { handleInboundEmail } from "@/lib/inbound/intake";
+import { parseResendWebhookDecision } from "@/lib/inbound/email-intake";
+import { handleThreadedInboundEmail, handleThreadedResendReceivedEmail } from "@/lib/inbound/email-threading";
 import { verifyEmailWebhook } from "@/lib/inbound/verify";
 import { json, toErrorResponse } from "@/lib/http";
 
@@ -19,12 +19,12 @@ export async function POST(request: Request) {
         return json({ ok: true, ignored: true }, 200);
       }
       if (decision.kind === "received") {
-        const summary = await handleResendReceivedEmail(decision.event);
+        const summary = await handleThreadedResendReceivedEmail(decision.event);
         return json(summary, 200);
       }
     }
 
-    const result = await handleInboundEmail(payload, provider);
+    const result = await handleThreadedInboundEmail(payload, provider);
     return json(result, 200);
   } catch (error) {
     return toErrorResponse(error);
