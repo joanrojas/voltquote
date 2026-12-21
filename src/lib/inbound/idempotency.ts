@@ -1,7 +1,16 @@
 import { SANDBOX_DISTRIBUTOR_ID, SANDBOX_SLUG } from "@voltquote/schema";
 import { ApiError } from "../errors";
 import { loadSandboxCatalog } from "../sandbox-data";
-import { getStore, hydrateStore, persistStore } from "../store";
+import {
+  cloneStore,
+  getStore,
+  hydrateStore,
+  persistStore,
+  postgresStoreEnabled,
+  replaceStore,
+  withAppClient,
+  writeWorkspaceSnapshot,
+} from "../store";
 import { TENANT_B_ID } from "../types";
 import type { TenantContext } from "../tenant";
 import { publicActor } from "../tenant";
@@ -17,14 +26,215 @@ export interface InboundIdempotencyRecord {
   in_reply_to: string | null;
   thread_rfq_id: string | null;
   created_at: number;
+  message_id?: string | null;
+  sender?: string | null;
+  subject?: string | null;
+  references?: string[];
 }
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function inboundKey(channel: InboundChannel, distributorId: string, providerMessageId: string): string {
   return `${distributorId}::INBOUND:${channel}::${providerMessageId}`;
 }
 
-function threadKey(distributorId: string, providerMessageId: string): string {
-  return `${distributorId}::INBOUND_THREAD::${providerMessageId}`;
+function threadKey(distributorId: string, messageId: string): string {
+  return `${distributorId}::INBOUND_THREAD::${messageId}`;
+}
+
+function messageIdKey(distributorId: string, messageId: string): string {
+  return `${distributorId}::INBOUND_MSGID::${messageId}`;
+}
+
+function normalizeRfcMessageId(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const angled = trimmed.match(/<([^>]+)>/);
+  const core = (angled?.[1] ?? trimmed).trim().replace(/^<|>$/g, "");
+  if (!core) return null;
+  const at = core.lastIndexOf("@");
+  const canonical = (at > 0 ? `${core.slice(0, at)}@${core.slice(at + 1)}` : core).toLowerCase();
+  return `<${canonical}>`;
+}
+
+function looksLikeRfcMessageId(value: string): boolean {
+  return Boolean(normalizeRfcMessageId(value)?.includes("@"));
+}
+
+function messageIdVariants(value: string | null | undefined): string[] {
+  if (!value) return [];
+  const trimmed = value.trim();
+  if (!trimmed) return [];
+  const normalized = normalizeRfcMessageId(trimmed);
+  const bare = normalized?.replace(/^<|>$/g, "") ?? trimmed.replace(/^<|>$/g, "");
+  return [...new Set([trimmed, normalized, bare, normalized ? normalized : null].filter((entry): entry is string => Boolean(entry)))];
+}
+
+function emailMessageId(record: Pick<InboundIdempotencyRecord, "channel" | "provider_message_id" | "message_id">): string | null {
+  if (record.channel !== "EMAIL") return null;
+  return normalizeRfcMessageId(record.message_id) ?? (looksLikeRfcMessageId(record.provider_message_id) ? normalizeRfcMessageId(record.provider_message_id) : null);
+}
+
+function asRecord(body: unknown): InboundIdempotencyRecord | null {
+  if (!body || typeof body !== "object") return null;
+  const rec = body as InboundIdempotencyRecord;
+  if (!rec.rfq_id || !rec.provider_message_id) return null;
+  return rec;
+}
+
+function readMemoryRecord(distributorId: string, key: string): InboundIdempotencyRecord | null {
+  const rec = getStore(distributorId).idempotency.get(key);
+  if (!rec) return null;
+  return asRecord(rec.body);
+}
+
+function pgChannel(channel: InboundChannel): "email" | "whatsapp" {
+  return channel === "WHATSAPP" ? "whatsapp" : "email";
+}
+
+function rowToRecord(row: {
+  provider_message_id: string;
+  rfq_id: string | null;
+  payload_jsonb: Record<string, unknown> | null;
+  sender_handle: string | null;
+  subject: string | null;
+  received_at: Date | string;
+  channel: string;
+  distributor_id: string;
+}): InboundIdempotencyRecord | null {
+  const payload = row.payload_jsonb ?? {};
+  const rfqId = row.rfq_id ?? (typeof payload.rfq_id === "string" ? payload.rfq_id : null);
+  if (!rfqId) return null;
+  return {
+    channel: row.channel === "whatsapp" ? "WHATSAPP" : "EMAIL",
+    distributor_id: row.distributor_id,
+    provider_message_id: row.provider_message_id,
+    rfq_id: rfqId,
+    in_reply_to: typeof payload.in_reply_to === "string" ? payload.in_reply_to : null,
+    thread_rfq_id: typeof payload.thread_rfq_id === "string" ? payload.thread_rfq_id : null,
+    created_at: new Date(row.received_at).getTime(),
+    message_id: typeof payload.message_id === "string" ? payload.message_id : null,
+    sender: row.sender_handle,
+    subject: row.subject,
+    references: Array.isArray(payload.references) ? payload.references.map(String) : [],
+  };
+}
+
+async function lookupInboundEventFromPostgres(
+  channel: InboundChannel,
+  distributorId: string,
+  providerMessageId: string,
+  messageId?: string | null,
+): Promise<InboundIdempotencyRecord | null> {
+  if (!postgresStoreEnabled()) return null;
+  const variants = messageIdVariants(messageId ?? (channel === "EMAIL" ? providerMessageId : null));
+  return withAppClient(distributorId, async (client) => {
+    const result = await client.query<{
+      provider_message_id: string;
+      rfq_id: string | null;
+      payload_jsonb: Record<string, unknown> | null;
+      sender_handle: string | null;
+      subject: string | null;
+      received_at: Date | string;
+      channel: string;
+      distributor_id: string;
+    }>(
+      `SELECT provider_message_id, rfq_id, payload_jsonb, sender_handle, subject, received_at, channel, distributor_id
+         FROM inbound_events
+        WHERE distributor_id = $1
+          AND channel = $2
+          AND (
+            provider_message_id = $3
+            OR payload_jsonb->>'message_id' = ANY($4::text[])
+            OR payload_jsonb->>'provider_message_id' = $3
+          )
+        ORDER BY received_at ASC
+        LIMIT 1`,
+      [distributorId, pgChannel(channel), providerMessageId, variants],
+    );
+    const row = result.rows[0];
+    return row ? rowToRecord(row) : null;
+  });
+}
+
+async function insertInboundEvent(
+  client: import("pg").PoolClient,
+  record: InboundIdempotencyRecord,
+): Promise<void> {
+  const messageId = emailMessageId(record);
+  const rfqId = UUID_RE.test(record.rfq_id) ? record.rfq_id : null;
+  await client.query(
+    `INSERT INTO inbound_events (
+       distributor_id, channel, provider_message_id, sender_handle, subject, payload_jsonb, status, rfq_id, processed_at
+     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, 'PROCESSED', $7, NOW())
+     ON CONFLICT (distributor_id, channel, provider_message_id)
+     DO UPDATE SET
+       payload_jsonb = inbound_events.payload_jsonb || EXCLUDED.payload_jsonb,
+       rfq_id = COALESCE(inbound_events.rfq_id, EXCLUDED.rfq_id),
+       status = 'PROCESSED',
+       processed_at = COALESCE(inbound_events.processed_at, NOW())`,
+    [
+      record.distributor_id,
+      pgChannel(record.channel),
+      record.provider_message_id,
+      record.sender ?? null,
+      record.subject ?? null,
+      JSON.stringify({
+        message_id: messageId,
+        in_reply_to: record.in_reply_to,
+        thread_rfq_id: record.thread_rfq_id,
+        rfq_id: record.rfq_id,
+        references: record.references ?? [],
+        provider_message_id: record.provider_message_id,
+      }),
+      rfqId,
+    ],
+  );
+}
+
+function writeMemoryRecord(record: InboundIdempotencyRecord): void {
+  const store = getStore(record.distributor_id);
+  const body = { ...record };
+  store.idempotency.set(inboundKey(record.channel, record.distributor_id, record.provider_message_id), {
+    key: record.provider_message_id,
+    distributor_id: record.distributor_id,
+    route: `INBOUND:${record.channel}`,
+    status: 200,
+    body,
+    created_at: record.created_at,
+  });
+
+  const threadIds = new Set<string>([record.provider_message_id, ...messageIdVariants(emailMessageId(record) ?? record.message_id)]);
+  for (const threadId of threadIds) {
+    store.idempotency.set(threadKey(record.distributor_id, threadId), {
+      key: threadId,
+      distributor_id: record.distributor_id,
+      route: "INBOUND_THREAD",
+      status: 200,
+      body: {
+        ...body,
+        rfq_id: record.rfq_id,
+        thread_rfq_id: record.thread_rfq_id,
+        in_reply_to: record.in_reply_to,
+      },
+      created_at: record.created_at,
+    });
+  }
+
+  const messageId = emailMessageId(record);
+  if (messageId) {
+    for (const variant of messageIdVariants(messageId)) {
+      store.idempotency.set(messageIdKey(record.distributor_id, variant), {
+        key: variant,
+        distributor_id: record.distributor_id,
+        route: "INBOUND_MSGID",
+        status: 200,
+        body,
+        created_at: record.created_at,
+      });
+    }
+  }
 }
 
 export async function lookupInboundMessage(
@@ -33,9 +243,29 @@ export async function lookupInboundMessage(
   providerMessageId: string,
 ): Promise<InboundIdempotencyRecord | null> {
   await hydrateStore(distributorId);
-  const rec = getStore(distributorId).idempotency.get(inboundKey(channel, distributorId, providerMessageId));
-  if (!rec) return null;
-  return rec.body as InboundIdempotencyRecord;
+  const memory = readMemoryRecord(distributorId, inboundKey(channel, distributorId, providerMessageId));
+  if (memory) return memory;
+  if (channel === "EMAIL") {
+    const byMessageId = await lookupInboundByMessageId(distributorId, providerMessageId);
+    if (byMessageId) return byMessageId;
+  }
+  return lookupInboundEventFromPostgres(channel, distributorId, providerMessageId);
+}
+
+export async function lookupInboundByMessageId(
+  distributorId: string,
+  messageId: string | null | undefined,
+): Promise<InboundIdempotencyRecord | null> {
+  const variants = messageIdVariants(messageId);
+  if (variants.length === 0) return null;
+  await hydrateStore(distributorId);
+  for (const variant of variants) {
+    const memory =
+      readMemoryRecord(distributorId, messageIdKey(distributorId, variant)) ??
+      readMemoryRecord(distributorId, inboundKey("EMAIL", distributorId, variant));
+    if (memory) return memory;
+  }
+  return lookupInboundEventFromPostgres("EMAIL", distributorId, variants[0]!, variants[0]);
 }
 
 export async function lookupThreadRfq(
@@ -44,32 +274,47 @@ export async function lookupThreadRfq(
 ): Promise<string | null> {
   if (!inReplyTo) return null;
   await hydrateStore(distributorId);
-  const rec = getStore(distributorId).idempotency.get(threadKey(distributorId, inReplyTo));
-  if (!rec) return null;
-  const body = rec.body as { rfq_id?: string };
-  return body.rfq_id ?? null;
+  for (const variant of messageIdVariants(inReplyTo)) {
+    const rec = getStore(distributorId).idempotency.get(threadKey(distributorId, variant));
+    if (rec) {
+      const body = rec.body as { rfq_id?: string; thread_rfq_id?: string | null };
+      return body.thread_rfq_id ?? body.rfq_id ?? null;
+    }
+  }
+  const byMessageId = await lookupInboundByMessageId(distributorId, inReplyTo);
+  if (!byMessageId) {
+    const fromPg = await lookupInboundEventFromPostgres("EMAIL", distributorId, inReplyTo.trim(), inReplyTo);
+    if (!fromPg) return null;
+    return fromPg.thread_rfq_id ?? fromPg.rfq_id;
+  }
+  return byMessageId.thread_rfq_id ?? byMessageId.rfq_id;
 }
 
 export async function recordInboundMessage(record: InboundIdempotencyRecord): Promise<void> {
   await hydrateStore(record.distributor_id);
-  const store = getStore(record.distributor_id);
-  store.idempotency.set(inboundKey(record.channel, record.distributor_id, record.provider_message_id), {
-    key: record.provider_message_id,
-    distributor_id: record.distributor_id,
-    route: `INBOUND:${record.channel}`,
-    status: 200,
-    body: record,
-    created_at: record.created_at,
-  });
-  store.idempotency.set(threadKey(record.distributor_id, record.provider_message_id), {
-    key: record.provider_message_id,
-    distributor_id: record.distributor_id,
-    route: "INBOUND_THREAD",
-    status: 200,
-    body: { rfq_id: record.rfq_id, in_reply_to: record.in_reply_to },
-    created_at: record.created_at,
-  });
-  await persistStore(record.distributor_id);
+  const current = getStore(record.distributor_id);
+  const next = cloneStore(current);
+  replaceStore(record.distributor_id, next);
+  writeMemoryRecord(record);
+
+  if (!postgresStoreEnabled()) {
+    await persistStore(record.distributor_id);
+    return;
+  }
+
+  const pending = getStore(record.distributor_id);
+  const committed = cloneStore(pending);
+  committed.revision = current.revision + 1;
+  try {
+    await withAppClient(record.distributor_id, async (client) => {
+      await insertInboundEvent(client, record);
+      await writeWorkspaceSnapshot(client, record.distributor_id, committed);
+    });
+    replaceStore(record.distributor_id, committed);
+  } catch (error) {
+    await hydrateStore(record.distributor_id);
+    throw error;
+  }
 }
 
 function inboundEmailDomains(): string[] {

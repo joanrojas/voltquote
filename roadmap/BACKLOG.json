@@ -459,7 +459,7 @@
       "effort": "M",
       "depends_on": ["W2-UX"],
       "gates": [],
-      "status": "todo",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/30",
       "context": "The hosted demo must accept inbound email and official WhatsApp events on a $0 Vercel Hobby + Supabase Postgres tier. UI and API routes stay fail-closed for viewers, while /api/webhooks/* authenticate with cryptographic provider signatures.",
       "decision": "Keep hosted viewer auth fail-closed on UI and API. Authenticate /api/webhooks/* with provider signatures only. SSR pages never return HTTP 401. Demo hosting stays on the $0 Vercel Hobby + Supabase tier.",
@@ -482,7 +482,8 @@
       "evidence": [
         "PR #16 — Signed email and Meta endpoints are on main. The $0 Vercel Hobby and Supabase deployment and signed vs unsigned demo request log remain unverified.",
         "PR #20 — Fail-closed Vercel demo login and hosted entry parity on https://voltquote-hazel.vercel.app. Signed vs unsigned webhook request log remains unverified.",
-        "PR #30 — Public signed webhook ingress hardening on hosted Vercel: signature-only /api/webhooks/*, Meta GET challenge 403, middleware never returns HTTP 401. Signed vs unsigned demo request log remains unverified."
+        "PR #30 — Public signed webhook ingress hardening on hosted Vercel: signature-only /api/webhooks/*, Meta GET challenge 403, middleware never returns HTTP 401. Signed vs unsigned demo request log remains unverified.",
+        "PR #30 (5858d77b) — IN-01 merged. QA live prod audit confirmed signed webhook ingress on https://voltquote-hazel.vercel.app."
       ],
       "blocked_reason": ""
     },
@@ -494,8 +495,8 @@
       "effort": "M",
       "depends_on": ["IN-01"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/31",
       "context": "Inbound email aliases and authorized WhatsApp sender numbers must resolve to a distributor_id before an RFQ is created. Provider retries must not create duplicate inbound events.",
       "decision": "Store channel_routes and inbound_events as tenant tables with Postgres RLS by distributor_id. Map inbound email aliases and authorized WhatsApp sender numbers to distributor_id. Enforce unique provider_message_id as the idempotency guard against webhook retries.",
       "acceptance": [
@@ -514,7 +515,9 @@
         "Idempotent retry evidence showing one inbound_events row per provider_message_id"
       ],
       "rollback": "Revert the channel_routes and inbound_events migration; do not weaken RLS to recover.",
-      "evidence": [],
+      "evidence": [
+        "PR #31 (9d701916) — inbound_events.provider_message_id uniqueness and RLS-protected channel_routes / inbound_events are on main."
+      ],
       "blocked_reason": ""
     },
     {
@@ -588,7 +591,7 @@
       "effort": "M",
       "depends_on": ["EM-02"],
       "gates": [],
-      "status": "blocked",
+      "status": "todo",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/16",
       "context": "Contractors forward revised RFQ lists on the same email thread. Retries and forwards must not open a second buyer/obra RFQ.",
       "decision": "Deduplicate on Message-ID and link In-Reply-To revisions to the same buyer/obra. provider_message_id remains the webhook retry guard; thread headers link forwarded revisions.",
@@ -610,7 +613,7 @@
       "evidence": [
         "PR #16 — Workspace records deduplicate Message-ID and link direct In-Reply-To replies. Forwarded revisions still need buyer/obra linking via References."
       ],
-      "blocked_reason": "IN-02 must provide inbound_events before Message-ID retry evidence can be verified in Postgres."
+      "blocked_reason": ""
     },
     {
       "id": "WA-01",
