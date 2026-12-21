@@ -33,8 +33,17 @@ export function isPublicWebhookIngressPath(pathname: string): boolean {
   return pathname === "/api/webhooks" || pathname.startsWith("/api/webhooks/");
 }
 
+/** Liveness probe used by hosts and uptime checks; it never returns tenant data. */
+export function isPublicHealthPath(pathname: string): boolean {
+  return pathname === "/api/health";
+}
+
 export function isHostedViewerProtectedApiPath(pathname: string): boolean {
-  return pathname.startsWith("/api/") && !isPublicWebhookIngressPath(pathname);
+  return (
+    pathname.startsWith("/api/") &&
+    !isPublicWebhookIngressPath(pathname) &&
+    !isPublicHealthPath(pathname)
+  );
 }
 
 function asIdentityRequest(input: Request | Headers): Request {

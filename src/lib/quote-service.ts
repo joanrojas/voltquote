@@ -53,9 +53,11 @@ import {
   persistStore,
   postgresStoreEnabled,
   readLostSaleEvents,
+  readSandboxInboxSeedSnapshot,
   readWorkspaceSnapshot,
   replaceStore,
   withSeedLock,
+  writeSandboxInboxSeedSnapshot,
   writeWorkspaceSnapshot,
 } from "./store";
 import { assertSupportedRfqUploadName, assertUploadBuffersWithinCap } from "./upload-limits";
@@ -915,8 +917,36 @@ export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
     }
     return;
   }
+  if (tenant.distributor_id === SANDBOX_DISTRIBUTOR_ID && store.rfqs.size === 0) {
+    const pendingCustomers = new Map(store.customers);
+    const pendingRevision = store.revision;
+    if (restoreSandboxInboxSeedSnapshot(tenant.distributor_id)) {
+      const restored = getStore(tenant.distributor_id);
+      for (const [id, customer] of pendingCustomers) {
+        restored.customers.set(id, customer);
+      }
+      if (pendingCustomers.size > 0) restored.customersSeeded = true;
+      restored.revision = pendingRevision;
+      await persistStore(tenant.distributor_id);
+      return;
+    }
+  }
   const changed = await seedInboxInMemory(tenant);
-  if (changed) await persistStore(tenant.distributor_id);
+  if (changed) {
+    await persistStore(tenant.distributor_id);
+    if (tenant.distributor_id === SANDBOX_DISTRIBUTOR_ID) {
+      writeSandboxInboxSeedSnapshot(getStore(tenant.distributor_id));
+    }
+  }
+}
+
+function restoreSandboxInboxSeedSnapshot(distributorId: string): boolean {
+  const snapshot = readSandboxInboxSeedSnapshot();
+  if (!snapshot) return false;
+  const restored = cloneStore(snapshot);
+  restored.revision = getStore(distributorId).revision;
+  replaceStore(distributorId, restored);
+  return true;
 }
 
 export async function listRfqs(
