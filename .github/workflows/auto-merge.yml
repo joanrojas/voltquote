@@ -1,7 +1,10 @@
 name: Auto-merge
 
+# SECURITY: this workflow runs from `main` with a write token (`pull_request_target`).
+# It must never check out, install, build or execute pull request head code. It only
+# calls the GitHub API and runs the guard script from a `main` checkout.
 on:
-  pull_request:
+  pull_request_target:
     types: [labeled, synchronize, reopened, ready_for_review]
   workflow_run:
     workflows: ["CI"]
@@ -11,15 +14,58 @@ concurrency:
   group: auto-merge-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.ref }}
   cancel-in-progress: false
 
-permissions:
-  contents: write
-  pull-requests: write
-  checks: read
+permissions: {}
 
 jobs:
+  revoke-stale-approval:
+    name: Revoke approval on new commits
+    if: github.event_name == 'pull_request_target' && github.event.action == 'synchronize'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      # Approval labels cover the commits that were reviewed, not later pushes.
+      - name: Remove qa-approved and allow-auto-merge
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const APPROVAL_LABELS = ["qa-approved", "allow-auto-merge"];
+            const pr = context.payload.pull_request;
+            const present = (pr.labels || []).map((label) => label.name);
+            const removed = [];
+            for (const name of APPROVAL_LABELS.filter((label) => present.includes(label))) {
+              try {
+                await github.rest.issues.removeLabel({ ...context.repo, issue_number: pr.number, name });
+                removed.push(name);
+              } catch (error) {
+                if (error.status !== 404) throw error;
+              }
+            }
+            if (removed.length === 0) {
+              core.info(`#${pr.number} had no approval labels to revoke.`);
+              return;
+            }
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: pr.number,
+              body: [
+                `Removed ${removed.join(" and ")} because new commits were pushed after approval.`,
+                `The approval covered an earlier head. Commit ${pr.head.sha} needs a new review before auto-merge.`,
+              ].join("\n\n"),
+            });
+
   auto-merge:
     name: QA-approved auto-merge
+    # New commits only revoke approval. A CI result counts only for a pull request run.
+    if: >-
+      (github.event_name == 'pull_request_target' && github.event.action != 'synchronize') ||
+      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+      checks: read
+      actions: write
     steps:
       # This job can merge code. Only execute the guard from trusted main.
       - uses: actions/checkout@v4
@@ -37,7 +83,8 @@ jobs:
             ];
             const BLOCKING_LABELS = ["needs-human-review", "do-not-merge", "changes-requested"];
             const HUMAN_REVIEW_COMMENT_MARKER = "<!-- voltquote-auto-merge-human-review -->";
-            const { execFileSync } = require("node:child_process");
+            const CI_WORKFLOW_FILE = "ci.yml";
+            const { execFileSync, spawnSync } = require("node:child_process");
 
             const owner = context.repo.owner;
             const repo = context.repo.repo;
@@ -47,7 +94,7 @@ jobs:
             }
 
             async function resolvePullNumbers() {
-              if (context.eventName === "pull_request") {
+              if (context.eventName === "pull_request_target") {
                 return [context.payload.pull_request.number];
               }
 
@@ -156,7 +203,8 @@ jobs:
               // Check the current body again, even if a separate scope check is still pending.
               guard("--check-scope");
               const { matchedFiles: sensitive } = guard("--check-sensitive");
-              if (sensitive.length > 0 && !labels.includes("allow-auto-merge")) {
+              const overridden = sensitive.length > 0 && labels.includes("allow-auto-merge");
+              if (sensitive.length > 0 && !overridden) {
                 core.info(`#${pull_number} touches human-review paths: ${sensitive.join(", ")}`);
                 await commentOnce(
                   pull_number,
@@ -165,6 +213,33 @@ jobs:
                     "Auto-merge skipped because this PR changes a human-review boundary listed in `AGENTS.md`.",
                     "A human must review and merge it. Add `allow-auto-merge` only after that review if squash auto-merge is still desired.",
                   ].join("\n\n"),
+                );
+                continue;
+              }
+
+              // A label is trusted only when an allowlisted account applied it last.
+              const events = await github.paginate(github.rest.issues.listEvents, {
+                owner,
+                repo,
+                issue_number: pull_number,
+                per_page: 100,
+              });
+              const labelEvents = events
+                .filter((event) => event.event === "labeled")
+                .map((event) => ({
+                  event: event.event,
+                  label: { name: event.label?.name ?? null },
+                  actor: { login: event.actor?.login ?? null },
+                }));
+              const trustLabels = overridden ? "qa-approved,allow-auto-merge" : "qa-approved";
+              const actorCheck = spawnSync("node", ["scripts/pr-factory-guard.mjs", "--check-label-actors", trustLabels], {
+                input: JSON.stringify(labelEvents), encoding: "utf8", maxBuffer: 8 * 1024 * 1024,
+                env: { PATH: process.env.PATH },
+              });
+              if (actorCheck.status !== 0) {
+                core.warning(
+                  `#${pull_number} approval label(s) were not applied by an allowlisted account; skipping. ` +
+                    (actorCheck.stdout || actorCheck.stderr || "").trim(),
                 );
                 continue;
               }
@@ -191,6 +266,20 @@ jobs:
                 merge_method: "squash",
                 sha: pr.head.sha,
               });
+
+              // A merge made with GITHUB_TOKEN does not start `push` workflows.
+              // Dispatch the full CI suite on main so every merge is still verified.
+              try {
+                await github.rest.actions.createWorkflowDispatch({
+                  owner,
+                  repo,
+                  workflow_id: CI_WORKFLOW_FILE,
+                  ref: "main",
+                });
+                core.info(`Dispatched ${CI_WORKFLOW_FILE} on main after merging #${pull_number}`);
+              } catch (error) {
+                core.setFailed(`Merged #${pull_number} but could not dispatch CI on main: ${error.message}`);
+              }
 
               try {
                 await github.rest.git.deleteRef({

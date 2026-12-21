@@ -1,0 +1,3 @@
+# Merge-gate files need owner review. See "Human-review boundaries" in AGENTS.md.
+/.github/ @joanrojas
+/scripts/pr-factory-guard.mjs @joanrojas

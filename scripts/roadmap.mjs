@@ -787,6 +787,12 @@ export function checkRoadmap(root = DEFAULT_ROOT, options = {}) {
       if (evidence.length === 0) {
         errors.push(`task ${task.id}: done tasks require non-empty evidence`);
       }
+      for (const dep of task.depends_on || []) {
+        const depStatus = tasksById.get(dep)?.status;
+        if (depStatus && depStatus !== "done") {
+          errors.push(`task ${task.id}: done tasks cannot depend on ${dep}, which is ${depStatus}`);
+        }
+      }
     }
     if (task.status === "blocked" && !String(task.blocked_reason || "").trim()) {
       errors.push(`task ${task.id}: blocked tasks require blocked_reason`);

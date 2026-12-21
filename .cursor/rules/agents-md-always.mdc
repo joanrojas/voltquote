@@ -29,6 +29,8 @@ Read `AGENTS.md` in full before editing code, migrations, evals, CI, or docs. Th
 
 ## PR gate
 
-Run: `npm run typecheck`, `npm test`, `npm run lint:migrations`, `npm run lint:agents`, `npm run eval`, `npm run test:e2e`, `npm run roadmap:check`, plus Go checks when `agents/windows-sync-agent` changes. Pick implementation work from `roadmap/BACKLOG.json` via `npm run roadmap -- ready|route|show`.
+Follow "Fast Local Verification vs. CI Gate" in `AGENTS.md`. Locally run only `npm run typecheck`, `npm run test:fast` and the targeted checks for the layers you changed: `npm run lint:agents` or `npm run roadmap:check` for contract or roadmap changes, `npm run lint:migrations` + `npm run test:db` for migrations or RLS, one relevant Playwright spec for UI or E2E changes, `npm run eval` for `services/ai-matching` or `packages/sandbox`, and the Go checks for `agents/windows-sync-agent`. Do not run the full `npm test`, a standalone `next build` or the full `npm run test:e2e` locally. Open a Draft PR and leave those to `CI Gate`.
 
-Apply `needs-human-review` for RLS/schema migrations, auth/PIN/session, `packages/pricing`, `AGENTS.md`, contract lint/rules, and `.github/workflows/`. Auto-merge requires `qa-approved` and passing CI; it never runs unattended on those boundaries.
+Pick implementation work from `roadmap/BACKLOG.json` via `npm run roadmap -- ready|route|show`.
+
+Apply `needs-human-review` for RLS/schema migrations, auth/PIN/session, `packages/pricing`, `packages/sandbox`, `src/lib/store.ts`, `src/lib/quote-service.ts`, `package.json`, `next.config.*`, `AGENTS.md`, contract lint/rules, and `.github/`. Auto-merge requires `qa-approved` applied by an allowlisted account and passing CI; new commits revoke the label, and it never runs unattended on those boundaries.

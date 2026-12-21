@@ -109,6 +109,26 @@ describe("classifyPaths", () => {
       assert.equal(classifyPaths([file]).postgres_rls, true, file);
     }
     assert.equal(classifyPaths(["app/page.tsx"]).postgres_rls, false);
+  });
+
+  it("flags postgres_rls for Postgres-backed web tests only", () => {
+    for (const file of [
+      "apps/web/test/em-03-email-threading-pg.test.ts",
+      "apps/web/test/lost-sales-pg.test.ts",
+      "apps/web/test/workspace-seed-pg.test.ts",
+      "apps\\web\\test\\new-table-pg.test.ts",
+    ]) {
+      assert.equal(classifyPaths([file]).postgres_rls, true, file);
+    }
+    for (const file of [
+      "apps/web/test/em-03-email-threading.test.ts",
+      "apps/web/test/pg.test.ts",
+      "apps/web/test/nested/x-pg.test.ts",
+      "apps/web/test/x-pg.test.tsx",
+      "packages/pricing/test/x-pg.test.ts",
+    ]) {
+      assert.equal(classifyPaths([file]).postgres_rls, false, file);
+    }
     assert.equal(classifyPaths(["src/components/erp-order-panel.tsx"]).postgres_rls, false);
     assert.equal(classifyPaths(["packages/pricing/src/engine.ts"]).postgres_rls, false);
     assert.equal(classifyPaths(["services/ai-matching/src/match.ts"]).postgres_rls, false);

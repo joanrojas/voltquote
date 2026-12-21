@@ -46,6 +46,8 @@ export const FILTERS = Object.freeze({
     "src/lib/**",
     "src/lib/demo-session.ts",
     "apps/web/src/lib/demo-session.ts",
+    // Postgres-backed web tests run only under `npm run test:db`.
+    "apps/web/test/*-pg.test.ts",
     "middleware.*",
     "cursor/**",
     "tsconfig*.json",
