@@ -624,4 +624,77 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
     expect(asAppLocal(tenantB, "SELECT count(*) FROM channel_routes;")).toBe("0");
     expect(asAppLocal(tenantB, "SELECT count(*) FROM inbound_events;")).toBe("0");
   });
+
+  it("tightens brand_equivalent, channel_routes, and audit_event writes", () => {
+    resetTestDatabase();
+    applyMigrations();
+
+    const tenantA = "00000000-0000-4000-8000-00000000000a";
+    const tenantB = "00000000-0000-4000-8000-00000000000b";
+
+    query(`
+      INSERT INTO distributor (id, slug, legal_name, rfc, erp_type, fx_usd_mxn)
+      VALUES
+        ('${tenantA}', 'tenant-a', 'Tenant A', 'AAA010101AAA', 'MICROSIP', 20.45),
+        ('${tenantB}', 'tenant-b', 'Tenant B', 'BBB010101BBB', 'CONTPAQI', 20.45);
+      INSERT INTO brand_equivalent (
+        distributor_id, source_brand, source_mpn, target_brand, target_mpn, equivalence_type
+      ) VALUES
+        (NULL, 'SQUARE D', 'QO120', 'SIEMENS', 'Q120', 'FUNCTIONAL_CHECK_MOUNT');
+    `);
+
+    expect(asAppLocal(tenantA, "SELECT source_mpn FROM brand_equivalent WHERE distributor_id IS NULL;")).toBe(
+      "QO120",
+    );
+    expect(() =>
+      asAppLocal(
+        tenantA,
+        `INSERT INTO brand_equivalent (
+           distributor_id, source_brand, source_mpn, target_brand, target_mpn, equivalence_type
+         ) VALUES (NULL, 'SQUARE D', 'QO120', 'EATON', 'BR120', 'FUNCTIONAL_CHECK_MOUNT');`,
+      ),
+    ).toThrow();
+    asAppLocal(
+      tenantA,
+      `INSERT INTO brand_equivalent (
+         distributor_id, source_brand, source_mpn, target_brand, target_mpn, equivalence_type
+       ) VALUES ('${tenantA}', 'SQUARE D', 'QO120', 'ABB', 'S201', 'FUNCTIONAL_CHECK_MOUNT');`,
+    );
+    asAppLocal(tenantA, "UPDATE brand_equivalent SET is_verified = TRUE WHERE distributor_id IS NULL;");
+    expect(query("SELECT is_verified FROM brand_equivalent WHERE distributor_id IS NULL;")).toBe("f");
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM brand_equivalent WHERE distributor_id IS NOT NULL;")).toBe("0");
+
+    asAppLocal(
+      tenantA,
+      `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+       VALUES ('${tenantA}', 'email', 'cotizaciones@inbound.voltquote.mx');`,
+    );
+    expect(() =>
+      asAppLocal(
+        tenantA,
+        `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+         VALUES ('${tenantB}', 'email', 'hack@inbound.voltquote.mx');`,
+      ),
+    ).toThrow();
+    expect(asAppLocal(null, "SELECT count(*) FROM channel_routes;")).toBe("0");
+
+    asAppLocal(
+      tenantA,
+      `INSERT INTO audit_event (distributor_id, entity_type, entity_id, action, payload, actor_id)
+       VALUES ('${tenantA}', 'quote', '00000000-0000-4000-8000-0000000000a1', 'EXPORT_PDF', '{"folio":"COT-2026-0001"}'::jsonb, 'viewer-a');`,
+    );
+    expect(asAppLocal(tenantA, "SELECT actor_id FROM audit_event;")).toBe("viewer-a");
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM audit_event;")).toBe("0");
+    expect(() =>
+      asAppLocal(
+        tenantA,
+        `INSERT INTO audit_event (distributor_id, entity_type, entity_id, action, payload, actor_id)
+         VALUES ('${tenantB}', 'quote', '00000000-0000-4000-8000-0000000000b1', 'EXPORT_PDF', '{}'::jsonb, 'viewer-a');`,
+      ),
+    ).toThrow();
+    expect(() => asAppLocal(tenantA, "UPDATE audit_event SET action = 'HACK';")).toThrow();
+    expect(() => asAppLocal(tenantA, "DELETE FROM audit_event;")).toThrow();
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM audit_event;")).toBe("1");
+  });
 });
+

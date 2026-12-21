@@ -57,6 +57,7 @@ import {
   hydrateStore,
   idempotencyKey,
   listAudit,
+  formatQuoteFolio,
   nextFolio,
   persistStore,
   postgresStoreEnabled,
@@ -967,7 +968,7 @@ async function seedInboxInMemory(tenant: TenantContext): Promise<boolean> {
       golden_rfq_id: golden.id,
       rfq_id: deterministicId,
       quote_id: goldenQuoteId(golden.id),
-      folio: `COT-2026-${String(folioIndex).padStart(4, "0")}`,
+      folio: formatQuoteFolio(folioIndex),
       persist: false,
     });
   }
@@ -1266,7 +1267,7 @@ export async function createRfq(
       golden_rfq_id: golden.id,
       rfq_id: goldenRfqId(golden.id),
       quote_id: goldenQuoteId(golden.id),
-      folio: `COT-2026-${String(folioIndex).padStart(4, "0")}`,
+      folio: formatQuoteFolio(folioIndex),
     });
     const workspace = await getWorkspace(tenant, stored.rfq.id);
     writeIdempotent(tenant.distributor_id, "POST /api/rfqs", idempotency, 201, workspace);

@@ -31,6 +31,29 @@ export function resetCatalogOverlay(): void {
   overlays.clear();
 }
 
+function keepText(next: string | null | undefined, prev: string | null | undefined): string {
+  const incoming = (next ?? "").trim();
+  if (incoming) return incoming;
+  return (prev ?? "").trim();
+}
+
+function mergeSkuFields(prev: CatalogSku | undefined, sku: CanonicalSkuRecord): CanonicalSkuRecord {
+  if (!prev) return sku;
+  return {
+    ...prev,
+    ...sku,
+    erp_code: keepText(sku.erp_code, prev.erp_code),
+    manufacturer_part_number: keepText(sku.manufacturer_part_number, prev.manufacturer_part_number),
+    raw_description: keepText(sku.raw_description, prev.raw_description),
+    brand_raw: keepText(sku.brand_raw, prev.brand_raw),
+    category_raw: keepText(sku.category_raw, prev.category_raw),
+    selling_uom: keepText(sku.selling_uom, prev.selling_uom),
+    base_uom: keepText(sku.base_uom, prev.base_uom),
+    sat_clave_prod_serv: keepText(sku.sat_clave_prod_serv, prev.sat_clave_prod_serv),
+    sat_clave_unidad: sku.sat_clave_unidad ?? prev.sat_clave_unidad ?? null,
+  };
+}
+
 export function catalogSkuFromCanonical(sku: CanonicalSkuRecord, distributorId: string): CatalogSku {
   const enriched = enrichSku(sku, distributorId);
   return {
@@ -79,17 +102,21 @@ export function upsertOverlayRecords(args: {
 }): void {
   const overlay = getCatalogOverlay(args.distributorId);
   for (const sku of args.skus) {
-    overlay.skus.set(sku.erp_sku_id, catalogSkuFromCanonical(sku, args.distributorId));
+    const prev = overlay.skus.get(sku.erp_sku_id);
+    overlay.skus.set(sku.erp_sku_id, catalogSkuFromCanonical(mergeSkuFields(prev, sku), args.distributorId));
   }
   for (const price of args.prices) {
+    const prev = overlay.prices.get(price.erp_sku_id);
+    const priceUnchanged =
+      prev && prev.list_price === price.list_price && prev.unit_cost === price.unit_cost;
     overlay.prices.set(price.erp_sku_id, {
       erp_sku_id: price.erp_sku_id,
-      price_list_code: price.price_list_code,
-      currency: price.currency,
+      price_list_code: price.price_list_code || prev?.price_list_code || "LISTA_BASE",
+      currency: price.currency || prev?.currency || "MXN",
       list_price: price.list_price,
       unit_cost: price.unit_cost,
-      min_margin_pct: price.min_margin_pct,
-      price_updated_at: price.price_updated_at,
+      min_margin_pct: price.min_margin_pct ?? prev?.min_margin_pct ?? 0,
+      price_updated_at: priceUnchanged && prev ? prev.price_updated_at : price.price_updated_at,
     });
   }
   const grouped = new Map<string, CanonicalStockRecord[]>();

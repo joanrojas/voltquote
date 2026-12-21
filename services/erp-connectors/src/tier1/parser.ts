@@ -7,7 +7,8 @@ import type {
   ColumnMappingProfileConfig,
 } from "@voltquote/schema";
 import { D } from "@voltquote/pricing";
-import { parseCsv } from "../parse.js";
+import { cellToString, parseCsv } from "../parse.js";
+import { assertSafeSpreadsheetArchive } from "../zip-guard.js";
 import {
   detectCableUomMismatch,
   nfc,
@@ -61,6 +62,9 @@ export async function parseTier1File(args: {
   });
   if (sniff.format === "XLS") {
     throw new Error("Legacy .xls is detected; convert to .xlsx for Wave 2 Tier 1");
+  }
+  if (sniff.format === "XLSX") {
+    assertSafeSpreadsheetArchive(args.bytes);
   }
   const rows =
     sniff.format === "XLSX"
@@ -157,13 +161,6 @@ async function readXlsxRows(
   return out;
 }
 
-function cellToString(value: ExcelJS.CellValue): string {
-  if (value === null || value === undefined) return "";
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "object" && "text" in value && typeof value.text === "string") return value.text;
-  if (typeof value === "object" && "result" in value) return String(value.result ?? "");
-  return String(value);
-}
 
 function mapRows(
   rows: Array<Record<string, string>>,

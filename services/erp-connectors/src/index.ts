@@ -1,5 +1,6 @@
 export * from "./types.js";
 export * from "./parse.js";
+export * from "./zip-guard.js";
 export * from "./tier1.js";
 export * from "./cp1252.js";
 export * from "./normalizers.js";

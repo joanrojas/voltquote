@@ -5,11 +5,7 @@ import { dirname, join } from "node:path";
 import type { AuditEvent, LostSaleEvent } from "@voltquote/schema";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { ApiError } from "./errors";
-import {
-  MAX_STORED_AUDIT_EVENTS,
-  MAX_STORED_IDEMPOTENCY_KEYS,
-  MAX_STORED_SANDBOX_RFQS,
-} from "./upload-limits";
+import { MAX_STORED_AUDIT_EVENTS, MAX_STORED_IDEMPOTENCY_KEYS } from "./upload-limits";
 import type { IdempotencyRecord, StoredCustomer, StoredRfq } from "./types";
 
 export interface MemoryStore {
@@ -184,7 +180,7 @@ const globalPg = globalThis as typeof globalThis & {
   __voltquotePgPoolUrl?: string;
 };
 
-function sslConfigForUrl(url: string): { rejectUnauthorized: boolean } | undefined {
+export function sslConfigForUrl(url: string): { rejectUnauthorized: boolean } | undefined {
   try {
     const parsed = new URL(url);
     const sslmode = (parsed.searchParams.get("sslmode") ?? process.env.PGSSLMODE ?? "").toLowerCase();
@@ -196,10 +192,13 @@ function sslConfigForUrl(url: string): { rejectUnauthorized: boolean } | undefin
       sslmode === "verify-full" ||
       sslmode === "prefer";
     if (!hosted) return undefined;
-    return { rejectUnauthorized: sslmode === "verify-full" || sslmode === "verify-ca" };
+    // Production TLS must verify the server certificate. sslmode=require used to
+    // disable verification, which allowed MITM on hosted Postgres.
+    return { rejectUnauthorized: true };
   } catch {
-    if ((process.env.PGSSLMODE ?? "").toLowerCase() === "require") {
-      return { rejectUnauthorized: false };
+    const sslmode = (process.env.PGSSLMODE ?? "").toLowerCase();
+    if (sslmode === "require" || sslmode === "verify-ca" || sslmode === "verify-full" || sslmode === "prefer") {
+      return { rejectUnauthorized: true };
     }
     return undefined;
   }
@@ -519,10 +518,21 @@ export function resetStore(distributorId?: string) {
   }
 }
 
-export function nextFolio(): string {
+export function mexicoCityYear(now = new Date()): string {
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Mexico_City",
+    year: "numeric",
+  }).format(now);
+}
+
+export function formatQuoteFolio(n: number, now = new Date()): string {
+  return `COT-${mexicoCityYear(now)}-${String(n).padStart(4, "0")}`;
+}
+
+export function nextFolio(now = new Date()): string {
   const store = getStore();
   const n = store.folioSeq++;
-  return `COT-2026-${String(n).padStart(4, "0")}`;
+  return formatQuoteFolio(n, now);
 }
 
 export function appendAudit(event: AuditEvent) {
@@ -533,16 +543,9 @@ export function appendAudit(event: AuditEvent) {
   }
 }
 
+/** Quotes are retained for the tenant. Silent eviction past 120 records is disabled. */
 export function boundStoredQuotes(distributorId?: string): void {
-  const store = getStore(distributorId);
-  if (store.rfqs.size <= MAX_STORED_SANDBOX_RFQS) return;
-  const extras = [...store.rfqs.values()]
-    .filter((stored) => !stored.golden_rfq_id)
-    .sort((a, b) => a.rfq.received_at.localeCompare(b.rfq.received_at));
-  while (store.rfqs.size > MAX_STORED_SANDBOX_RFQS && extras.length > 0) {
-    const victim = extras.shift()!;
-    store.rfqs.delete(victim.rfq.id);
-  }
+  void getStore(distributorId);
 }
 
 export function listAudit(distributorId = SANDBOX_DISTRIBUTOR_ID): AuditEvent[] {

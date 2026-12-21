@@ -15,6 +15,7 @@ import {
 import { getCatalogOverlay, upsertOverlayRecords } from "./catalog-overlay";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
+import { inspectZipArchive } from "./inbound/limits";
 import { invalidateMergedCatalog, loadSandboxCatalog } from "./sandbox-data";
 import { appendAudit, getStore, idempotencyKey } from "./store";
 import type { TenantContext } from "./tenant";
@@ -150,6 +151,11 @@ export async function commitCatalogUpload(
 
   const service = ingestFor(tenant.distributor_id);
   const principal = service.authenticate(`Bearer ${tokenFor(tenant.distributor_id)}`);
+  const liveBefore = await liveCatalogFromSandbox(tenant);
+  service.hydrateLiveCatalog(principal, liveBefore);
+  const previousPrices = new Map(
+    [...liveBefore.prices.values()].map((price) => [price.erp_sku_id, price.price_updated_at]),
+  );
   const before = await existingSkuIds(tenant);
   const run = service.openRun(principal, {
     tier: 1,
@@ -214,7 +220,17 @@ export async function commitCatalogUpload(
   }));
   for (const parsedPrice of parsed.prices) {
     const livePrice = livePrices.find((row) => row.erp_sku_id === parsedPrice.erp_sku_id);
-    if (livePrice && livePrice.price_updated_at !== parsedPrice.price_updated_at) {
+    if (!livePrice) continue;
+    const previousUpdatedAt = previousPrices.get(parsedPrice.erp_sku_id);
+    const previousPrice = [...liveBefore.prices.values()].find((row) => row.erp_sku_id === parsedPrice.erp_sku_id);
+    const priceUnchanged =
+      previousPrice &&
+      previousPrice.list_price === parsedPrice.list_price &&
+      previousPrice.unit_cost === parsedPrice.unit_cost;
+    if (priceUnchanged && previousUpdatedAt && livePrice.price_updated_at !== previousUpdatedAt) {
+      throw new ApiError(500, "PRICE_TTL_CORRUPT", "price_updated_at debe conservarse si el precio no cambió");
+    }
+    if (!priceUnchanged && livePrice.price_updated_at !== parsedPrice.price_updated_at) {
       throw new ApiError(500, "PRICE_TTL_CORRUPT", "price_updated_at del ERP debe conservarse");
     }
   }
@@ -309,6 +325,9 @@ async function prepareUpload(
   if (file.bytes.byteLength === 0) {
     throw new ApiError(400, "VALIDATION_ERROR", "El archivo está vacío");
   }
+  if (filename.toLowerCase().endsWith(".xlsx") || isZipMagic(file.bytes)) {
+    inspectZipArchive(file.bytes);
+  }
 
   return withTempDir(async (dir) => {
     const tempPath = join(dir, filename);
@@ -331,17 +350,34 @@ async function liveCatalogFromSandbox(tenant: TenantContext): Promise<LiveCatalo
     customers: new Map(),
     stock_by_branch: new Map(),
   };
-  if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return live;
-  for (const sku of catalog.skus) live.skus.set(sku.erp_sku_id, sku);
-  for (const price of catalog.prices) {
+  if (tenant.distributor_id === SANDBOX_DISTRIBUTOR_ID) {
+    for (const sku of catalog.skus) live.skus.set(sku.erp_sku_id, sku);
+    for (const price of catalog.prices) {
+      live.prices.set(`${price.erp_sku_id}::${price.price_list_code}`, {
+        ...price,
+        last_price_value_changed_at: price.price_updated_at,
+        synced_at: price.price_updated_at,
+      });
+    }
+    for (const row of catalog.stock) live.stock.set(`${row.erp_sku_id}::${row.branch_code}`, row);
+  }
+  const overlay = getCatalogOverlay(tenant.distributor_id);
+  for (const sku of overlay.skus.values()) live.skus.set(sku.erp_sku_id, sku);
+  for (const price of overlay.prices.values()) {
     live.prices.set(`${price.erp_sku_id}::${price.price_list_code}`, {
       ...price,
       last_price_value_changed_at: price.price_updated_at,
       synced_at: price.price_updated_at,
     });
   }
-  for (const row of catalog.stock) live.stock.set(`${row.erp_sku_id}::${row.branch_code}`, row);
+  for (const rows of overlay.stock.values()) {
+    for (const row of rows) live.stock.set(`${row.erp_sku_id}::${row.branch_code}`, row);
+  }
   return live;
+}
+
+function isZipMagic(bytes: Buffer): boolean {
+  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
 }
 
 function ingestFor(distributorId: string): IngestService {
