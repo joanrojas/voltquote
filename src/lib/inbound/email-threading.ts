@@ -13,9 +13,9 @@ import {
   lookupInboundMessage,
   lookupThreadRfq,
   recordInboundMessage,
-  resolveInboundDistributor,
   type InboundIdempotencyRecord,
 } from "./idempotency";
+import { resolveLiveInboundEmailDistributor } from "./channel-routes";
 import type { InboundAcceptResult } from "./intake";
 import {
   getResendReceivingClient,
@@ -226,7 +226,7 @@ export async function handleThreadedInboundEmail(
 ): Promise<InboundAcceptResult> {
   const email = parseInboundEmailPayload(payload, provider);
   assertSenderAllowed(email.sender);
-  const distributorId = await resolveInboundDistributor({ recipients: email.recipients });
+  const distributorId = await resolveLiveInboundEmailDistributor(email.recipients);
   const headers = headersFromParsed(email);
 
   const existingByProvider = await lookupInboundMessage("EMAIL", distributorId, email.messageId);
@@ -423,7 +423,7 @@ export async function handleThreadedResendReceivedEmail(
 
   let distributorId: string | null = null;
   if (webhookRecipients.length > 0) {
-    distributorId = await resolveInboundDistributor({ recipients: webhookRecipients });
+    distributorId = await resolveLiveInboundEmailDistributor(webhookRecipients);
     const existingProvider = await lookupInboundMessage("EMAIL", distributorId, event.email_id.trim());
     if (existingProvider) return ackFor(event.email_id, true);
     const webhookMessageId = normalizeRfcMessageId(event.message_id);
@@ -454,7 +454,7 @@ export async function handleThreadedResendReceivedEmail(
     throw new ApiError(400, "VALIDATION_ERROR", "El correo inbound no trae remitente, destinatario o Message-ID");
   }
 
-  distributorId = await resolveInboundDistributor({ recipients: fetched.to });
+  distributorId = await resolveLiveInboundEmailDistributor(fetched.to);
   const existingProvider = await lookupInboundMessage("EMAIL", distributorId, event.email_id.trim());
   if (existingProvider) return ackFor(event.email_id, true);
 
