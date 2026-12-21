@@ -505,7 +505,7 @@ describe("signed inbound email and WhatsApp webhooks", () => {
         "http://voltquote.local/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=abc123",
       ),
     );
-    expect(bad.status).toBe(401);
+    expect(bad.status).toBe(403);
   });
 
   it("fails closed on missing or invalid WhatsApp POST signatures", async () => {
