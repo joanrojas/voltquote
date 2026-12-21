@@ -1,4 +1,4 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
@@ -19,7 +19,7 @@ import { evaluateApprovalGates, gatesAreClear } from "./approval-gates";
 import {
   applyEffectiveTrafficLight,
   brandsDiffer,
-  normalizeBrandKey,
+  requestedBrandDiffers,
   requiresNomDisclaimer,
 } from "./exception-review";
 import { ApiError } from "./errors";
@@ -99,9 +99,8 @@ function resolveInside(root: string, relativePath: string): string {
 
 function pinsMatch(provided: string | undefined, expected: string): boolean {
   if (!provided) return false;
-  const left = Buffer.from(provided);
-  const right = Buffer.from(expected);
-  if (left.length !== right.length) return false;
+  const left = createHash("sha256").update(provided).digest();
+  const right = createHash("sha256").update(expected).digest();
   return timingSafeEqual(left, right);
 }
 
@@ -123,10 +122,16 @@ function allowedUomsForSku(sku: { selling_uom: string; base_uom?: string } | nul
 export function detectRequestedBusbarFamilies(raw: string): string[] {
   const text = raw.toUpperCase();
   const families: string[] = [];
-  if (/\bQO\b/.test(text) || /SQUARE\s*D/.test(text) || /\bQOD\b/.test(text)) families.push("QO");
-  if (/\bQP\b/.test(text) || (/\bSIEMENS\b/.test(text) && /\b(QP|PASTILLA|INT)/.test(text))) families.push("QP");
-  if (/\bSH200\b/.test(text) || (/\bABB\b/.test(text) && /\b(PASTILLA|BREAKER|INT)/.test(text))) families.push("DIN");
-  if (/\bBR\b/.test(text) && /\bEATON\b/.test(text)) families.push("BR");
+  if (/\bQO\d/.test(text) || /\bQOB\d/.test(text) || /\bQO\b/.test(text) || /SQUARE\s*D/.test(text) || /\bQOD\b/.test(text)) {
+    families.push("QO");
+  }
+  if (/\bQP\b/.test(text) || /\bQ[123]\d{2}\b/.test(text) || (/\bSIEMENS\b/.test(text) && /\b(QP|PASTILLA|INT)/.test(text))) {
+    families.push("QP");
+  }
+  if (/\bSH200\b/.test(text) || /\bSH2\d{2}/.test(text) || (/\bABB\b/.test(text) && /\b(PASTILLA|BREAKER|INT)/.test(text))) {
+    families.push("DIN");
+  }
+  if ((/\bBR\b/.test(text) || /\bBR\d/.test(text)) && (/\bEATON\b/.test(text) || /\bBR\d/.test(text))) families.push("BR");
   return [...new Set(families)];
 }
 
@@ -181,10 +186,26 @@ function nomDisclaimerRequired(args: {
   originalBrand?: string | null;
 }): boolean {
   if (args.matchType === "EQUIVALENT") return true;
-  if (args.matchType !== "MANUAL") return false;
   if (brandsDiffer(args.originalBrand, args.selectedBrand)) return true;
-  const requested = normalizeBrandKey(args.raw);
-  return brandsDiffer(requested, args.selectedBrand);
+  return requestedBrandDiffers(args.raw, args.selectedBrand);
+}
+
+function resolvePatchedMatchType(
+  current: WorkspaceQuoteLine,
+  nextSku: string | null,
+  requested?: MatchType,
+): MatchType {
+  if (!nextSku) return "UNMATCHED";
+  const swappedAwayFromOriginal = Boolean(current.ai_original_sku_id && nextSku !== current.ai_original_sku_id);
+  if (current.match_type === "EQUIVALENT" && nextSku === current.matched_sku_id) {
+    return "EQUIVALENT";
+  }
+  if (swappedAwayFromOriginal) {
+    return requested === "EQUIVALENT" ? "EQUIVALENT" : "MANUAL";
+  }
+  if (nextSku === current.ai_original_sku_id) return "EXACT";
+  if (requested && requested !== "EXACT") return requested;
+  return current.match_type === "UNMATCHED" ? "MANUAL" : current.match_type;
 }
 
 function enrichCandidates(
@@ -542,7 +563,7 @@ function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
 
 function totalsView(stored: StoredRfq): QuoteTotalsView {
   const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "DISCARDED");
-  const hasEq = stored.quote_lines.some((l) => l.match_type === "EQUIVALENT" && isLiveLine(l));
+  const hasEq = stored.quote_lines.some((l) => requiresNomDisclaimer(l) && isLiveLine(l));
   return {
     currency: stored.quote.currency,
     fx_rate_applied: stored.quote.fx_rate_applied.toFixed(4),
@@ -1372,13 +1393,7 @@ export async function patchQuoteLine(
   else if (body.status_override) current.status_override = body.status_override;
 
   const nextSku = body.matched_sku_id === undefined ? current.matched_sku_id : body.matched_sku_id;
-  const nextMatchType: MatchType =
-    body.match_type ??
-    (body.matched_sku_id && body.matched_sku_id !== current.ai_original_sku_id
-      ? body.matched_sku_id === current.ai_original_sku_id
-        ? current.match_type
-        : "MANUAL"
-      : current.match_type);
+  const nextMatchType = resolvePatchedMatchType(current, nextSku, body.match_type);
 
   if (nextSku) {
     assertMountCompatibleTarget(catalog, current, rfqLine.raw_text, nextSku);

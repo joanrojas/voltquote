@@ -193,7 +193,6 @@ async function getPool(): Promise<PgPool> {
     connectionTimeoutMillis: 8_000,
     idleTimeoutMillis: 10_000,
     ssl: sslConfigForUrl(url),
-    options: "-c statement_timeout=15000",
   });
   pool.on("error", () => {
     // Idle client errors must not crash the process or leak connection details.
@@ -225,6 +224,7 @@ export async function withAppClient<T>(
     client = await pool.connect();
     await client.query("BEGIN");
     await client.query("SET LOCAL ROLE voltquote_app");
+    await client.query("SET LOCAL statement_timeout = '15000'");
     await client.query("SELECT set_config('app.distributor_id', $1, true)", [distributorId]);
     const result = await fn(client);
     await client.query("COMMIT");

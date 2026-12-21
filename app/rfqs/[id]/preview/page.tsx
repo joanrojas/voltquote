@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { api, newIdempotencyKey } from "@/lib/api-client";
+import { requiresNomDisclaimer } from "@/lib/exception-review";
 import { formatMxn, importeConLetra } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 import { ErpOrderPanel } from "@/components/erp-order-panel";
@@ -146,7 +147,11 @@ export default function QuotePreviewPage() {
                 <td className="px-2 py-2">{line.sku?.erp_code ?? "—"}</td>
                 <td className="px-2 py-2">
                   {line.sku?.raw_description ?? line.raw_text}
-                  {line.match_type === "EQUIVALENT" ? " · Equivalente" : ""}
+                  {requiresNomDisclaimer(line)
+                    ? line.match_type === "MANUAL"
+                      ? " · Cambio de marca"
+                      : " · Equivalente"
+                    : ""}
                   {pending ? " · Por cotizar / Pendiente" : ""}
                 </td>
                 <td className="px-2 py-2">

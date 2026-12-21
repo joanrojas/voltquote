@@ -1,4 +1,5 @@
 import { CFDI_NOTICE, COPPER_VALIDITY_DISCLAIMER, NOM_EQUIVALENT_DISCLAIMER } from "../approval-gates";
+import { requiresNomDisclaimer } from "../exception-review";
 import { formatMxn, importeConLetra } from "../money";
 import type { QuotePdfModel } from "./quote-document";
 
@@ -65,7 +66,12 @@ export function renderSimpleQuotePdf(model: QuotePdfModel): Buffer {
   rows.push("#  Codigo            Cant  UM      P.Neto        Importe");
   for (const line of model.lines.filter((l) => l.status_override !== "DISCARDED")) {
     const pending = line.status_override === "POR_COTIZAR";
-    const desc = `${line.sku?.raw_description ?? line.raw_text}${pending ? " · Por cotizar / Pendiente" : ""}`;
+    const substituteTag = requiresNomDisclaimer(line)
+      ? line.match_type === "MANUAL"
+        ? " · Cambio de marca"
+        : " · Equivalente"
+      : "";
+    const desc = `${line.sku?.raw_description ?? line.raw_text}${substituteTag}${pending ? " · Por cotizar / Pendiente" : ""}`;
     rows.push(
       `${String(line.line_number).padEnd(3)} ${(line.sku?.erp_code ?? "-").padEnd(16)} ${
         pending ? "-" : String(line.quoted_qty)

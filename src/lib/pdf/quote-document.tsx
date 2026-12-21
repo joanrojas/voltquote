@@ -2,6 +2,7 @@ import React from "react";
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { CanonicalCustomerRecord, Distributor, Quote } from "@voltquote/schema";
 import { CFDI_NOTICE, COPPER_VALIDITY_DISCLAIMER, NOM_EQUIVALENT_DISCLAIMER } from "../approval-gates";
+import { requiresNomDisclaimer } from "../exception-review";
 import { formatMxn, importeConLetra } from "../money";
 import type { QuoteTotalsView, WorkspaceQuoteLine } from "../types";
 
@@ -94,7 +95,11 @@ export function QuotePdfDocument({ model }: { model: QuotePdfModel }) {
             <Text style={{ width: "16%" }}>{line.sku?.erp_code ?? "—"}</Text>
             <Text style={{ width: "28%" }}>
               {line.sku?.raw_description ?? line.raw_text}
-              {line.match_type === "EQUIVALENT" ? " · Equivalente" : ""}
+              {requiresNomDisclaimer(line)
+                ? line.match_type === "MANUAL"
+                  ? " · Cambio de marca"
+                  : " · Equivalente"
+                : ""}
               {line.status_override === "POR_COTIZAR" ? " · Por cotizar / Pendiente" : ""}
               {line.conversion_formula ? ` · ${line.conversion_formula}` : ""}
             </Text>

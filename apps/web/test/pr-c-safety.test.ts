@@ -1,17 +1,94 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  approveQuote,
   bulkApproveGreen,
   createRfq,
+  detectRequestedBusbarFamilies,
   getWorkspace,
   patchQuoteLine,
   searchCatalog,
 } from "../src/lib/quote-service";
+import { NOM_EQUIVALENT_DISCLAIMER } from "../src/lib/approval-gates";
 import { ApiError } from "../src/lib/errors";
 import { pinAttemptKey, pinFailureCount, resetPinRateLimit } from "../src/lib/pin-rate-limit";
 import { recommendedValidUntil } from "../src/lib/pricing-bridge";
 import { partitionExceptionReview } from "../src/lib/exception-review";
+import { inflateSync } from "node:zlib";
 import { renderApprovedQuotePdf } from "../src/lib/pdf/render-quote-pdf";
+
+function inflatedPdfText(buffer: Buffer): string {
+  const raw = buffer.toString("latin1");
+  const chunks = [raw];
+  const streamRe = /stream\r?\n([\s\S]*?)endstream/g;
+  let match: RegExpExecArray | null;
+  while ((match = streamRe.exec(raw))) {
+    try {
+      chunks.push(inflateSync(Buffer.from(match[1] ?? "", "latin1")).toString("latin1"));
+    } catch {
+      // react-pdf streams that are not raw deflate stay in the latin1 fallback
+    }
+  }
+  return chunks
+    .join("\n")
+    .replace(/<([0-9A-Fa-f]+)>/g, (_, hex: string) => Buffer.from(hex, "hex").toString("latin1"));
+}
 import { resetAll, sandboxTenant } from "./helpers";
+
+async function clearQuoteForApproval(
+  tenant: Awaited<ReturnType<typeof sandboxTenant>>,
+  rfqId: string,
+) {
+  let workspace = await getWorkspace(tenant, rfqId);
+  for (const line of workspace.quote_lines) {
+    if (line.status_override !== "ACTIVE") continue;
+    if (line.flags.includes("UOM_CONVERTED") && !line.uom_confirmed_by_user_id) {
+      await patchQuoteLine(tenant, rfqId, line.id, {
+        expected_quote_version: workspace.quote.version,
+        confirm_uom: true,
+      });
+      workspace = await getWorkspace(tenant, rfqId);
+    }
+    const current = workspace.quote_lines.find((entry) => entry.id === line.id)!;
+    if (current.flags.includes("STALE_COPPER") && !current.copper_price_confirmed_at) {
+      await patchQuoteLine(tenant, rfqId, current.id, {
+        expected_quote_version: workspace.quote.version,
+        confirm_stale_copper: true,
+      });
+      workspace = await getWorkspace(tenant, rfqId);
+    }
+    const again = workspace.quote_lines.find((entry) => entry.id === line.id)!;
+    if (
+      (again.match_type === "EQUIVALENT" || again.nom_disclaimer_required) &&
+      !again.equivalent_confirmed_by_user_id
+    ) {
+      await patchQuoteLine(tenant, rfqId, again.id, {
+        expected_quote_version: workspace.quote.version,
+        confirm_equivalent_nom_disclaimer: true,
+      });
+      workspace = await getWorkspace(tenant, rfqId);
+    }
+    const latest = workspace.quote_lines.find((entry) => entry.id === line.id)!;
+    if (latest.flags.includes("BELOW_MARGIN_FLOOR") && !latest.margin_approved_by_user_id) {
+      await patchQuoteLine(tenant, rfqId, latest.id, {
+        expected_quote_version: workspace.quote.version,
+        margin_override: {
+          reason_code: "COMPETITOR_MATCH",
+          supervisor_pin: TEST_SUPERVISOR_PIN,
+        },
+      });
+      workspace = await getWorkspace(tenant, rfqId);
+    }
+    const ready = workspace.quote_lines.find((entry) => entry.id === line.id)!;
+    if (ready.traffic_light === "RED") {
+      await patchQuoteLine(tenant, rfqId, ready.id, {
+        expected_quote_version: workspace.quote.version,
+        status_override: "POR_COTIZAR",
+      });
+      workspace = await getWorkspace(tenant, rfqId);
+    }
+  }
+  return getWorkspace(tenant, rfqId);
+}
 
 const TEST_SUPERVISOR_PIN = `pin-${crypto.randomUUID()}`;
 
@@ -132,6 +209,83 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
     });
     expect(confirmed.updated_line.equivalent_confirmed_by_user_id).toBeTruthy();
     expect(confirmed.approval_gates.find((gate) => gate.code === "UNCONFIRMED_EQUIVALENT")?.blocked).toBe(false);
+  });
+
+  it("does not let match_type EXACT clear NOM on a cross-brand swap or AI equivalent", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(
+      tenant,
+      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m" },
+      "idem-nom-exact-bypass",
+    );
+    const line = created.quote_lines[0]!;
+    const hits = await searchCatalog(tenant, "THW 12 negro Viakon");
+    const viakon = hits.find((hit) => /VIAKON/i.test(hit.canonical_brand) || /VIAKON/i.test(hit.brand_raw));
+    expect(viakon).toBeTruthy();
+    const swapped = await patchQuoteLine(tenant, created.rfq.id, line.id, {
+      expected_quote_version: created.quote.version,
+      matched_sku_id: viakon!.erp_sku_id,
+      match_type: "EXACT",
+    });
+    expect(swapped.updated_line.match_type).not.toBe("EXACT");
+    expect(swapped.updated_line.nom_disclaimer_required).toBe(true);
+    expect(swapped.approval_gates.find((gate) => gate.code === "UNCONFIRMED_EQUIVALENT")?.blocked).toBe(true);
+
+    const equivalentSource = await createRfq(
+      tenant,
+      { pasted_text: "3 pastillas QO de 20" },
+      "idem-nom-eq-source",
+    );
+    const sourceLine = equivalentSource.quote_lines[0]!;
+    const alt = sourceLine.candidate_alternatives.find((candidate) => candidate.erp_sku_id !== sourceLine.matched_sku_id);
+    expect(alt).toBeTruthy();
+    const asEquivalent = await patchQuoteLine(tenant, equivalentSource.rfq.id, sourceLine.id, {
+      expected_quote_version: equivalentSource.quote.version,
+      matched_sku_id: alt!.erp_sku_id,
+      match_type: "EQUIVALENT",
+    });
+    expect(asEquivalent.updated_line.match_type).toBe("EQUIVALENT");
+    const downgraded = await patchQuoteLine(tenant, equivalentSource.rfq.id, sourceLine.id, {
+      expected_quote_version: asEquivalent.quote_version,
+      match_type: "EXACT",
+    });
+    expect(downgraded.updated_line.match_type).toBe("EQUIVALENT");
+    expect(downgraded.updated_line.nom_disclaimer_required).toBe(true);
+    expect(downgraded.approval_gates.find((gate) => gate.code === "UNCONFIRMED_EQUIVALENT")?.blocked).toBe(true);
+  });
+
+  it("keeps NOM_EQUIVALENT_DISCLAIMER on WhatsApp and PDF after a cross-brand MANUAL swap", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(
+      tenant,
+      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m" },
+      "idem-nom-export",
+    );
+    const line = created.quote_lines[0]!;
+    const hits = await searchCatalog(tenant, "THW 12 negro Viakon");
+    const viakon = hits.find((hit) => /VIAKON/i.test(hit.canonical_brand) || /VIAKON/i.test(hit.brand_raw));
+    expect(viakon).toBeTruthy();
+    await patchQuoteLine(tenant, created.rfq.id, line.id, {
+      expected_quote_version: created.quote.version,
+      matched_sku_id: viakon!.erp_sku_id,
+      match_type: "MANUAL",
+    });
+    const ready = await clearQuoteForApproval(tenant, created.rfq.id);
+    expect(ready.totals.has_equivalent_lines).toBe(true);
+    const approved = await approveQuote(tenant, created.rfq.id, ready.quote.version, "idem-nom-export-approve");
+    expect(approved.whatsapp_summary).toContain(NOM_EQUIVALENT_DISCLAIMER);
+    const pdf = await renderApprovedQuotePdf(tenant, created.rfq.id, "idem-nom-export-pdf");
+    expect(pdf.buffer.subarray(0, 4).toString()).toBe("%PDF");
+    expect(pdf.whatsapp_summary).toContain(NOM_EQUIVALENT_DISCLAIMER);
+    expect(inflatedPdfText(pdf.buffer)).toContain("NOM-001-SEDE");
+  });
+
+  it("detects compact breaker codes without brand names", () => {
+    expect(detectRequestedBusbarFamilies("QO120")).toContain("QO");
+    expect(detectRequestedBusbarFamilies("QOB120")).toContain("QO");
+    expect(detectRequestedBusbarFamilies("SH201-C20")).toContain("DIN");
+    expect(detectRequestedBusbarFamilies("BR120")).toContain("BR");
+    expect(detectRequestedBusbarFamilies("Q120")).toContain("QP");
   });
 
   it("decrements exception counters after confirmations and bulk-approves greens", async () => {

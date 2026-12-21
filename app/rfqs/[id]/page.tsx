@@ -190,10 +190,11 @@ export default function ReviewWorkspacePage() {
         bulkGreen.mutate();
       } else if (event.key === "Enter" && active) {
         if (active.traffic_light === "RED") setDrawerOpen(true);
-        else if (active.flags.includes("UOM_CONVERTED")) patch.mutate({ lineId: active.id, confirm_uom: true });
-        else if (requiresNomDisclaimer(active)) {
+        else if (active.flags.includes("UOM_CONVERTED") && !active.uom_confirmed_by_user_id) {
+          patch.mutate({ lineId: active.id, confirm_uom: true });
+        } else if (requiresNomDisclaimer(active) && !active.equivalent_confirmed_by_user_id) {
           patch.mutate({ lineId: active.id, confirm_equivalent_nom_disclaimer: true });
-        } else if (active.flags.includes("STALE_COPPER")) {
+        } else if (active.flags.includes("STALE_COPPER") && !active.copper_price_confirmed_at) {
           patch.mutate({ lineId: active.id, confirm_stale_copper: true });
         }
       }

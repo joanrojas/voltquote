@@ -86,25 +86,49 @@ export function inboxItemHasExceptions(traffic: {
   return traffic.red > 0 || traffic.yellow > 0 || traffic.por_cotizar > 0;
 }
 
-export function normalizeBrandKey(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const text = value
+function brandText(value: string): string {
+  return value
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
     .toUpperCase();
-  if (/SQUARE\s*D|SCHNEIDER|\bSQD\b|\bQO\b/.test(text)) return "SQUARE_D";
-  if (/SIEMENS|\bQP\b/.test(text)) return "SIEMENS";
-  if (/\bABB\b|SH200/.test(text)) return "ABB";
-  if (/EATON|\bBR\b/.test(text)) return "EATON";
-  if (/CONDUMEX/.test(text)) return "CONDUMEX";
-  if (/VIAKON/.test(text)) return "VIAKON";
-  if (/IUSA/.test(text)) return "IUSA";
-  if (/LEVITON/.test(text)) return "LEVITON";
-  return text.replace(/[^A-Z0-9]+/g, " ").trim() || null;
+}
+
+export function knownBrandKey(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const text = brandText(value);
+  if (text === "SQUARE_D" || /SQUARE[\s_]*D|SCHNEIDER|\bSQD\b|\bQO\d|\bQOB\d|\bQO\b/.test(text)) {
+    return "SQUARE_D";
+  }
+  if (text === "SIEMENS" || /SIEMENS|\bQP\b|\bQ[123]\d{2}\b/.test(text)) return "SIEMENS";
+  if (text === "ABB" || /\bABB\b|SH200|\bSH2\d{2}/.test(text)) return "ABB";
+  if (text === "EATON" || /EATON|\bBR\d|\bBR\b/.test(text)) return "EATON";
+  if (text === "CONDUMEX" || /CONDUMEX/.test(text)) return "CONDUMEX";
+  if (text === "VIAKON" || /VIAKON/.test(text)) return "VIAKON";
+  if (text === "IUSA" || /IUSA/.test(text)) return "IUSA";
+  if (text === "LEVITON" || /LEVITON/.test(text)) return "LEVITON";
+  if (text === "LEGRAND" || /LEGRAND/.test(text)) return "LEGRAND";
+  if (text === "MERSEN" || /MERSEN|FERRAZ/.test(text)) return "MERSEN";
+  return null;
+}
+
+export function normalizeBrandKey(value: string | null | undefined): string | null {
+  const known = knownBrandKey(value);
+  if (known) return known;
+  if (!value) return null;
+  return brandText(value).replace(/[^A-Z0-9]+/g, " ").trim() || null;
 }
 
 export function brandsDiffer(left: string | null | undefined, right: string | null | undefined): boolean {
   const a = normalizeBrandKey(left);
   const b = normalizeBrandKey(right);
   return Boolean(a && b && a !== b);
+}
+
+export function requestedBrandDiffers(
+  raw: string | null | undefined,
+  selectedBrand: string | null | undefined,
+): boolean {
+  const requested = knownBrandKey(raw);
+  const selected = normalizeBrandKey(selectedBrand);
+  return Boolean(requested && selected && requested !== selected);
 }
