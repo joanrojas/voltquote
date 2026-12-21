@@ -433,6 +433,46 @@ describe("Wave 1.1 matcher regressions", () => {
     expect(parsed.specs.amps).toBe(20);
   });
 
+  it("parses roll counts before the 100 m pack length so 3 rollos de 100 m is 3 rolls", () => {
+    for (const raw of ["3 rollos de 100 m", "3 rollos de 100m", "2 rollos de 100 mts", "3 rollos 100m"]) {
+      const parsed = parseMexicanElectricalQuery(raw);
+      const expectedQty = raw.startsWith("2 ") ? 2 : 3;
+      expect(parsed.qty, raw).toBe(expectedQty);
+      expect(parsed.uom, raw).toBe("RLL100");
+      expect(parsed.wants_roll, raw).toBe(true);
+    }
+
+    const meters = parseMexicanElectricalQuery("100 m cable 12 negro THW Condumex");
+    expect(meters.qty).toBe(100);
+    expect(meters.uom).toBe("M");
+  });
+
+  it("extracts Mexican counter gauge from cable del 12 and clears the missing-gauge flag", () => {
+    const branded = parseMexicanElectricalQuery("cable del 12 rojo THW Condumex");
+    expect(branded.category).toBe("cable");
+    expect(branded.specs.gauge_awg).toBe("12");
+    expect(branded.specs.color).toBe("rojo");
+    expect(branded.brand).toBe("CONDUMEX");
+    expect(branded.missing_critical_spec).toBe(false);
+
+    for (const [raw, gauge] of [
+      ["cable del 12", "12"],
+      ["del 10", "10"],
+      ["cable del 14", "14"],
+      ["del 8 rojo", "8"],
+      ["cable del 6", "6"],
+      ["del 4 THW", "4"],
+      ["20m del 12 THW", "12"],
+    ] as const) {
+      const parsed = parseMexicanElectricalQuery(raw);
+      expect(parsed.category, raw).toBe("cable");
+      expect(parsed.specs.gauge_awg, raw).toBe(gauge);
+    }
+
+    const missingGauge = parseMexicanElectricalQuery("cable del 12");
+    expect(missingGauge.specs.gauge_awg).toBe("12");
+  });
+
   it("parses Mexican thousands-grouped and decimal-comma BOM quantities", () => {
     expect(parseBomQty("1,200")).toBe(1200);
     expect(parseBomQty("1,200.50")).toBe(1200.5);

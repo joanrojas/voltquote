@@ -4,9 +4,21 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CanonicalSkuRecordSchema } from "@voltquote/schema";
 import { generateSandbox } from "../src/generate.js";
+import { generateCustomers } from "../src/customers.js";
 import { assertEquivalentSymmetry, mountsAreCompatible } from "../src/equivalents.js";
 import type { BrandEquivalent } from "@voltquote/schema";
 import type { CatalogSku } from "../src/catalog.js";
+
+const BUYER_VISIBLE_SCAFFOLDING = /tramp|trap|golden/i;
+const MINIATURE_BREAKER_SERIES = new Set(["QO", "QOB", "QP", "SH200", "BR"]);
+const FUSE_CLASS_VOLTAGE_V: Record<string, number> = {
+  "FRS-R": 600,
+  LPJ: 600,
+  "KTN-R": 250,
+  "LPN-RK": 250,
+  "TRS-R": 600,
+  A6D: 600,
+};
 
 const tempDirs: string[] = [];
 
@@ -115,5 +127,58 @@ describe("sandbox generator", () => {
     expect(duplicates.every((s) => !/-DUP\d+$/.test(s.erp_sku_id))).toBe(true);
     expect(duplicates.some((s) => s.is_active === false)).toBe(true);
     expect(duplicates.some((s) => s.manufacturer_part_number === "*")).toBe(true);
+  });
+
+  it("keeps 1P miniature breakers below 100 A and fuse voltages aligned with class", async () => {
+    const outDir = sandboxTempDir("vq-specs-");
+    await generateSandbox({ outDir });
+    const skus = readFileSync(join(outDir, "skus.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as CatalogSku);
+
+    const unrealistic1p = skus.filter(
+      (s) =>
+        s.category === "breaker" &&
+        MINIATURE_BREAKER_SERIES.has(s.structured_specs.series ?? "") &&
+        s.structured_specs.poles === 1 &&
+        (s.structured_specs.amps ?? 0) >= 100,
+    );
+    expect(unrealistic1p).toEqual([]);
+    expect(skus.some((s) => s.erp_sku_id === "QO2100" && s.structured_specs.amps === 100)).toBe(true);
+    expect(skus.some((s) => s.erp_sku_id === "SQD-HDL3100")).toBe(true);
+
+    const fuses = skus.filter((s) => s.category === "fuse" && s.structured_specs.fuse_class);
+    expect(fuses.length).toBeGreaterThan(0);
+    for (const fuse of fuses) {
+      const expected = FUSE_CLASS_VOLTAGE_V[fuse.structured_specs.fuse_class ?? ""];
+      expect(expected, fuse.erp_sku_id).toBeDefined();
+      expect(fuse.structured_specs.voltage_v, fuse.erp_sku_id).toBe(expected);
+      expect(fuse.raw_description, fuse.erp_sku_id).toContain(`${expected}V`);
+      const inverted = expected === 250 ? "600V" : "250V";
+      expect(fuse.raw_description, fuse.erp_sku_id).not.toContain(inverted);
+    }
+  });
+
+  it("strips tramp/trap/golden scaffolding from buyer-visible customer and RFQ names", async () => {
+    const outDir = sandboxTempDir("vq-hygiene-");
+    await generateSandbox({ outDir });
+    const customers = generateCustomers();
+    for (const customer of customers) {
+      expect(customer.legal_name, customer.erp_customer_id).not.toMatch(BUYER_VISIBLE_SCAFFOLDING);
+    }
+    const trapCustomer = customers.find((c) => c.erp_customer_id === "CLI-0900");
+    expect(trapCustomer?.legal_name).toBe("Instalaciones Eléctricas Regiomontanas S.A. de C.V.");
+    expect(trapCustomer?.price_list_code).toBe("TIER_TRAP_MARGIN");
+    expect(trapCustomer?.default_discount_pct).toBe(28);
+
+    const goldens = JSON.parse(readFileSync(join(outDir, "golden_rfqs.json"), "utf8")) as Array<{
+      id: string;
+      title: string;
+    }>;
+    expect(goldens.some((g) => g.id === "GOLD-TRAP-06")).toBe(true);
+    for (const rfq of goldens) {
+      expect(rfq.title, rfq.id).not.toMatch(BUYER_VISIBLE_SCAFFOLDING);
+    }
   });
 });

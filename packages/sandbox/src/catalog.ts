@@ -40,6 +40,18 @@ const CABLE_COLORS = [
 ] as const;
 const BREAKER_AMPS = [15, 20, 30, 40, 50, 60, 70, 100] as const;
 const BREAKER_POLES = [1, 2, 3] as const;
+/** 1P QO/QOB/QP/SH200/BR miniature breakers top out at 70 A; 100 A is 2P/3P or MCCB. */
+const MAX_1P_MINIATURE_AMPS = 70;
+
+/** UL fuse-class voltages. A6D/FRS-R/TRS-R/LPJ are 600 V; LPN-RK and KTN-R are 250 V. */
+const FUSE_CLASS_VOLTAGE_V: Record<string, number> = {
+  "FRS-R": 600,
+  LPJ: 600,
+  "KTN-R": 250,
+  "LPN-RK": 250,
+  "TRS-R": 600,
+  A6D: 600,
+};
 
 interface BrandCable {
   brand_raw: string;
@@ -289,6 +301,7 @@ function generateBreakers(): CatalogSku[] {
   for (const fam of BREAKER_FAMILIES) {
     for (const poles of BREAKER_POLES) {
       for (const amps of BREAKER_AMPS) {
+        if (poles === 1 && amps > MAX_1P_MINIATURE_AMPS) continue;
         const mpn = breakerMpn(fam, poles, amps);
         const volt = poles === 1 ? fam.voltage_v : poles === 2 ? 240 : 240;
         out.push({
@@ -495,7 +508,10 @@ function generateFuses(): CatalogSku[] {
     for (const amps of [5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100, 125, 150, 200]) {
       for (const cls of fam.classes) {
         const id = `${fam.prefix}-${cls}-${amps}`;
-        const voltage = cls === "LPN-RK" || cls === "A6D" ? 250 : 600;
+        const voltage = FUSE_CLASS_VOLTAGE_V[cls];
+        if (!voltage) {
+          throw new Error(`Missing fuse voltage for class ${cls}`);
+        }
         out.push({
           erp_sku_id: id,
           erp_code: id,

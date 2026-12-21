@@ -129,7 +129,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
       line("100 m cable 12 negro THW Condumex", 100, "M", cableCdx12NgM),
       line("canaleta con adhesivo 25x16 blanca 4 tramos", 4, "TRM3M", canaleta),
     ]),
-    waTpl("GOLD-WA-05", "UoM trap rollos vs metros", [
+    waTpl("GOLD-WA-05", "Acometida cable Condumex nave Santa Catarina", [
       line("250 metros de cable cal 12 negro THW Condumex rollo", 250, "M", cableCdx12Ng100, {
         notes: "UoM trap: meters requested, SKU sold as RLL100",
       }),
@@ -332,7 +332,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
       line("CONTACTOR DILM 40A BOB 220V EATON", 1, "PZA", eatonDilm),
     ]),
     xlTpl("GOLD-XL-16", "BOM Excel A6D y high bay", [
-      line("FUSIBLE A6D 60A MERSEN 250V", 8, "PZA", fuseA6d, ident(fuseA6d)),
+      line("FUSIBLE A6D 60A MERSEN 600V", 8, "PZA", fuseA6d, ident(fuseA6d)),
       line("LUMINARIA LED-HB 36W 127V", 6, "PZA", ledHb),
       line("GABINETE METALICO NEMA 1 303020 CM", 1, "PZA", gabinete),
     ], { includeIdentityColumns: true }),
@@ -379,7 +379,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
   templates.push(
     {
       id: "GOLD-TRAP-01",
-      title: "UoM 100x trap 100 metros rollo",
+      title: "Acometida 100 m cable Condumex Santa Catarina",
       kind: "WHATSAPP_TEXT",
       channel: "WHATSAPP",
       message: "cotízame 100 metros del cable 12 negro THW Condumex rollo 100m",
@@ -437,7 +437,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     },
     {
       id: "GOLD-TRAP-06",
-      title: "Trampa mixta marca omitida",
+      title: "Remodelación eléctrica local Centro Apodaca",
       kind: "WHATSAPP_TEXT",
       channel: "WHATSAPP",
       message: "échame:\n3 pastillitas QO de 20\n50m de poliducto 3/4\ncable 12 rojo THW",
@@ -452,7 +452,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     },
     {
       id: "GOLD-TRAP-07",
-      title: "Trampa MCCB PowerPact vs Tmax",
+      title: "Tablero principal nave industrial Apodaca",
       kind: "WHATSAPP_TEXT",
       channel: "WHATSAPP",
       message: "caja moldeada Tmax 3P 100A ABB",
@@ -465,7 +465,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     },
     {
       id: "GOLD-TRAP-08",
-      title: "Trampa cable sin calibre",
+      title: "Mantenimiento cableado planta Vallejo",
       kind: "WHATSAPP_TEXT",
       channel: "WHATSAPP",
       message: "cotizame cable THW rojo Viakon",
@@ -479,7 +479,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     },
     {
       id: "GOLD-TRAP-09",
-      title: "Trampa QO vs ABB DIN",
+      title: "Tablero derivado nave industrial Apodaca",
       kind: "EXCEL",
       channel: "WEB",
       lines: [
@@ -491,7 +491,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     },
     {
       id: "GOLD-TRAP-10",
-      title: "Trampa contactor sin bobina",
+      title: "CCM bombas planta Vallejo",
       kind: "WHATSAPP_TEXT",
       channel: "WHATSAPP",
       message: "ocupo un contactor 18A TeSys",
@@ -505,7 +505,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     },
     {
       id: "GOLD-TRAP-11",
-      title: "Trampa fusible sin clase",
+      title: "Protección CCM planta Escobedo",
       kind: "EXCEL",
       channel: "WEB",
       lines: [
@@ -518,19 +518,19 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     },
     {
       id: "GOLD-TRAP-12",
-      title: "Trampa metros vs rollo IUSA",
+      title: "Alimentador IUSA sucursal Guadalajara",
       kind: "WHATSAPP_TEXT",
       channel: "WHATSAPP",
       message: "necesito 80 metros cable 10 azul THW IUSA rollo",
       lines: [
         line("necesito 80 metros cable 10 azul THW IUSA rollo", 80, "M", cableIusa10Az, {
-          notes: "UoM trap IUSA roll",
+          notes: "UoM IUSA roll: meters requested, SKU sold as RLL100",
         }),
       ],
     },
     {
       id: "GOLD-TRAP-13",
-      title: "Trampa centro de carga sin montaje",
+      title: "Centro de carga oficinas San Pedro",
       kind: "WHATSAPP_TEXT",
       channel: "WHATSAPP",
       message: "1 centro de carga QOD 6 espacios",
@@ -544,14 +544,14 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     },
     {
       id: "GOLD-TRAP-14",
-      title: "Trampa QP en Excel",
+      title: "Tablero Siemens planta Guadalupe",
       kind: "EXCEL",
       channel: "WEB",
       lines: [line("INT TERM QP 1P 20A SIEMENS", 5, "PZA", siemens20, { allow_equivalent: true })],
     },
     {
       id: "GOLD-TRAP-15",
-      title: "Trampa iluminacion underspec",
+      title: "Alumbrado nave industrial Apodaca",
       kind: "WHATSAPP_TEXT",
       channel: "WHATSAPP",
       message: "ocupo luminarias LED para la nave",
@@ -564,7 +564,7 @@ export async function generateGoldenRfqs(input: GoldenBuildInput): Promise<Golde
     },
     {
       id: "GOLD-TRAP-16",
-      title: "Margen bajo piso — cuenta precio especial",
+      title: "Tableros QO Instalaciones Eléctricas Regiomontanas",
       kind: "WHATSAPP_TEXT",
       channel: "WHATSAPP",
       customer_erp_id: "CLI-0900",

@@ -56,7 +56,7 @@ const NAMES = [
   ["CLI-0612", "CONT880101GH4", "Contratistas MEP del Bajío", 2],
   ["CLI-0708", "TABL920404IJ5", "Tableros y Controles Regios", 3],
   ["CLI-0815", "ELEC770707KL6", "Instalaciones Eléctricas Vallejo", 1],
-  ["CLI-0900", "TRAP010101MN4", "Cuenta Precio Especial — trampa de margen", 5],
+  ["CLI-0900", "IER850315RN4", "Instalaciones Eléctricas Regiomontanas S.A. de C.V.", 5],
 ] as const;
 
 export function generateCustomers(): CanonicalCustomerRecord[] {
