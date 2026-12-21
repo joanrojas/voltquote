@@ -273,6 +273,11 @@ describe("signed inbound email and WhatsApp webhooks", () => {
       }),
     );
     expect(response.status).toBe(401);
+    const envelope = (await response.json()) as { error?: { message?: string } };
+    expect(envelope.error?.message).toMatch(/no configurado/i);
+    expect(JSON.stringify(envelope)).not.toMatch(
+      /POSTMARK_WEBHOOK_SECRET|RESEND_WEBHOOK_SECRET|WHATSAPP_APP_SECRET|WHATSAPP_VERIFY_TOKEN/,
+    );
   });
 
   it("rejects an invalid Postmark HMAC with 401", async () => {

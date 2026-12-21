@@ -81,6 +81,36 @@ function storeFilePath(distributorId: string): string {
   return join(sandboxStoreDir(), `${distributorId}.json`);
 }
 
+const SANDBOX_INBOX_SEED_SNAPSHOT = "__sandbox_inbox_seed.json";
+
+function sandboxInboxSeedSnapshotPath(): string {
+  return join(sandboxStoreDir(), SANDBOX_INBOX_SEED_SNAPSHOT);
+}
+
+/** File-store snapshot of the seeded Golden RFQ inbox so tests and cold starts skip rematching. */
+export function readSandboxInboxSeedSnapshot(): MemoryStore | null {
+  const path = sandboxInboxSeedSnapshotPath();
+  if (!existsSync(path)) return null;
+  try {
+    const parsed = JSON.parse(readFileSync(path, "utf8")) as SerializedStore;
+    const store = deserialize(parsed);
+    if (!store.seeded || store.rfqs.size === 0 || !store.customersSeeded) return null;
+    return store;
+  } catch {
+    return null;
+  }
+}
+
+export function writeSandboxInboxSeedSnapshot(store: MemoryStore): void {
+  if (!store.seeded || store.rfqs.size === 0 || !store.customersSeeded) return;
+  const dir = sandboxStoreDir();
+  mkdirSync(dir, { recursive: true });
+  const path = sandboxInboxSeedSnapshotPath();
+  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, JSON.stringify(serialize(cloneStore(store))));
+  renameSync(tmp, path);
+}
+
 function serialize(store: MemoryStore): SerializedStore {
   return {
     rfqs: [...store.rfqs.entries()],
@@ -207,6 +237,18 @@ export async function resetPostgresPool(): Promise<void> {
   globalPg.__voltquotePgPool = undefined;
   globalPg.__voltquotePgPoolUrl = undefined;
   if (pool) await pool.end().catch(() => undefined);
+}
+
+/** Lightweight connectivity probe for `/api/health`. Never returns connection strings or errors. */
+export async function pingPostgres(): Promise<boolean> {
+  if (!process.env.DATABASE_URL?.trim()) return true;
+  try {
+    const pool = await getPool();
+    await pool.query("SELECT 1");
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function translateStoreError(error: unknown): never {

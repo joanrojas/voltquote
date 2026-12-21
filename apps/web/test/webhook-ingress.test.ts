@@ -173,6 +173,7 @@ describe("IN-01 public signed webhook ingress on hosted Vercel", () => {
     expect(isPublicWebhookIngressPath("/api/webhooks/whatsapp")).toBe(true);
     expect(isHostedViewerProtectedApiPath("/api/rfqs")).toBe(true);
     expect(isHostedViewerProtectedApiPath("/api/webhooks/whatsapp")).toBe(false);
+    expect(isHostedViewerProtectedApiPath("/api/health")).toBe(false);
   });
 
   it("lets middleware pass webhook and SSR paths without HTTP 401", async () => {
@@ -190,6 +191,10 @@ describe("IN-01 public signed webhook ingress on hosted Vercel", () => {
 
     const entrar = await middleware(new NextRequest("http://voltquote.local/entrar"));
     expect(entrar.status).not.toBe(401);
+
+    const health = await middleware(new NextRequest("http://voltquote.local/api/health"));
+    expect(health.status).not.toBe(401);
+    expect(health.headers.get("x-middleware-next")).toBe("1");
   });
 
   it("rejects unsigned email and WhatsApp POSTs under VERCEL=1 without falling back to viewer auth", async () => {
@@ -231,6 +236,23 @@ describe("IN-01 public signed webhook ingress on hosted Vercel", () => {
   });
 
   it("fails closed when webhook secrets are unset under VERCEL=1", async () => {
+    delete process.env.RESEND_WEBHOOK_SECRET;
+    const resendBody = JSON.stringify({ type: "email.received", data: { email_id: "email-nosecret" } });
+    const resend = await emailPost(
+      jsonRequest("http://voltquote.local/api/webhooks/email/inbound", resendBody, {
+        "svix-id": "msg_nosecret",
+        "svix-timestamp": String(Math.floor(Date.now() / 1000)),
+        "svix-signature": "v1,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+      }),
+    );
+    expect(resend.status).toBe(401);
+    const resendUnconfigured = await spanishError(resend);
+    expect(resendUnconfigured.error?.message).toMatch(/no configurado/i);
+    expect(JSON.stringify(resendUnconfigured)).not.toMatch(
+      /POSTMARK_WEBHOOK_SECRET|RESEND_WEBHOOK_SECRET|WHATSAPP_APP_SECRET|WHATSAPP_VERIFY_TOKEN/,
+    );
+    process.env.RESEND_WEBHOOK_SECRET = RESEND_SECRET;
+
     delete process.env.POSTMARK_WEBHOOK_SECRET;
     const emailBody = JSON.stringify(postmarkPayload({ MessageID: "<ingress-nosecret@cliente.mx>" }));
     const email = await emailPost(
@@ -239,7 +261,11 @@ describe("IN-01 public signed webhook ingress on hosted Vercel", () => {
       }),
     );
     expect(email.status).toBe(401);
-    expect((await spanishError(email)).error?.message).toMatch(/no configurado/i);
+    const emailUnconfigured = await spanishError(email);
+    expect(emailUnconfigured.error?.message).toMatch(/no configurado/i);
+    expect(JSON.stringify(emailUnconfigured)).not.toMatch(
+      /POSTMARK_WEBHOOK_SECRET|RESEND_WEBHOOK_SECRET|WHATSAPP_APP_SECRET|WHATSAPP_VERIFY_TOKEN/,
+    );
 
     delete process.env.WHATSAPP_APP_SECRET;
     const waBody = JSON.stringify(whatsappTextPayload("wamid.NOSECRET"));
@@ -249,7 +275,11 @@ describe("IN-01 public signed webhook ingress on hosted Vercel", () => {
       }),
     );
     expect(wa.status).toBe(401);
-    expect((await spanishError(wa)).error?.message).toMatch(/no configurado/i);
+    const waUnconfigured = await spanishError(wa);
+    expect(waUnconfigured.error?.message).toMatch(/no configurado/i);
+    expect(JSON.stringify(waUnconfigured)).not.toMatch(
+      /POSTMARK_WEBHOOK_SECRET|RESEND_WEBHOOK_SECRET|WHATSAPP_APP_SECRET|WHATSAPP_VERIFY_TOKEN/,
+    );
   });
 
   it("accepts a valid provider signature with no viewer cookie or identity header", async () => {
@@ -333,7 +363,11 @@ describe("IN-01 public signed webhook ingress on hosted Vercel", () => {
       ),
     );
     expect(unset.status).toBe(403);
-    expect((await spanishError(unset)).error?.message).toMatch(/no configurado/i);
+    const unsetBody = await spanishError(unset);
+    expect(unsetBody.error?.message).toMatch(/no configurado/i);
+    expect(JSON.stringify(unsetBody)).not.toMatch(
+      /POSTMARK_WEBHOOK_SECRET|RESEND_WEBHOOK_SECRET|WHATSAPP_APP_SECRET|WHATSAPP_VERIFY_TOKEN/,
+    );
   });
 
   it("keeps non-webhook APIs fail-closed under VERCEL=1 even when webhook headers are sent", async () => {

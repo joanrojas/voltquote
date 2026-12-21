@@ -5,14 +5,19 @@ function isPublicWebhookIngressPath(pathname: string): boolean {
   return pathname === "/api/webhooks" || pathname.startsWith("/api/webhooks/");
 }
 
+function isPublicHealthPath(pathname: string): boolean {
+  return pathname === "/api/health";
+}
+
 /**
  * Hosted viewer auth stays in route handlers (`withTenant`).
  * This middleware never returns HTTP 401: SSR pages must render signed-out,
- * and `/api/webhooks/*` must remain reachable by providers without a viewer cookie.
+ * `/api/webhooks/*` must remain reachable by providers without a viewer cookie,
+ * and `/api/health` stays reachable for host probes.
  */
 export function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
-  if (isPublicWebhookIngressPath(pathname)) {
+  if (isPublicWebhookIngressPath(pathname) || isPublicHealthPath(pathname)) {
     return NextResponse.next();
   }
   return NextResponse.next();

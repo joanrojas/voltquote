@@ -49,10 +49,12 @@ function decodeFlexibleDigest(value: string): Buffer | null {
   }
 }
 
-function requireSecret(value: string | undefined, envName: string): string {
+const WEBHOOK_UNCONFIGURED = "Webhook no configurado. Contacta al administrador.";
+
+function requireSecret(value: string | undefined): string {
   const secret = value?.trim() ?? "";
   if (!secret) {
-    throw unauthorizedWebhook(`Secreto de webhook no configurado (${envName})`);
+    throw unauthorizedWebhook(WEBHOOK_UNCONFIGURED);
   }
   return secret;
 }
@@ -170,18 +172,18 @@ export function verifyPostmarkWebhook(args: {
 export function verifyEmailWebhook(rawBody: Uint8Array, headers: Headers): "postmark" | "resend" {
   const svixId = headerAny(headers, ["svix-id", "webhook-id"]);
   if (svixId) {
-    const secret = requireSecret(process.env.RESEND_WEBHOOK_SECRET, "RESEND_WEBHOOK_SECRET");
+    const secret = requireSecret(process.env.RESEND_WEBHOOK_SECRET);
     verifySvixSignature({ rawBody, headers, secret });
     return "resend";
   }
 
-  const secret = requireSecret(process.env.POSTMARK_WEBHOOK_SECRET, "POSTMARK_WEBHOOK_SECRET");
+  const secret = requireSecret(process.env.POSTMARK_WEBHOOK_SECRET);
   verifyPostmarkWebhook({ rawBody, headers, secret });
   return "postmark";
 }
 
 export function verifyWhatsAppSignature(rawBody: Uint8Array, headers: Headers): void {
-  const secret = requireSecret(process.env.WHATSAPP_APP_SECRET, "WHATSAPP_APP_SECRET");
+  const secret = requireSecret(process.env.WHATSAPP_APP_SECRET);
   const header = headerValue(headers, "x-hub-signature-256");
   if (!header || !/^sha256=/i.test(header)) {
     throw unauthorizedWebhook();
@@ -197,16 +199,16 @@ export function verifyWhatsAppSignature(rawBody: Uint8Array, headers: Headers): 
   }
 }
 
-function requireChallengeSecret(value: string | undefined, envName: string): string {
+function requireChallengeSecret(value: string | undefined): string {
   const secret = value?.trim() ?? "";
   if (!secret) {
-    throw forbiddenWebhook(`Secreto de webhook no configurado (${envName})`);
+    throw forbiddenWebhook(WEBHOOK_UNCONFIGURED);
   }
   return secret;
 }
 
 export function verifyWhatsAppChallenge(url: URL): string {
-  const expected = requireChallengeSecret(process.env.WHATSAPP_VERIFY_TOKEN, "WHATSAPP_VERIFY_TOKEN");
+  const expected = requireChallengeSecret(process.env.WHATSAPP_VERIFY_TOKEN);
   const mode = url.searchParams.get("hub.mode") ?? "";
   const token = url.searchParams.get("hub.verify_token") ?? "";
   const challenge = url.searchParams.get("hub.challenge") ?? "";
