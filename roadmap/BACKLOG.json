@@ -3,9 +3,9 @@
     "id": "VOLTQUOTE-MX",
     "name": "VoltQuote MX",
     "repo": "joanrojas/voltquote",
-    "live_app": "https://voltquote.apps.grok.bot",
+    "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-20T22:58:56Z"
+    "updated_at": "2026-12-21T11:38:34Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -182,7 +182,9 @@
       "evidence": [
         "https://github.com/joanrojas/voltquote/pull/1 Wave 1.1: Top-1 error audit and matcher tuning",
         "https://github.com/joanrojas/voltquote/commit/c162088b2bd9d5c694f49ee0e47fc5f99a9bb75c Tune Wave 1.1 matcher Top-1 accuracy and add miss diagnostics (#1)",
-        "https://github.com/joanrojas/voltquote/pull/14 PR #14 — Hardened Golden evals, BOM extraction, duplicate tie-breaks and curated equivalents."
+        "https://github.com/joanrojas/voltquote/pull/14 PR #14 — Hardened Golden evals, BOM extraction, duplicate tie-breaks and curated equivalents.",
+        "https://github.com/joanrojas/voltquote/pull/21 PR #21 — Fixed counter slang rolls/gauges and cleaned demo sandbox data.",
+        "https://github.com/joanrojas/voltquote/commit/c15559dfa8fde5962c1d085ded5aabb5588cbb2c Fix counter slang rolls/gauges and clean demo sandbox data (#21)"
       ],
       "blocked_reason": ""
     },
@@ -312,7 +314,10 @@
       "rollback": "Revert PR #6 only with a replacement fail-closed auth and upload-cap patch; never reopen anonymous access.",
       "evidence": [
         "https://github.com/joanrojas/voltquote/pull/6 Tier 3 security hardening and Playwright E2E suite",
-        "https://github.com/joanrojas/voltquote/commit/defdd9a129f4b44c0458b94b73400ca83ce77fab Tier 3 security hardening and Playwright E2E suite (#6)"
+        "https://github.com/joanrojas/voltquote/commit/defdd9a129f4b44c0458b94b73400ca83ce77fab Tier 3 security hardening and Playwright E2E suite (#6)",
+        "https://github.com/joanrojas/voltquote/pull/20 Demo entry and Vercel parity: fail-closed access-code login",
+        "https://github.com/joanrojas/voltquote/commit/8f4b40a0db81938a3ccc9cc64fc1726464f0050f Add fail-closed Vercel demo login and hosted entry parity checks (#20)",
+        "PR #22 — Postgres persistence, fail-closed supervisor PIN, QO/QP mount locks, and NOM-001-SEDE disclaimers on manual swaps."
       ],
       "blocked_reason": ""
     },
@@ -342,7 +347,9 @@
       "rollback": "Revert PR #8 and disable auto-merge; keep the domain invariants in force.",
       "evidence": [
         "https://github.com/joanrojas/voltquote/pull/8 Upgrade AGENTS.md and add QA-approved auto-merge enforcement",
-        "https://github.com/joanrojas/voltquote/commit/72852bc38c21a049fda95192719f99cee666c2b1 Upgrade AGENTS.md and add QA-approved auto-merge enforcement (#8)"
+        "https://github.com/joanrojas/voltquote/commit/72852bc38c21a049fda95192719f99cee666c2b1 Upgrade AGENTS.md and add QA-approved auto-merge enforcement (#8)",
+        "https://github.com/joanrojas/voltquote/pull/19 Document shipped routes and inbound webhook invariants in AGENTS.md",
+        "https://github.com/joanrojas/voltquote/commit/4c7a088ccde1de49c0f1ccba0412bc12ef4ff7c7 Document shipped routes and inbound webhook invariants in AGENTS.md (#19)"
       ],
       "blocked_reason": ""
     },
@@ -419,8 +426,8 @@
       "effort": "M",
       "depends_on": ["W2-E2E", "W2-WON"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "https://github.com/joanrojas/voltquote/pull/15",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/22",
       "context": "Counter reps live in WhatsApp. The MVP already copies a quote summary, but the workspace still asks humans to inspect Green lines that the engine already priced.",
       "decision": "Default the workspace to exception-only review: Yellow/Red/Por Cotizar lines demand attention; Green lines stay collapsed unless the rep expands them. WhatsApp copy stays honest about vigencia and PDF. Official Cloud API send remains a later gated task.",
       "acceptance": [
@@ -433,11 +440,14 @@
         "npm run test:e2e"
       ],
       "evidence_required": [
-        "Merged PR with before/after Fresh-Eyes notes on https://voltquote.apps.grok.bot"
+        "Merged PR with before/after Fresh-Eyes notes on https://voltquote-hazel.vercel.app"
       ],
       "rollback": "Revert the UX PR and restore the previous Traffic-Light layout.",
       "evidence": [
-        "PR #15 — Added /clientes, buyer and obra filters, exception-first RFQ review and WhatsApp PDF wording. The inbox still defaults to Todos. Fresh-Eyes sign-off remains pending."
+        "PR #15 — Added /clientes, buyer and obra filters, exception-first RFQ review and WhatsApp PDF wording.",
+        "https://github.com/joanrojas/voltquote/pull/22 Postgres persistence, safety locks, exception review, real clock, and inbox default",
+        "https://github.com/joanrojas/voltquote/commit/c96642f639a78dd01c2ecddf95abcfbfb37f76d4 Postgres persistence, safety locks, exception review, real clock, and inbox default (#22)",
+        "PR #22 — Inbox and workspace default to exception-only review; Green lines stay collapsed unless expanded. Fresh-Eyes sign-off remains on W2-SIGNOFF."
       ],
       "blocked_reason": ""
     },
@@ -470,7 +480,8 @@
       ],
       "rollback": "Disable public webhook routes and keep RFQ intake on paste/upload; do not reopen anonymous UI or API access.",
       "evidence": [
-        "PR #16 — Signed email and Meta endpoints are on main. The $0 Vercel Hobby and Supabase deployment and signed vs unsigned demo request log remain unverified."
+        "PR #16 — Signed email and Meta endpoints are on main. The $0 Vercel Hobby and Supabase deployment and signed vs unsigned demo request log remain unverified.",
+        "PR #20 — Fail-closed Vercel demo login and hosted entry parity on https://voltquote-hazel.vercel.app. Signed vs unsigned webhook request log remains unverified."
       ],
       "blocked_reason": ""
     },
@@ -515,8 +526,8 @@
       "gates": [],
       "status": "todo",
       "pr_url": "",
-      "context": "The $0 demo needs a public inbound address that can receive contractor RFQ emails without a custom domain. Later the same route can swap to cotizaciones@voltquote.mx.",
-      "decision": "Use a $0 Postmark or Resend Inbound demo address that posts to POST /api/webhooks/email/inbound. Keep the handler domain-agnostic so a custom domain such as cotizaciones@voltquote.mx can replace the demo address later.",
+      "context": "The $0 demo needs a public inbound address that can receive contractor RFQ emails without a custom domain. Resend is the chosen provider because its free tier includes native inbound webhooks. Later the same route can swap to cotizaciones@voltquote.mx.",
+      "decision": "Use Resend as the chosen inbound email provider: $0/mo free tier plus native inbound webhooks that post to POST /api/webhooks/email/inbound. Keep the handler domain-agnostic so a custom domain such as cotizaciones@voltquote.mx can replace the demo address later.",
       "acceptance": [
         "A $0 demo inbound address delivers mail to POST /api/webhooks/email/inbound.",
         "The inbound alias maps through channel_routes to the demo distributor_id.",
@@ -796,7 +807,7 @@
       "decision": "Fresh-Eyes sign-off is a human product gate on the demo tenant. It does not authorize a real distributor pilot; PILOT-DISTRIBUTOR remains pending until a named client record exists.",
       "acceptance": [
         "Playwright E2E passes against npm run build + next start.",
-        "Fresh-Eyes walkthrough on https://voltquote.apps.grok.bot records Spanish copy, silent failures, unsafe substitutes, and quoting dead-ends.",
+        "Fresh-Eyes walkthrough on https://voltquote-hazel.vercel.app records Spanish copy, silent failures, unsafe substitutes, and quoting dead-ends.",
         "No remaining stop-ship quoting defects on the demo tenant."
       ],
       "tests": [

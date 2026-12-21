@@ -2,7 +2,7 @@
 
 This file is the source of truth for humans and agents working in `joanrojas/voltquote`. Re-read it in full at the start of every task and every PR review. Do not weaken these rules in application code, migrations, evals, CI, or agent workflows.
 
-Live app: https://voltquote.apps.grok.bot
+Live app: https://voltquote-hazel.vercel.app
 
 ## Repo & Architecture Map
 
@@ -21,7 +21,7 @@ Live app: https://voltquote.apps.grok.bot
 | `roadmap/` | Structured backlog source of truth (`BACKLOG.json`, `BACKLOG.schema.json`) and the offline viewer `Mapa_VoltQuote.html`. |
 | `tests/` | Playwright E2E (`tests/e2e/`), roadmap unit tests (`tests/roadmap.test.mjs`), and `tests/dev-board.test.ts`. Production-parity runs use `npm run build` + `next start`, not `next dev`. |
 | `.github/workflows/` | CI (`ci.yml`) and QA-approved auto-merge (`auto-merge.yml`). |
-| Live app | https://voltquote.apps.grok.bot — hosted Next.js production surface used for Fresh-Eyes audits. |
+| Live app | https://voltquote-hazel.vercel.app — hosted Next.js production surface used for Fresh-Eyes audits. |
 
 Working demo tenant: **Distribuidora Eléctrica del Norte — Demo**.
 
@@ -121,7 +121,7 @@ These changes require the `needs-human-review` label and are never auto-merged u
 - `AGENTS.md`
 - `.github/workflows/`
 
-The auto-merge workflow skips PRs that touch those boundaries unless the PR has the explicit `allow-auto-merge` label. Path checks cover `AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, `packages/pricing/`, `.cursor/rules/`, `scripts/check-agents-md.mjs`, `scripts/ci-path-filter.mjs`, auth/PIN/session/tenant files (`src/lib/viewer-identity.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/`, `app/api/auth/`, `middleware.ts`, `cursor/identity*`). Authors must still apply `needs-human-review` on the boundaries above. Fork PRs are never auto-merged.
+The auto-merge workflow skips PRs that touch those boundaries unless the PR has the explicit `allow-auto-merge` label. Path checks cover `AGENTS.md`, `.github/workflows/`, `packages/schema/migrations/`, `packages/pricing/`, `.cursor/rules/`, `scripts/check-agents-md.mjs`, `scripts/ci-path-filter.mjs`, auth/PIN/session/tenant files (`src/lib/viewer-identity.ts`, `src/lib/demo-session.ts`, `src/lib/pin-rate-limit.ts`, `src/lib/tenant.ts`, `src/lib/http.ts`, `src/lib/approval-gates.ts`, `src/lib/upload-limits.ts`, `src/lib/pricing-bridge.ts`, `app/api/session/`, `app/api/auth/`, `middleware.ts`, `cursor/identity*`), and Playwright configs (`playwright.config.*`, `playwright.*.config.*`). Authors must still apply `needs-human-review` on the boundaries above. Fork PRs are never auto-merged.
 
 ## Structured Roadmap & Gates
 
@@ -144,7 +144,7 @@ When a milestone ships, update the matching task in `roadmap/BACKLOG.json` (`sta
 
 - Mandatory re-read of `AGENTS.md` at the start of every task and PR review. Cursor sessions load `.cursor/rules/agents-md-always.mdc`; still read this file in full before editing code.
 - Update `AGENTS.md` in the same PR whenever a new invariant, script, or gotcha is discovered. Weekly drift audits compare this contract to CI, scripts, and production behavior.
-- Fresh-Eyes Audit: periodic zero-context product walkthroughs on https://voltquote.apps.grok.bot from a first-time Mexican distributor counter-rep perspective, independent of unit tests and code review. Record confusing Spanish copy, silent failures, unsafe substitute suggestions, and quoting dead-ends.
+- Fresh-Eyes Audit: periodic zero-context product walkthroughs on https://voltquote-hazel.vercel.app from a first-time Mexican distributor counter-rep perspective, independent of unit tests and code review. Record confusing Spanish copy, silent failures, unsafe substitute suggestions, and quoting dead-ends.
 
 ## Required reading before editing
 

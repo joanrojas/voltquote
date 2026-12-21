@@ -10,7 +10,7 @@ Read `AGENTS.md` in full before editing code, migrations, evals, CI, or docs. Th
 ## Before you start
 
 - Re-read `AGENTS.md` at the start of every task and every PR review.
-- Confirm the live app is https://voltquote.apps.grok.bot when the task touches product behavior.
+- Confirm the live app is https://voltquote-hazel.vercel.app when the task touches product behavior.
 
 ## Non-negotiables
 

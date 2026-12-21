@@ -91,7 +91,7 @@ describe("roadmap ready/route/show", () => {
   it("lists ready tasks and gated tasks separately", () => {
     const { backlog } = loadRoadmap(repoRoot);
     const { ready, gated } = listReady(backlog);
-    assert.deepEqual(ready.map((task) => task.id), ["W2-UX"]);
+    assert.deepEqual(ready.map((task) => task.id), ["IN-01"]);
     assert.equal(gated.length, 0);
 
     const cliResult = runCli(["ready"]);
@@ -109,7 +109,7 @@ describe("roadmap ready/route/show", () => {
         "fixture confirmation for ready() coverage";
     });
     const after = listReady(unlocked);
-    assert.ok(after.ready.some((task) => task.id === "W2-UX"));
+    assert.ok(after.ready.some((task) => task.id === "IN-01"));
     assert.ok(!after.ready.some((task) => task.id === "P1-TENANT"));
   });
 
@@ -121,7 +121,8 @@ describe("roadmap ready/route/show", () => {
     assert.ok(ids.includes("W2-SIGNOFF"));
     assert.ok(ids.includes("P1-TENANT"));
     assert.equal(ids.at(-1), "P1-CATALOG");
-    assert.ok(route.remaining.some((task) => task.id === "W2-UX"));
+    assert.ok(route.remaining.some((task) => task.id === "IN-01"));
+    assert.ok(!route.remaining.some((task) => task.id === "W2-UX"));
     assert.ok(!route.remaining.some((task) => task.id === "W2-E2E"));
     assert.ok(route.pending_gates.includes("PILOT-DISTRIBUTOR"));
 
