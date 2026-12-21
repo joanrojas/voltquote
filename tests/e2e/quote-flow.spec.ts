@@ -10,7 +10,7 @@ test.describe("VoltQuote E2E quote flow", () => {
     await expect(rows.first()).toBeVisible();
     expect(await rows.count()).toBeGreaterThanOrEqual(50);
     await expect(page.getByText(/solicitudes/)).toBeVisible();
-    await expect(page.locator("table tbody").getByText("Trampa mixta").first()).toBeVisible();
+    await expect(page.locator("table tbody").getByText("Remodelación eléctrica local Centro Apodaca").first()).toBeVisible();
   });
 
   test("creates a text RFQ and opens the workspace", async ({ page }) => {

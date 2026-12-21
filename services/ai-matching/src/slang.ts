@@ -94,9 +94,15 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
 
   const cal =
     text.match(/\b(?:CAL(?:IBRE)?\.?|AWG|#)\s*([0-9]{1,2}(?:\/0)?)\b/) ||
-    text.match(/\bCABLE\s+([0-9]{1,2}(?:\/0)?)\b/) ||
+    text.match(/\bCABLE\s+(?:DEL\s+)?([0-9]{1,2}(?:\/0)?)\b/) ||
     text.match(/#\s*([0-9]{1,2}(?:\/0)?)/);
   if (cal?.[1]) specs.gauge_awg = cal[1];
+  // Bare "del 12" is counter cable slang. Do not treat "pastilla del 20" or
+  // "poliducto del 2" as AWG, and only apply it on cable/uncategorized queries.
+  if (!specs.gauge_awg && (category === "cable" || !category)) {
+    const delGauge = text.match(/\bDEL\s+(14|12|10|8|6|4|2|1\/0)\b/);
+    if (delGauge?.[1]) specs.gauge_awg = delGauge[1];
+  }
 
   if (/\bTHW-?2-?LS\b/.test(text) || /\bTHW2LS\b/.test(text) || compact.includes("THW2LS")) {
     specs.insulation = "THW-2-LS";
@@ -263,7 +269,13 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     poles_unconfirmed,
     missing_critical_spec,
     wants_roll: packUom === "RLL100" || /\b(ROLLO|ROLLOS|RLL)\b/.test(text),
-    wants_cut_meter: packUom === "M" || (/\b(METRO|METROS|MTS)\b/.test(text) && packUom !== "RLL100"),
+    wants_cut_meter:
+      packUom === "M" ||
+      (/\b(METRO|METROS|MTS)\b/.test(text) &&
+        packUom !== "RLL100" &&
+        packUom !== "CAR1000" &&
+        qtyUom.uom !== "RLL100" &&
+        qtyUom.uom !== "CAR1000"),
     mpn_guess,
   };
 }
@@ -320,6 +332,7 @@ function extractCategory(text: string): SkuCategory | null {
   if (/\bGABINETES?\b/.test(text)) return "enclosure";
   if (/\b(LUMINARIA|LAMPARA)S?\b/.test(text) || /\bLED[- ]?(T8|HB|REF)\b/.test(text) || /\bREFLECTORES?\b/.test(text) || /\bHIGH\s*BAY\b/.test(text)) return "lighting";
   if (/\bCAL\b/.test(text) && /\b(12|10|8|14|6)\b/.test(text)) return "cable";
+  if (/\bDEL\s+(?:14|12|10|8|6|4|2|1\/0)\b/.test(text)) return "cable";
   return null;
 }
 
@@ -335,10 +348,18 @@ function extractQtyUom(text: string, packUom: string | null): { qty: number | nu
     .replace(/\bR\/?100M\b/g, " RLL100 ")
     .replace(/\bC\/?1000M\b/g, " CAR1000 ")
     .replace(/\bR100M\b/g, " RLL100 ");
+  // Roll/carrete counts must win over the 100 m pack length in phrases like
+  // "3 rollos de 100 m"; otherwise the meter regex under-quotes by 3×.
+  const rollWithPackLength = sanitized.match(
+    /\b(\d+(?:\.\d+)?)\s*(?:ROLLOS?|RLL)\s*(?:DE\s+)?100\s*(?:M|MTS|METROS?)?\b/,
+  );
+  if (rollWithPackLength) {
+    return { qty: Number(rollWithPackLength[1]), uom: packUom ?? "RLL100" };
+  }
   const patterns: Array<{ re: RegExp; uom: string }> = [
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:M|MTS|METROS?)\b/, uom: "M" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:ROLLOS?|RLL|RLL100)\b/, uom: "RLL100" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:CARRETES?|CAR1000)\b/, uom: "CAR1000" },
+    { re: /\b(\d+(?:\.\d+)?)\s*(?:M|MTS|METROS?)\b/, uom: "M" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:TRAMOS?|TRM3M)\b/, uom: "TRM3M" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:CAJAS|CJA10)\b/, uom: "CJA10" },
     { re: /\b(\d+(?:\.\d+)?)\s*(?:PZA|PZAS|PIEZAS?|PZ)\b/, uom: "PZA" },
