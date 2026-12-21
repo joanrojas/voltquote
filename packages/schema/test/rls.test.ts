@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -70,19 +70,29 @@ function adminSql(sql: string): void {
   });
 }
 
-function applyMigrations(): void {
-  const files = readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort();
+function migrationFiles(): string[] {
+  return readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort();
+}
+
+function applyMigrationFile(file: string): void {
+  const path = join(migrationsDir, file);
   const url = databaseUrl();
-  for (const file of files) {
-    const path = join(migrationsDir, file);
-    if (url) {
-      psqlUrl(urlWithDatabase(url, TEST_DB), ["-f", path]);
-      continue;
+  if (url) {
+    psqlUrl(urlWithDatabase(url, TEST_DB), ["-f", path]);
+    return;
+  }
+  execFileSync("sudo", ["-u", "postgres", "psql", "-d", TEST_DB, "-v", "ON_ERROR_STOP=1", "-f", path], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+}
+
+function applyMigrations(options?: { through?: string }): void {
+  for (const file of migrationFiles()) {
+    applyMigrationFile(file);
+    if (options?.through && file === options.through) {
+      return;
     }
-    execFileSync("sudo", ["-u", "postgres", "psql", "-d", TEST_DB, "-v", "ON_ERROR_STOP=1", "-f", path], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
   }
 }
 
@@ -99,6 +109,34 @@ function asApp(distributorId: string, sql: string): string {
     .split("\n")
     .filter((line) => line !== "SET")
     .join("\n");
+}
+
+function stripPsqlNoise(output: string): string {
+  return output
+    .split("\n")
+    .filter((line) => line !== "SET" && line !== "BEGIN" && line !== "COMMIT" && line !== "ROLLBACK")
+    .join("\n");
+}
+
+function asAppLocal(distributorId: string | null, sql: string): string {
+  const tenantSql =
+    distributorId === null
+      ? ""
+      : `SET LOCAL app.distributor_id = '${distributorId}';`;
+  return stripPsqlNoise(
+    query(`
+      BEGIN;
+      SET LOCAL ROLE voltquote_app;
+      ${tenantSql}
+      ${sql}
+      COMMIT;
+    `),
+  );
+}
+
+function resetTestDatabase(): void {
+  adminSql(`DROP DATABASE IF EXISTS ${TEST_DB};`);
+  adminSql(`CREATE DATABASE ${TEST_DB};`);
 }
 
 describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
@@ -252,5 +290,195 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
       "SELECT count(*) FROM lost_sale_events;",
     );
     expect(sandboxVisible).toBe("1");
+  });
+
+  it("applies 008_inbound_channel_events cleanly and rolls it back in a transaction", () => {
+    resetTestDatabase();
+    applyMigrations({ through: "007_lost_sale_events.sql" });
+
+    expect(query("SELECT to_regclass('public.channel_routes') IS NULL;")).toBe("t");
+    expect(query("SELECT to_regclass('public.inbound_events') IS NULL;")).toBe("t");
+
+    const migrationSql = readFileSync(join(migrationsDir, "008_inbound_channel_events.sql"), "utf8");
+    query(`
+      BEGIN;
+      ${migrationSql}
+      SELECT to_regclass('public.channel_routes') IS NOT NULL
+         AND to_regclass('public.inbound_events') IS NOT NULL;
+      ROLLBACK;
+    `);
+
+    expect(query("SELECT to_regclass('public.channel_routes') IS NULL;")).toBe("t");
+    expect(query("SELECT to_regclass('public.inbound_events') IS NULL;")).toBe("t");
+
+    applyMigrationFile("008_inbound_channel_events.sql");
+    expect(query("SELECT to_regclass('public.channel_routes') IS NOT NULL;")).toBe("t");
+    expect(query("SELECT to_regclass('public.inbound_events') IS NOT NULL;")).toBe("t");
+    expect(
+      query(`
+        SELECT relrowsecurity AND relforcerowsecurity
+        FROM pg_class
+        WHERE relname IN ('channel_routes', 'inbound_events')
+        ORDER BY relname;
+      `),
+    ).toBe("t\nt");
+  });
+
+  it("isolates channel_routes and inbound_events by distributor_id under voltquote_app", () => {
+    resetTestDatabase();
+    applyMigrations();
+
+    const tenantA = "00000000-0000-4000-8000-00000000000a";
+    const tenantB = "00000000-0000-4000-8000-00000000000b";
+
+    asAppLocal(
+      tenantA,
+      `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+       VALUES ('${tenantA}', 'email', 'cotizaciones+norte@inbound.voltquote.mx');
+       INSERT INTO inbound_events (distributor_id, channel, external_message_id, sender_handle, subject, payload_jsonb)
+       VALUES ('${tenantA}', 'email', '<msg-a@obra.mx>', 'compras@obra.mx', 'RFQ A', '{"ok":true}'::jsonb);`,
+    );
+    asAppLocal(
+      tenantB,
+      `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+       VALUES ('${tenantB}', 'whatsapp', '109876543210');
+       INSERT INTO inbound_events (distributor_id, channel, external_message_id, sender_handle, payload_jsonb)
+       VALUES ('${tenantB}', 'whatsapp', 'wamid.tenant-b-1', '5218111111111', '{"ok":true}'::jsonb);`,
+    );
+
+    expect(asAppLocal(tenantA, "SELECT address_or_phone_id FROM channel_routes;")).toBe(
+      "cotizaciones+norte@inbound.voltquote.mx",
+    );
+    expect(asAppLocal(tenantB, "SELECT address_or_phone_id FROM channel_routes;")).toBe("109876543210");
+    expect(asAppLocal(tenantA, "SELECT external_message_id FROM inbound_events;")).toBe("<msg-a@obra.mx>");
+    expect(asAppLocal(tenantB, "SELECT external_message_id FROM inbound_events;")).toBe("wamid.tenant-b-1");
+
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM channel_routes WHERE distributor_id = '" + tenantB + "';")).toBe(
+      "0",
+    );
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM inbound_events WHERE distributor_id = '" + tenantB + "';")).toBe(
+      "0",
+    );
+
+    expect(() =>
+      asAppLocal(
+        tenantA,
+        `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+         VALUES ('${tenantB}', 'email', 'hack@inbound.voltquote.mx');`,
+      ),
+    ).toThrow();
+    expect(() =>
+      asAppLocal(
+        tenantA,
+        `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+         VALUES ('${tenantB}', 'email', '<hack@obra.mx>', '{}'::jsonb);`,
+      ),
+    ).toThrow();
+    asAppLocal(
+      tenantA,
+      `UPDATE channel_routes SET active = FALSE WHERE distributor_id = '${tenantB}';
+       UPDATE inbound_events SET status = 'FAILED' WHERE distributor_id = '${tenantB}';`,
+    );
+
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM channel_routes;")).toBe("1");
+    expect(asAppLocal(tenantB, "SELECT active FROM channel_routes;")).toBe("t");
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM inbound_events;")).toBe("1");
+    expect(asAppLocal(tenantB, "SELECT status FROM inbound_events;")).toBe("RECEIVED");
+  });
+
+  it("fails closed when app.distributor_id is unset for channel_routes and inbound_events", () => {
+    resetTestDatabase();
+    applyMigrations();
+
+    const tenantA = "00000000-0000-4000-8000-00000000000a";
+    asAppLocal(
+      tenantA,
+      `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+       VALUES ('${tenantA}', 'email', 'cotizaciones@inbound.voltquote.mx');
+       INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+       VALUES ('${tenantA}', 'email', '<unset-check@obra.mx>', '{}'::jsonb);`,
+    );
+
+    expect(asAppLocal(null, "SELECT count(*) FROM channel_routes;")).toBe("0");
+    expect(asAppLocal(null, "SELECT count(*) FROM inbound_events;")).toBe("0");
+
+    expect(() =>
+      asAppLocal(
+        null,
+        `INSERT INTO channel_routes (distributor_id, channel, address_or_phone_id)
+         VALUES ('${tenantA}', 'whatsapp', '100000000000');`,
+      ),
+    ).toThrow();
+    expect(() =>
+      asAppLocal(
+        null,
+        `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+         VALUES ('${tenantA}', 'email', '<denied@obra.mx>', '{}'::jsonb);`,
+      ),
+    ).toThrow();
+
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM channel_routes;")).toBe("1");
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM inbound_events;")).toBe("1");
+  });
+
+  it("rejects duplicate inbound_events retries for the same distributor, channel, and external_message_id", () => {
+    resetTestDatabase();
+    applyMigrations();
+
+    const tenantA = "00000000-0000-4000-8000-00000000000a";
+    const tenantB = "00000000-0000-4000-8000-00000000000b";
+    const messageId = "<retry-1@obra.mx>";
+
+    asAppLocal(
+      tenantA,
+      `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+       VALUES ('${tenantA}', 'email', '${messageId}', '{"attempt":1}'::jsonb);`,
+    );
+
+    expect(() =>
+      asAppLocal(
+        tenantA,
+        `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+         VALUES ('${tenantA}', 'email', '${messageId}', '{"attempt":2}'::jsonb);`,
+      ),
+    ).toThrow();
+
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM inbound_events;")).toBe("1");
+    expect(asAppLocal(tenantA, "SELECT payload_jsonb->>'attempt' FROM inbound_events;")).toBe("1");
+
+    asAppLocal(
+      tenantA,
+      `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+       VALUES ('${tenantA}', 'whatsapp', '${messageId}', '{"attempt":1}'::jsonb);`,
+    );
+    asAppLocal(
+      tenantB,
+      `INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+       VALUES ('${tenantB}', 'email', '${messageId}', '{"attempt":1}'::jsonb);`,
+    );
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM inbound_events;")).toBe("2");
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM inbound_events;")).toBe("1");
+
+    query(`
+      DO $$
+      BEGIN
+        INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+        VALUES ('${tenantA}', 'email', '<rollback@obra.mx>', '{"attempt":1}'::jsonb);
+        BEGIN
+          INSERT INTO inbound_events (distributor_id, channel, external_message_id, payload_jsonb)
+          VALUES ('${tenantA}', 'email', '<rollback@obra.mx>', '{"attempt":2}'::jsonb);
+          RAISE EXCEPTION 'duplicate inbound retry should have failed';
+        EXCEPTION
+          WHEN unique_violation THEN
+            NULL;
+        END;
+      END $$;
+    `);
+    expect(
+      query(`SELECT count(*) FROM inbound_events WHERE external_message_id = '<rollback@obra.mx>';`),
+    ).toBe("1");
+    expect(
+      query(`SELECT payload_jsonb->>'attempt' FROM inbound_events WHERE external_message_id = '<rollback@obra.mx>';`),
+    ).toBe("1");
   });
 });

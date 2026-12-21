@@ -6,6 +6,8 @@ import {
   CUSTOMER_SEGMENTS,
   EQUIVALENCE_TYPES,
   ERP_TYPES,
+  INBOUND_CHANNELS,
+  INBOUND_EVENT_STATUSES,
   LOST_SALE_REASONS,
   LOST_SALE_SCOPES,
   MATCH_TYPES,
@@ -30,6 +32,8 @@ export const CreditStatusSchema = z.enum(CREDIT_STATUSES);
 export const ErpTypeSchema = z.enum(ERP_TYPES);
 export const UserRoleSchema = z.enum(USER_ROLES);
 export const RfqChannelSchema = z.enum(RFQ_CHANNELS);
+export const InboundChannelSchema = z.enum(INBOUND_CHANNELS);
+export const InboundEventStatusSchema = z.enum(INBOUND_EVENT_STATUSES);
 export const RfqStatusSchema = z.enum(RFQ_STATUSES);
 export const QuoteStatusSchema = z.enum(QUOTE_STATUSES);
 export const MatchTypeSchema = z.enum(MATCH_TYPES);
@@ -351,6 +355,31 @@ export const RecordLostSaleRequestSchema = z
       });
     }
   });
+
+export const ChannelRouteSchema = z.object({
+  id: z.string().min(1),
+  distributor_id: z.string().min(1),
+  channel: InboundChannelSchema,
+  address_or_phone_id: z.string().min(1),
+  active: z.boolean(),
+  created_at: isoDateTime,
+  updated_at: isoDateTime,
+});
+
+export const InboundEventSchema = z.object({
+  id: z.string().min(1),
+  distributor_id: z.string().min(1),
+  channel: InboundChannelSchema,
+  external_message_id: z.string().min(1),
+  sender_handle: z.string().nullable(),
+  subject: z.string().nullable(),
+  payload_jsonb: z.record(z.unknown()),
+  status: InboundEventStatusSchema,
+  rfq_id: z.string().min(1).nullable(),
+  received_at: isoDateTime,
+  processed_at: isoDateTime.nullable(),
+  error_message: z.string().nullable(),
+});
 
 export const AuditEventSchema = z.object({
   id: z.string().min(1),
