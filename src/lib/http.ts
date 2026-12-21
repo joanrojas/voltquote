@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 import { requireIdentity } from "@cursor/identity";
+import { resolveDemoSessionActor } from "./demo-session";
 import { ApiError, errorEnvelope } from "./errors";
 import { resolveTenant, type TenantContext } from "./tenant";
 import { withDistributorStore } from "./store";
 import { actorFromIdentity, isHostedViewerMode, localDevActor } from "./viewer-identity";
+
+const UNAUTHENTICATED_MESSAGE = "Se requiere identidad del viewer autenticado";
 
 export async function withTenant(
   request: Request,
@@ -11,15 +14,23 @@ export async function withTenant(
 ): Promise<Response> {
   try {
     const identity = await requireIdentity(request);
-    if (identity instanceof Response) {
-      if (!isHostedViewerMode()) {
-        const ctx = await resolveTenant(localDevActor());
-        return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
-      }
-      return identity;
+    if (!(identity instanceof Response)) {
+      const ctx = await resolveTenant(actorFromIdentity(identity));
+      return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
-    const ctx = await resolveTenant(actorFromIdentity(identity));
-    return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
+
+    const demoActor = resolveDemoSessionActor(request);
+    if (demoActor) {
+      const ctx = await resolveTenant(demoActor);
+      return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
+    }
+
+    if (!isHostedViewerMode()) {
+      const ctx = await resolveTenant(localDevActor());
+      return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
+    }
+
+    throw new ApiError(401, "UNAUTHENTICATED", UNAUTHENTICATED_MESSAGE);
   } catch (error) {
     return toErrorResponse(error);
   }

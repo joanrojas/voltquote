@@ -74,6 +74,9 @@ jobs:
       - name: Fast unit tests
         run: npm run test:fast
 
+      - name: Dev-board unit tests
+        run: node --experimental-strip-types --test tests/dev-board.test.ts
+
       - name: Eval
         run: npm run eval
 
@@ -148,6 +151,16 @@ jobs:
         run: npm run test:e2e
         env:
           CI: "true"
+
+      - name: Hosted Vercel entry parity
+        run: npx playwright test --config=playwright.hosted.config.ts
+        env:
+          CI: "true"
+          VERCEL: "1"
+          VOLTQUOTE_HOSTED_E2E: "1"
+          VOLTQUOTE_DEMO_ACCESS_CODE: hosted-e2e-access-code
+          VOLTQUOTE_SESSION_SECRET: hosted-e2e-session-secret
+
 
   windows-sync-agent:
     name: Go Windows Sync Agent
