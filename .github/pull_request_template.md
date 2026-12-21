@@ -13,11 +13,10 @@
 
 ## Verification
 
-<!-- Record results or explain skips for each command. -->
-- `npm run typecheck`, `npm run test:fast`, `npm test`
-- `npm run lint:migrations`, `npm run lint:agents`, `npm run roadmap:check`
-- `npm run eval`, `npm run test:e2e` (production build)
-- If Windows agent changed, `go test ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync`
+<!-- Record local results and link CI. Follow Fast Local Verification vs. CI Gate in AGENTS.md. -->
+- Local checks — `npm run typecheck`, `npm run test:fast`
+- Targeted checks for changed layers only — e.g. `npm run lint:agents`, `npm run lint:migrations` + `npm run test:db`, one Playwright spec, or `npm run eval`
+- CI Gate — leave full-suite coverage (`npm test`, `npm run test:e2e`) to the applicable CI jobs
 
 <!-- Open as Draft. After Fast Checks and CI Gate pass, mark Ready and comment /ready-for-qa once per batch. Auto-merge requires qa-approved and no blocking labels. -->
 

@@ -66,7 +66,7 @@ Never auto-swap incompatible mounts or series (for example Square D QO vs Siemen
 - Prefer deterministic scripts and code mode over prose-only checks. If a rule can be linted, lint it (`npm run lint:agents`, `npm run lint:migrations`).
 - Typed API boundaries: Zod-validate every API route and webhook body/query. Reject invalid input with 400 and a Spanish error envelope. Never return HTTP 401 on SSR pages (`app/**/page.tsx`, layouts). Unauthenticated hosted viewers see a rendered signed-out state; API routes may return 401.
 - **1-Bug = 1-Regression Test.** Every bug fix adds a unit or Playwright regression test that would have caught the bug.
-- Production parity: verify UI and routing against `npm run build` + the production server (`next start` / `npm start`), not only `next dev`. Playwright already boots the production server unless `VOLTQUOTE_E2E_URL` is set.
+- Production parity: verify UI and routing against a production build (`next start` / `npm start`). Playwright boots the production server unless `VOLTQUOTE_E2E_URL` is set. Use the targeted local checks below and let CI run the full suite.
 - Zero silent UI failures. Surface actionable Spanish error states and toasts. Do not swallow API errors in the client.
 
 ## PR, Merge Train & QA-Approved Auto-Merge Protocol
@@ -75,18 +75,17 @@ Never auto-swap incompatible mounts or series (for example Square D QO vs Siemen
 2. Rebase onto the latest `main` before the final push.
 3. Fill `.github/pull_request_template.md`. Keep the AGENTS.md compliance checklist honest.
 
-### Required verification before opening a PR
+### Fast Local Verification vs. CI Gate
 
-Run and pass:
+On Cloud Agents and T3 worktrees, run only `npm run typecheck`, `npm run test:fast` and targeted checks for the layers changed.
 
-- `npm run typecheck`
-- `npm test`
-- `npm run lint:migrations`
-- `npm run lint:agents` (`node scripts/check-agents-md.mjs`)
-- `npm run eval`
-- `npm run test:e2e`
-- `npm run roadmap:check`
-- If `agents/windows-sync-agent` changed: `go test ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync` in that directory
+- For contract or roadmap changes, run `npm run lint:agents` (`node scripts/check-agents-md.mjs`) or `npm run roadmap:check` as applicable.
+- Only for migrations or RLS, run `npm run lint:migrations` and `npm run test:db`.
+- Only for UI or E2E changes, run one relevant Playwright spec against production mode.
+- Only for `services/ai-matching` or `packages/sandbox`, run `npm run eval`.
+- Only for `agents/windows-sync-agent`, run `go test ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync` there.
+
+Push a Draft PR and let GitHub Actions run the Linux matrix in parallel under `CI Gate`. Do not run or repeat the full local gate after a rebase. Leave `npm test`, standalone `next build`, full `npm run test:e2e` and checks for untouched layers to CI.
 
 CI job names that auto-merge requires:
 
