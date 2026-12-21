@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { ApiError } from "../errors";
+import { assertOfficialWhatsAppCloudOnly, parseWhatsAppChallengeQuery } from "./whatsapp-config";
 
 const SVIX_TOLERANCE_SECONDS = 300;
 const UNAUTHORIZED = "Firma de webhook inválida o ausente";
@@ -183,6 +184,7 @@ export function verifyEmailWebhook(rawBody: Uint8Array, headers: Headers): "post
 }
 
 export function verifyWhatsAppSignature(rawBody: Uint8Array, headers: Headers): void {
+  assertOfficialWhatsAppCloudOnly();
   const secret = requireSecret(process.env.WHATSAPP_APP_SECRET);
   const header = headerValue(headers, "x-hub-signature-256");
   if (!header || !/^sha256=/i.test(header)) {
@@ -208,15 +210,11 @@ function requireChallengeSecret(value: string | undefined): string {
 }
 
 export function verifyWhatsAppChallenge(url: URL): string {
+  assertOfficialWhatsAppCloudOnly();
   const expected = requireChallengeSecret(process.env.WHATSAPP_VERIFY_TOKEN);
-  const mode = url.searchParams.get("hub.mode") ?? "";
-  const token = url.searchParams.get("hub.verify_token") ?? "";
-  const challenge = url.searchParams.get("hub.challenge") ?? "";
-  if (mode !== "subscribe" || !challenge) {
-    throw forbiddenWebhook("Desafío de webhook de WhatsApp inválido");
-  }
-  if (!timingSafeEqualText(token, expected)) {
+  const query = parseWhatsAppChallengeQuery(url);
+  if (!timingSafeEqualText(query["hub.verify_token"], expected)) {
     throw forbiddenWebhook("Token de verificación de WhatsApp inválido");
   }
-  return challenge;
+  return query["hub.challenge"];
 }

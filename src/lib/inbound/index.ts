@@ -1,6 +1,7 @@
 export * from "./verify";
 export * from "./ingress";
 export * from "./email-parser";
+export * from "./whatsapp-config";
 export * from "./whatsapp-parser";
 export * from "./idempotency";
 export * from "./intake";
