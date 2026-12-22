@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
+import { findCustomerByContact, updateCustomerContact } from "../src/lib/customer-service";
 import {
   assignQuoteCustomer,
   createRfq,
@@ -239,5 +240,40 @@ describe.skipIf(!canRunPostgresTests())("Postgres workspace seed persistence", (
     expect(assigned.rfq.customer_id).toBe("cust-CLI-0482");
     await hydrateStore(SANDBOX_DISTRIBUTOR_ID);
     expect(getStore(SANDBOX_DISTRIBUTOR_ID).rfqs.get(draft.rfq.id)!.rfq.customer_id).toBe("cust-CLI-0482");
+  });
+
+  it("rolls back a contact edit that loses a revision conflict, and the retry succeeds", async () => {
+    resetAll();
+    delete process.env.VOLTQUOTE_STORE;
+    const tenant = await sandboxTenant();
+    await ensureSeededInbox(tenant);
+    const input = { email: "compras-pg@obra.mx" };
+    const audits = () =>
+      getStore(SANDBOX_DISTRIBUTOR_ID).audit.filter((event) => event.action === "UPDATE_CUSTOMER_CONTACT").length;
+    const auditsBefore = audits();
+
+    const commit = storeModule.commitStoreWith;
+    const spy = vi.spyOn(storeModule, "commitStoreWith").mockImplementationOnce(async (...args) => {
+      query(`
+        UPDATE workspace_snapshot
+           SET payload = jsonb_set(payload, '{revision}', to_jsonb(((payload->>'revision')::int + 1)))
+         WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}' AND snapshot_key = 'default';
+      `);
+      return commit(...args);
+    });
+    await expect(updateCustomerContact(tenant, "cust-CLI-0482", input)).rejects.toMatchObject({
+      status: 409,
+      code: "STALE_STORE_REVISION",
+    });
+    spy.mockRestore();
+    expect(findCustomerByContact(SANDBOX_DISTRIBUTOR_ID, input)).toBeNull();
+    await hydrateStore(SANDBOX_DISTRIBUTOR_ID);
+    expect(findCustomerByContact(SANDBOX_DISTRIBUTOR_ID, input)).toBeNull();
+    expect(audits()).toBe(auditsBefore);
+
+    await updateCustomerContact(tenant, "cust-CLI-0482", input);
+    await hydrateStore(SANDBOX_DISTRIBUTOR_ID);
+    expect(findCustomerByContact(SANDBOX_DISTRIBUTOR_ID, input)?.id).toBe("cust-CLI-0482");
+    expect(audits()).toBe(auditsBefore + 1);
   });
 });
