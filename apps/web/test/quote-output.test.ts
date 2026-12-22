@@ -217,6 +217,27 @@ describe("PDF for the buyer", () => {
     expect(pdf.buffer.toString("latin1")).toContain("/Subtype /Image");
   });
 
+  it("prints the delivery time of an out-of-stock line next to its price", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(
+      tenant,
+      { pasted_text: "5 pastillas Eaton BR120", customer_erp_id: "CLI-0482" },
+      "pdf-delivery-rfq",
+    );
+    const line = created.quote_lines[0]!;
+    const patched = await patchQuoteLine(tenant, created.rfq.id, line.id, {
+      expected_quote_version: created.quote.version,
+      delivery_time: "Sobre pedido, 3 a 5 días hábiles",
+    });
+    await approveQuote(tenant, created.rfq.id, patched.quote_version, "pdf-delivery-approve");
+    const pdf = await renderApprovedQuotePdf(tenant, created.rfq.id, "pdf-delivery-export");
+    expect(pdf.buffer.toString("latin1")).toContain("(react-pdf)");
+    const text = pdfText(pdf.buffer);
+    expect(text).toContain("Entrega: Sobre pedido, 3 a 5 días hábiles");
+    expect(text).toContain(formatMxn(line.line_total));
+    expect(pdf.whatsapp_summary).toContain("Entrega: Sobre pedido, 3 a 5 días hábiles");
+  });
+
   it("keeps the fallback PDF to the same buyer fields", async () => {
     const { workspace } = await approvedQuote("pdf-simple", "3 pastillas QO 1P 20A");
     const profile = loadDistributorProfile(SANDBOX_DISTRIBUTOR_ID, envWith(PROFILE));
