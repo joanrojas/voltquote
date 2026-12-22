@@ -64,7 +64,7 @@ function rejectedFile(message: string): ApiError {
 }
 
 /** Optional antivirus gateway. Once configured, no verdict means no intake. */
-async function scanForMalware(buffer: Buffer): Promise<void> {
+export async function scanForMalware(buffer: Buffer): Promise<void> {
   const url = process.env.MALWARE_SCAN_URL?.trim();
   if (!url) return;
   const key = process.env.MALWARE_SCAN_KEY?.trim();

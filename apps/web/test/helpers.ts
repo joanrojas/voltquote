@@ -1,5 +1,4 @@
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { resetCatalogImportRuntime } from "../src/lib/catalog-import";
 import { resetCatalogOverlay } from "../src/lib/catalog-overlay";
 import { setDocumentVisionExtractor } from "../src/lib/inbound/vision-extractor";
 import { resetWhatsAppExtractors } from "../src/lib/inbound/whatsapp-parser";
@@ -46,7 +45,6 @@ export function resetAll() {
   resetSandboxCatalogCache();
   resetPinRateLimit();
   resetCatalogOverlay();
-  resetCatalogImportRuntime();
   resetWhatsAppExtractors();
   setDocumentVisionExtractor(null);
   invalidateMergedCatalog();

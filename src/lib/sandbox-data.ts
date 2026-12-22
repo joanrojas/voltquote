@@ -25,7 +25,7 @@ import {
   type AppUser,
 } from "./types";
 import type { Distributor } from "@voltquote/schema";
-import { applyCatalogOverlay } from "./catalog-overlay";
+import { applyCatalogOverlay, refreshCatalogOverlay, type CatalogOverlay } from "./catalog-overlay";
 
 export interface SandboxCatalog {
   dataDir: string;
@@ -47,7 +47,7 @@ export interface SandboxCatalog {
   customerByErpId: Map<string, CanonicalCustomerRecord>;
 }
 
-let cached: SandboxCatalog | null = null;
+let cached: { overlay: CatalogOverlay; catalog: SandboxCatalog } | null = null;
 let baseCached: SandboxCatalog | null = null;
 
 function canWriteDir(dir: string): boolean {
@@ -100,10 +100,11 @@ function groupStock(stock: CanonicalStockRecord[]): Map<string, CanonicalStockRe
 }
 
 export async function loadSandboxCatalog(): Promise<SandboxCatalog> {
-  if (cached) return cached;
-  const base = await loadBaseSandboxCatalog();
-  cached = applyCatalogOverlay(base);
-  return cached;
+  const overlay = await refreshCatalogOverlay(SANDBOX_DISTRIBUTOR_ID);
+  if (cached?.overlay === overlay) return cached.catalog;
+  const catalog = applyCatalogOverlay(await loadBaseSandboxCatalog(), overlay);
+  cached = { overlay, catalog };
+  return catalog;
 }
 
 export function invalidateMergedCatalog(): void {
