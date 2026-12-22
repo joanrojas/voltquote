@@ -6,11 +6,9 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const databaseConfigured = Boolean(process.env.DATABASE_URL?.trim());
-  if (databaseConfigured) {
-    const healthy = await pingPostgres();
-    if (!healthy) {
-      return json({ ok: false, status: "unhealthy" }, 503);
-    }
+  // Also false in production with no DATABASE_URL and no explicit file store.
+  if (!(await pingPostgres())) {
+    return json({ ok: false, status: "unhealthy" }, 503);
   }
   return json({
     ok: true,
