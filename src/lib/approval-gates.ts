@@ -1,5 +1,5 @@
 import type { Distributor, Quote } from "@voltquote/schema";
-import { requiresNomDisclaimer } from "./exception-review";
+import { needsReadingReview, requiresNomDisclaimer } from "./exception-review";
 import type { AppUser, ApprovalGateResult, WorkspaceQuoteLine } from "./types";
 
 function activeLines(lines: WorkspaceQuoteLine[]): WorkspaceQuoteLine[] {
@@ -53,6 +53,7 @@ export function evaluateApprovalGates(
         !confirmationHolds(line, Boolean(line.uom_confirmed_by_user_id)),
     )
     .map((line) => line.id);
+  const readingIds = live.filter(needsReadingReview).map((line) => line.id);
   const eqIds = live
     .filter((line) => requiresNomDisclaimer(line) && !line.equivalent_confirmed_by_user_id)
     .map((line) => line.id);
@@ -101,6 +102,15 @@ export function evaluateApprovalGates(
           ? `${uomIds.length} conversión(es) de UoM sin confirmar`
           : "Conversiones de UoM confirmadas",
       line_ids: uomIds,
+    },
+    {
+      code: "UNCONFIRMED_READING",
+      blocked: readingIds.length > 0,
+      message:
+        readingIds.length > 0
+          ? `${readingIds.length} línea(s) de foto o PDF con lectura sin confirmar`
+          : "Lecturas de foto o PDF confirmadas",
+      line_ids: readingIds,
     },
     {
       code: "UNCONFIRMED_EQUIVALENT",

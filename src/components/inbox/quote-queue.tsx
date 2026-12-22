@@ -14,7 +14,13 @@ import { api, newIdempotencyKey } from "@/lib/api-client";
 import { inboxItemHasExceptions } from "@/lib/exception-review";
 import { copperTtlLabel } from "@/lib/money";
 import type { CustomerView, RfqListItem, RfqWorkspaceResponse } from "@/lib/types";
-import { CLIENT_UPLOAD_GUARD_BYTES, UNSUPPORTED_RFQ_UPLOAD_MESSAGE } from "@/lib/upload-limits";
+import { preparePhotoForUpload } from "@/lib/image-downscale";
+import {
+  CLIENT_UPLOAD_GUARD_BYTES,
+  isSupportedRfqUploadName,
+  MAX_UPLOAD_BYTES,
+  UNSUPPORTED_RFQ_UPLOAD_MESSAGE,
+} from "@/lib/upload-limits";
 
 interface GoldenItem {
   id: string;
@@ -111,18 +117,23 @@ export function QuoteQueue() {
   const create = useMutation({
     mutationFn: async (payload: IntakeCreatePayload) => {
       if (payload.files?.length) {
-        const unsupported = payload.files.find((file) => !/\.(xlsx|csv)$/i.test(file.name));
+        const unsupported = payload.files.find((file) => !isSupportedRfqUploadName(file.name));
         if (unsupported) {
           throw new Error(UNSUPPORTED_RFQ_UPLOAD_MESSAGE);
         }
-        const oversized = payload.files.find((file) => file.size > CLIENT_UPLOAD_GUARD_BYTES);
+        const tooLarge = payload.files.find((file) => file.size > MAX_UPLOAD_BYTES);
+        if (tooLarge) {
+          throw new Error(`El archivo ${tooLarge.name} supera 5 MB. Toma la foto con menor resolución o pega el texto.`);
+        }
+        const files = await Promise.all(payload.files.map(preparePhotoForUpload));
+        const oversized = files.find((file) => file.size > CLIENT_UPLOAD_GUARD_BYTES);
         if (oversized) {
           throw new Error(
-            `El archivo ${oversized.name} supera 4 MB. Reduce el Excel/CSV o pega el texto; el servidor acepta hasta 5 MB.`,
+            `El archivo ${oversized.name} supera 4 MB. Reduce el archivo o pega el texto.`,
           );
         }
         const form = new FormData();
-        payload.files.forEach((file) => form.append("files", file));
+        files.forEach((file) => form.append("files", file));
         if (payload.pasted_text) form.append("pasted_text", payload.pasted_text);
         if (payload.customer_id) form.append("customer_id", payload.customer_id);
         if (payload.project_name) form.append("project_name", payload.project_name);

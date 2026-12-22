@@ -27,7 +27,7 @@ export function QuoteWorkbench() {
   const [showGreens, setShowGreens] = useState(false);
   const [copied, setCopied] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [sourceOpen, setSourceOpen] = useState(false);
+  const [sourceToggle, setSourceToggle] = useState<boolean | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerTab, setDrawerTab] = useState<"equivalents" | "catalog">("equivalents");
   const [catalogQ, setCatalogQ] = useState("");
@@ -276,6 +276,9 @@ export function QuoteWorkbench() {
     );
   }
 
+  const isDocument = data.source_preview.kind === "DOCUMENT";
+  // A photo or PDF opens with its original visible: the rep has to compare it.
+  const sourceOpen = sourceToggle ?? isDocument;
   const blocked = data.approval_gates.filter((gate) => gate.blocked);
   const canApprove = blocked.length === 0 && data.quote.status === "DRAFT" && !patch.isPending;
 
@@ -307,19 +310,24 @@ export function QuoteWorkbench() {
       ) : null}
 
       {sourceOpen ? (
-        <section className="max-h-40 overflow-auto border-b border-slate-200 bg-white">
+        <section
+          className={`overflow-auto border-b border-slate-200 bg-white ${isDocument ? "max-h-[55vh]" : "max-h-40"}`}
+        >
           <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-[11px] uppercase tracking-wide text-slate-500">
             <span>Fuente original · {data.source_preview.kind}</span>
-            <button className="normal-case tracking-normal text-copper-700 underline" onClick={() => setSourceOpen(false)}>
+            <button className="normal-case tracking-normal text-copper-700 underline" onClick={() => setSourceToggle(false)}>
               Ocultar
             </button>
           </div>
           <SourcePane
+            rfqId={rfqId}
             preview={data.source_preview}
             active={active}
             onSelectLine={(lineNumber) => {
               const hit = lines.find((line) => line.line_number === lineNumber);
-              if (hit) setActiveId(hit.id);
+              if (!hit) return;
+              setActiveId(hit.id);
+              if (!visible.some((line) => line.id === hit.id)) setLane("ALL");
             }}
           />
         </section>
@@ -340,7 +348,7 @@ export function QuoteWorkbench() {
             reason={reason}
             sandboxMode={Boolean(session.data?.sandbox_mode)}
             sourceOpen={sourceOpen}
-            onToggleSource={() => setSourceOpen((open) => !open)}
+            onToggleSource={() => setSourceToggle(!sourceOpen)}
             onLane={setLane}
             onToggleGreens={() => setShowGreens((open) => !open)}
             onSelect={setActiveId}

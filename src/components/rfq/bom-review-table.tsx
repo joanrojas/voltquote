@@ -5,7 +5,7 @@ import { EmptyState } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { requiresNomDisclaimer } from "@/lib/exception-review";
+import { needsReadingReview, requiresNomDisclaimer } from "@/lib/exception-review";
 import { copperTtlLabel, formatConfidence, formatPct } from "@/lib/money";
 import type { RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
@@ -151,6 +151,24 @@ export function BomReviewTable({
                     <div className="vq-tabular text-slate-500">
                       {line.requested_qty} {line.requested_uom}
                     </div>
+                    {needsReadingReview(line) ? (
+                      <div className="mt-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-950">
+                        {line.reading_note}
+                        {draft ? (
+                          <button
+                            className="ml-1 underline"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onPatch({ lineId: line.id, confirm_reading: true });
+                            }}
+                          >
+                            Confirmar lectura: {line.requested_qty} {line.requested_uom}
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : line.reading_note ? (
+                      <div className="mt-1 text-[10px] text-emerald-700">Lectura confirmada</div>
+                    ) : null}
                   </td>
                   <td className="px-2 py-2 align-top">
                     <button

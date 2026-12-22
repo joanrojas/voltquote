@@ -86,8 +86,8 @@ export function IntakePanel({
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Nueva cotización</h2>
         <p className="mt-1 text-sm text-slate-600">
-          Arrastra Excel .xlsx o CSV (máx. 4 MB) o pega un chat de WhatsApp / correo. PDF, imágenes y .xls aún no se
-          extraen aquí.
+          Sube la foto de la lista (JPG, PNG o WEBP, máx. 5 MB) o un PDF de 1 página, Excel .xlsx o CSV (máx. 4 MB).
+          También puedes pegar un chat de WhatsApp o correo.
         </p>
         <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="intake-customer">
           Comprador de la nueva RFQ
@@ -191,20 +191,23 @@ export function IntakePanel({
             e.preventDefault();
             setDragOver(false);
             const files = [...e.dataTransfer.files];
-            if (files.length) submitFiles(files);
+            if (files.length && !creating) submitFiles(files);
           }}
         >
           <input
             type="file"
             className="hidden"
             multiple
-            accept=".xlsx,.csv"
+            accept=".jpg,.jpeg,.png,.webp,.pdf,.xlsx,.csv"
+            disabled={creating}
             onChange={(e) => {
               const files = [...(e.target.files ?? [])];
+              // Reset so the same file can be retried after an error.
+              e.target.value = "";
               if (files.length) submitFiles(files);
             }}
           />
-          Soltar archivos o hacer clic
+          {creating ? "Leyendo lista…" : "Soltar foto o archivo, o hacer clic"}
         </label>
         <textarea
           className="mt-3 h-28 w-full rounded-lg border border-slate-300 p-2 text-sm"

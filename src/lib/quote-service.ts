@@ -62,6 +62,7 @@ import {
   persistStore,
   postgresStoreEnabled,
   readLostSaleEvents,
+  readRfqSourceFile,
   readSandboxInboxSeedSnapshot,
   readWorkspaceSnapshot,
   replaceStore,
@@ -69,13 +70,20 @@ import {
   writeSandboxInboxSeedSnapshot,
   writeWorkspaceSnapshot,
 } from "./store";
-import { assertSupportedRfqUploadName, assertUploadBuffersWithinCap } from "./upload-limits";
+import { readDocumentIntake, type DocumentIntake } from "./inbound/document-intake";
+import {
+  assertSupportedRfqUploadName,
+  assertUploadBuffersWithinCap,
+  isDocumentUploadName,
+  unsupportedRfqUpload,
+} from "./upload-limits";
 import type { TenantContext } from "./tenant";
 import type {
   AppUser,
   PatchQuoteLineRequest,
   QuoteTotalsView,
   RfqListItem,
+  RfqSourceFile,
   RfqWorkspaceResponse,
   SourcePreview,
   StoredRfq,
@@ -392,6 +400,8 @@ function unmatchedLine(args: {
     uom_error: null,
     discount_is_manual: false,
     discount_manual_sku_id: null,
+    reading_note: null,
+    reading_confirmed_by_user_id: null,
     approval_snapshot: null,
   };
 }
@@ -532,6 +542,8 @@ function priceRfqLine(args: {
     uom_error: priced.uom_error,
     discount_is_manual: preserve.discount_is_manual ?? false,
     discount_manual_sku_id: preserve.discount_manual_sku_id ?? null,
+    reading_note: preserve.reading_note ?? null,
+    reading_confirmed_by_user_id: preserve.reading_confirmed_by_user_id ?? null,
     approval_snapshot: preserve.approval_snapshot ?? null,
   };
   if (priced.uom_error && !pricedLine.flags.includes("UOM_ERROR")) {
@@ -763,6 +775,8 @@ function matchAndPriceLines(args: {
     parsed_brand?: string | null;
     parsed_mpn?: string | null;
     parsed_sku?: string | null;
+    extraction_confidence?: number;
+    reading_note?: string | null;
   }>;
   golden_rfq_id?: string | null;
 }): { rfq_lines: RfqLine[]; quote_lines: WorkspaceQuoteLine[] } {
@@ -779,7 +793,7 @@ function matchAndPriceLines(args: {
       parsed_qty: item.parsed_qty,
       parsed_uom: item.parsed_uom,
       parsed_specs: {},
-      extraction_confidence: 0.9,
+      extraction_confidence: item.extraction_confidence ?? 0.9,
     };
     rfq_lines.push(rfqLine);
     const match = args.catalog.matcher.match(item.raw_text, {
@@ -811,6 +825,7 @@ function matchAndPriceLines(args: {
         requested_uom: uom,
       });
       unmatched.candidate_alternatives = candidates;
+      unmatched.reading_note = item.reading_note ?? null;
       if (args.golden_rfq_id) unmatched.id = goldenLineId(args.golden_rfq_id, item.line_number, "quote");
       quote_lines.push(unmatched);
       continue;
@@ -829,6 +844,7 @@ function matchAndPriceLines(args: {
       extra_flags: match.extra_flags,
       candidates,
       ai_original_sku_id: match.top.sku.erp_sku_id,
+      preserve: { reading_note: item.reading_note ?? null },
     });
     if (args.golden_rfq_id) priced.id = goldenLineId(args.golden_rfq_id, item.line_number, "quote");
     quote_lines.push(priced);
@@ -849,6 +865,8 @@ async function persistNewRfq(args: {
     source_ref: RfqLine["source_ref"];
     parsed_qty: number | null;
     parsed_uom: string | null;
+    extraction_confidence?: number;
+    reading_note?: string | null;
   }>;
   raw_message: string | null;
   source_files: Rfq["source_files"];
@@ -860,6 +878,7 @@ async function persistNewRfq(args: {
   quote_id?: string;
   folio?: string;
   persist?: boolean;
+  source_file?: Omit<RfqSourceFile, "rfq_id">;
 }): Promise<StoredRfq> {
   const rfqId = args.rfq_id ?? (args.golden_rfq_id ? goldenRfqId(args.golden_rfq_id) : newId());
   const quoteId = args.quote_id ?? (args.golden_rfq_id ? goldenQuoteId(args.golden_rfq_id) : newId());
@@ -919,7 +938,19 @@ async function persistNewRfq(args: {
   getStore(args.tenant.distributor_id).rfqs.set(rfqId, stored);
   if (args.golden_rfq_id) getStore(args.tenant.distributor_id).goldenIndex.set(args.golden_rfq_id, rfqId);
   boundStoredQuotes(args.tenant.distributor_id);
-  if (args.persist !== false) await persistStore(args.tenant.distributor_id);
+  if (args.persist !== false) {
+    try {
+      await persistStore(
+        args.tenant.distributor_id,
+        args.source_file ? { ...args.source_file, rfq_id: rfqId } : undefined,
+      );
+    } catch (error) {
+      // Nothing was committed, so the RFQ must not stay visible in memory.
+      getStore(args.tenant.distributor_id).rfqs.delete(rfqId);
+      if (args.golden_rfq_id) getStore(args.tenant.distributor_id).goldenIndex.delete(args.golden_rfq_id);
+      throw error;
+    }
+  }
   return stored;
 }
 
@@ -1218,6 +1249,14 @@ export async function createRfq(
     throw new ApiError(403, "TENANT_FORBIDDEN", "El tenant B no puede crear RFQs del sandbox");
   }
 
+  const document = await readUploadedDocument(input);
+  if (document) {
+    // Reading a photo takes seconds: reload so parallel edits do not make this write stale.
+    await hydrateStore(tenant.distributor_id);
+    const finished = readIdempotent(tenant.distributor_id, "POST /api/rfqs", idempotency);
+    if (finished) return finished as RfqWorkspaceResponse;
+  }
+
   const catalog = await loadSandboxCatalog();
   await ensureSeededInbox(tenant);
 
@@ -1281,12 +1320,41 @@ export async function createRfq(
     customer,
     customer_id: selected.customer_id,
     input,
+    document,
     idempotency,
     route: "POST /api/rfqs",
     channel: "WEB",
     titleFallback: "RFQ web",
     project_name: input.project_name?.trim() || null,
   });
+}
+
+/** One photo or 1-page PDF per RFQ. Mixed uploads would hide which source a line came from. */
+async function readUploadedDocument(input: {
+  golden_rfq_id?: string;
+  pasted_text?: string;
+  files?: Array<{ name: string; mime: string; buffer: Buffer }>;
+}): Promise<DocumentIntake | null> {
+  const files = input.files ?? [];
+  const file = files.find((candidate) => isDocumentUploadName(candidate.name));
+  if (!file) return null;
+  assertUploadBuffersWithinCap(files);
+  if (files.length > 1 || input.pasted_text?.trim() || input.golden_rfq_id) {
+    throw new ApiError(
+      400,
+      "VALIDATION_ERROR",
+      "Sube una sola foto o PDF por cotización, sin otros archivos ni texto pegado.",
+    );
+  }
+  return readDocumentIntake({ name: safeUploadName(file.name), buffer: file.buffer });
+}
+
+export async function getRfqSourceFile(tenant: TenantContext, rfqId: string): Promise<RfqSourceFile> {
+  await ensureSeededInbox(tenant);
+  assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
+  const file = await readRfqSourceFile(tenant.distributor_id, rfqId);
+  if (!file) throw new ApiError(404, "NOT_FOUND", "Esta RFQ no tiene un archivo original guardado");
+  return file;
 }
 
 async function persistExtractedRfq(args: {
@@ -1299,6 +1367,7 @@ async function persistExtractedRfq(args: {
     files?: Array<{ name: string; mime: string; buffer: Buffer }>;
     title?: string;
   };
+  document?: DocumentIntake | null;
   idempotency: string;
   route: string;
   channel: RfqChannel;
@@ -1318,6 +1387,8 @@ async function persistExtractedRfq(args: {
   assertUploadBuffersWithinCap(files);
   for (const file of files) {
     assertSupportedRfqUploadName(file.name);
+    // Email and WhatsApp do not send photos or PDFs through this path in v1.
+    if (!args.document && isDocumentUploadName(file.name)) throw unsupportedRfqUpload(file.name);
   }
 
   let extracted: Array<{
@@ -1326,13 +1397,24 @@ async function persistExtractedRfq(args: {
     source_ref: RfqLine["source_ref"];
     parsed_qty: number | null;
     parsed_uom: string | null;
+    extraction_confidence?: number;
+    reading_note?: string | null;
   }> = [];
   let preview: SourcePreview = { kind: "TEXT", text: args.input.pasted_text ?? "" };
   const source_files: Rfq["source_files"] = files.map((f) => ({ name: f.name, mime: f.mime }));
 
   const excel = files.find((f) => /\.xlsx$/i.test(f.name));
   const csv = files.find((f) => /\.csv$/i.test(f.name));
-  if (excel) {
+  if (args.document) {
+    extracted = args.document.lines;
+    preview = {
+      kind: "DOCUMENT",
+      text: args.document.preview_lines.map((line) => line.text).join("\n"),
+      file_name: args.document.name,
+      mime: args.document.mime,
+      lines: args.document.preview_lines,
+    };
+  } else if (excel) {
     const dir = mkdtempSync(join(tmpdir(), "vq-"));
     try {
       const path = resolveInside(dir, "upload.xlsx");
@@ -1366,9 +1448,9 @@ async function persistExtractedRfq(args: {
     extracted = extractWhatsAppLines(args.input.pasted_text);
     preview = { kind: "TEXT", text: args.input.pasted_text };
   } else if (files.length > 0) {
-    throw new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", "Por ahora aceptamos Excel .xlsx, CSV o texto pegado");
+    throw unsupportedRfqUpload(files[0]?.name);
   } else {
-    throw new ApiError(400, "VALIDATION_ERROR", "Envía texto pegado, CSV, Excel o un Golden RFQ");
+    throw new ApiError(400, "VALIDATION_ERROR", "Envía una foto, PDF, texto pegado, CSV, Excel o un Golden RFQ");
   }
 
   if (extracted.length === 0) {
@@ -1388,6 +1470,9 @@ async function persistExtractedRfq(args: {
     title: args.project_name || args.input.title || files[0]?.name || args.titleFallback,
     project_name: args.project_name ?? null,
     golden_rfq_id: null,
+    source_file: args.document
+      ? { file_name: args.document.name, mime: args.document.mime, content: args.document.buffer }
+      : undefined,
   });
   const workspace = await getWorkspace(args.tenant, stored.rfq.id);
   writeIdempotent(args.tenant.distributor_id, args.route, args.idempotency, 201, workspace);
@@ -1612,6 +1697,18 @@ export async function patchQuoteLine(
       conversion_formula: updated.conversion_formula,
       before,
       after: { quoted_qty: updated.quoted_qty, quoted_uom: updated.quoted_uom },
+    });
+  }
+  if (body.confirm_reading) {
+    if (!updated.reading_note) {
+      throw new ApiError(400, "VALIDATION_ERROR", "La línea no tiene una lectura por confirmar");
+    }
+    updated.reading_confirmed_by_user_id = tenant.user.id;
+    audit(tenant, "CONFIRM_READING", updated.id, {
+      reading_note: updated.reading_note,
+      requested_qty: updated.requested_qty,
+      requested_uom: updated.requested_uom,
+      matched_sku_id: updated.matched_sku_id,
     });
   }
   if (body.confirm_equivalent_nom_disclaimer) {

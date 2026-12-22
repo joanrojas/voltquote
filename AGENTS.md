@@ -43,6 +43,8 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 - `actor_id` is the opaque viewer identity key. It is separate from the ERP `app_user` UUID. Persist `actor_id` on audit events; do not overload ERP user ids.
 - Never write PII, secrets, PINs, tokens, or raw identity headers to logs.
 - Inbound webhooks (`app/api/webhooks/email/inbound/route.ts`, `app/api/webhooks/whatsapp/route.ts`) are fail-closed. They must verify signatures with `crypto.timingSafeEqual` (`src/lib/inbound/verify.ts`: Postmark HMAC/shared-secret, Resend/Svix replay-window, Meta `X-Hub-Signature-256`), enforce 5 MB attachment and spreadsheet zip-bomb/row-expansion caps (`src/lib/inbound/limits.ts`), and deduplicate deliveries (`src/lib/inbound/idempotency.ts`).
+- Photo and 1-page PDF intake (`src/lib/inbound/document-intake.ts`) checks the magic bytes, rejects encrypted, multi-page or active PDFs and, when `MALWARE_SCAN_URL` is set, scans fail-closed. The vision model returns text only. Any doubt about quantity, unit or legibility sets `reading_note`, which keeps the line out of green and blocks approval until a person confirms it.
+- Original photos and PDFs live in `rfq_source_file`, never in `workspace_snapshot`. The insert shares the snapshot transaction, and the app role cannot update or delete it.
 
 ### Postgres BFF Persistence Invariant
 

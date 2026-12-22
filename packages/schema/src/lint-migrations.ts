@@ -49,6 +49,7 @@ const rlsTables = [
   "lost_sale_events",
   "channel_routes",
   "inbound_events",
+  "rfq_source_file",
 ];
 
 for (const table of rlsTables) {

@@ -1,16 +1,22 @@
 "use client";
 
+import { DocumentSourcePane } from "@/components/rfq/document-source-pane";
 import type { RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
 export function SourcePane({
+  rfqId,
   preview,
   active,
   onSelectLine,
 }: {
+  rfqId: string;
   preview: RfqWorkspaceResponse["source_preview"];
   active: WorkspaceQuoteLine | null;
   onSelectLine: (lineNumber: number) => void;
 }) {
+  if (preview.kind === "DOCUMENT") {
+    return <DocumentSourcePane rfqId={rfqId} preview={preview} active={active} onSelectLine={onSelectLine} />;
+  }
   if (preview.kind === "EXCEL" || preview.kind === "CSV") {
     return (
       <table className="min-w-full text-xs">

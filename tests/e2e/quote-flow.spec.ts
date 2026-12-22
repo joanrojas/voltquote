@@ -246,17 +246,58 @@ test.describe("VoltQuote E2E quote flow", () => {
     expect(exportedSummary).toContain("Adjuntamos PDF");
   });
 
-  test("rejects PDF uploads with an actionable Spanish 415", async ({ page }) => {
+  test("rejects a legacy .xls with an actionable Spanish error", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
-    const chooser = page.locator('input[type="file"]');
-    await chooser.setInputFiles({
-      name: "lista.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from("%PDF-1.4 fake"),
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "lista.xls",
+      mimeType: "application/vnd.ms-excel",
+      buffer: Buffer.from("fake"),
     });
     await expect(page.locator("p[role='alert']")).toHaveText(
-      "Por ahora aceptamos Excel .xlsx, CSV o texto pegado",
+      "Aceptamos fotos JPG, PNG o WEBP, PDF de 1 página, Excel .xlsx, CSV o texto pegado",
     );
+  });
+
+  test("explains in Spanish what to do when photo reading is not configured", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "lista.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        "base64",
+      ),
+    });
+    await expect(page.locator("p[role='alert']")).toContainText("Pega el texto de la lista");
+  });
+
+  test("turns a typed 1-page PDF into a BOM next to its original", async ({ page }) => {
+    const content = "BT /F1 12 Tf 72 720 Td (3 pastillas QO de 20) Tj ET";
+    const pdf = [
+      "%PDF-1.4",
+      "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj",
+      "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj",
+      "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj",
+      `4 0 obj << /Length ${content.length} >> stream`,
+      content,
+      "endstream",
+      "endobj",
+      "5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj",
+      "trailer << /Root 1 0 R >>",
+      "%%EOF",
+    ].join("\n");
+    await page.goto("/");
+    await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
+    await page.locator('input[type="file"]').setInputFiles({
+      name: "lista.pdf",
+      mimeType: "application/pdf",
+      buffer: Buffer.from(pdf, "latin1"),
+    });
+    await page.waitForURL(/\/rfqs\//);
+    const source = page.getByTestId("document-source");
+    await expect(source.getByRole("button", { name: /3 pastillas QO de 20/ })).toBeVisible();
+    await expect(source.locator("iframe")).toHaveAttribute("src", /^blob:/);
   });
 });
