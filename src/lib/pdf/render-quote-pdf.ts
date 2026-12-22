@@ -1,6 +1,7 @@
 import "./register-pdfkit-standard-fonts";
 import { renderToBuffer, type DocumentProps } from "@react-pdf/renderer";
 import { createElement, type ReactElement } from "react";
+import { loadDistributorProfile, salespersonFor } from "../distributor-profile";
 import { loadSandboxCatalog } from "../sandbox-data";
 import type { TenantContext } from "../tenant";
 import { getWorkspace, requireApprovedQuote } from "../quote-service";
@@ -35,13 +36,22 @@ export async function renderApprovedQuotePdf(
     throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
   }
   const catalog = await loadSandboxCatalog();
+  const profile = loadDistributorProfile(tenant.distributor_id);
   const model: QuotePdfModel = {
     distributor: catalog.distributor,
+    profile,
+    salesperson: salespersonFor(profile, tenant.user.email),
     customer: workspace.customer,
+    projectName: stored.project_name?.trim() || null,
     quote: stored.quote,
     totals: workspace.totals,
     lines: workspace.quote_lines.filter((line) => line.status_override !== "DISCARDED"),
-    issuedAt: new Date().toLocaleString("es-MX", { timeZone: "America/Mexico_City" }),
+    issuedAt: new Date().toLocaleDateString("es-MX", {
+      day: "numeric",
+      month: "long",
+      year: "numeric",
+      timeZone: "America/Mexico_City",
+    }),
   };
 
   let buffer: Buffer;
@@ -88,7 +98,7 @@ export async function renderApprovedQuotePdf(
       folio: stored.quote.folio,
       distributorName: catalog.distributor.legal_name,
       customerName: refreshed.customer?.legal_name ?? "Cliente",
-      projectName: refreshed.project_name,
+      projectName: stored.project_name,
       quote: stored.quote,
       totals: refreshed.totals,
       lines: refreshed.quote_lines,
