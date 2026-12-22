@@ -1,10 +1,11 @@
 import type { SkuCategory, StructuredSpecs } from "@voltquote/schema";
-import { normalizeUom } from "@voltquote/pricing";
 import { normalizeMpn, normalizeText } from "./normalize.js";
 import { prepareElectricalQuery } from "./preprocess.js";
+import { extractQuantity } from "./quantity.js";
 
 export interface ParsedQuery {
   raw: string;
+  /** Null when the text does not state a quantity. The matcher assumes 1 and flags it. */
   qty: number | null;
   uom: string | null;
   category: SkuCategory | null;
@@ -17,6 +18,10 @@ export interface ParsedQuery {
   wants_cut_meter: boolean;
   mpn_guess: string | null;
   unsupported_breaker: boolean;
+  /** More than one reading of the quantity is possible. */
+  qty_unclear: boolean;
+  /** Requested by box or package whose piece count is not stated. */
+  pack_unclear: boolean;
 }
 
 export const BRAND_ALIASES: Array<{ brand: string; aliases: string[] }> = [
@@ -84,9 +89,9 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   const text = normalizeText(prepared);
   const tokens = text.split(" ").filter(Boolean);
   const packUom = extractPackUom(text);
-  const qtyUom = extractQtyUom(text, packUom);
   const brand = extractBrand(text);
   const category = extractCategory(text);
+  const qtyUom = extractQuantity(text, packUom, category);
   const specs: StructuredSpecs = {};
   let poles_unconfirmed = false;
   let missing_critical_spec = false;
@@ -223,7 +228,9 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     /\bTUBOS?\b/.test(text) ||
     /\b(CODOS?|COPLES?|CONECTORES?)\b/.test(text)
   ) {
-    const size = text.match(/\b(1-1\/4|1-1\/2|1\/2|3\/4|2|1)\b/);
+    const size = qtyUom.rest
+      .replace(/(?<![\d/.-])([12]) (?=1\/[24]\b)/g, "$1-")
+      .match(/(?<![\d/.-])(1-1\/4|1-1\/2|2-1\/2|1\/2|3\/4|2|1)(?![\d/]|[.-]\d)\b/);
     if (size?.[1]) specs.conduit_inches = size[1];
     if (/\bPOLIDUCTO\b/.test(text) || /\bNARANJA\b/.test(text)) specs.conduit_type = specs.conduit_type ?? "POL-NJA";
     if (/\bCHAROLA\b/.test(text)) specs.conduit_type = "CHAROLA";
@@ -250,12 +257,12 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     const dim = text.match(/\b(\d{2})\s*[X×]\s*(\d{2})\b/);
     if (dim) specs.series = `CAN-${dim[1]}X${dim[2]}`;
   }
-  if (/\bGABINETE\b/.test(text)) {
+  if (/\bGABINETES?\b/.test(text)) {
     const size = text.match(/\b(\d{6})\b/) || text.match(/\b(\d{2}\s*[X×]\s*\d{2}\s*[X×]\s*\d{2})\b/);
     if (size?.[1]) specs.series = size[1].replace(/\s+/g, "").replace(/[X×]/g, "");
   }
   if (/\b(LUMINARIA|LAMPARA)S?\b/.test(text) || /\bLED\b/.test(text)) {
-    if (/\bT8\b/.test(text) || /\bTUBO LED\b/.test(text)) specs.series = "LED-T8";
+    if (/\bT8\b/.test(text) || /\bTUBOS? LED\b/.test(text)) specs.series = "LED-T8";
     if (/\bHIGH\s*BAY\b/.test(text) || /\bHB\b/.test(text) || /\bCAMPANA\b/.test(text)) specs.series = "LED-HB";
     if (/\bREFLECTORES?\b/.test(text) || /\bREF\b/.test(text)) specs.series = "LED-REF";
     const watts = text.match(/\b(\d{2})\s*W(?:ATTS?)?\b/);
@@ -293,9 +300,7 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
 
   const resolvedCategory =
     category ?? (specs.series === "QOD" ? "load_center" : unsupported_breaker ? "breaker" : null);
-  let qty = qtyUom.qty;
-  let uom = packUom ?? qtyUom.uom;
-  if (qty == null && resolvedCategory) qty = 1;
+  let uom = qtyUom.pack_unclear ? qtyUom.uom : (packUom ?? qtyUom.uom);
   if (!uom && resolvedCategory) {
     if (resolvedCategory === "cable") {
       uom = /\b(METRO|METROS|MTS)\b/.test(text) ? "M" : "RLL100";
@@ -308,7 +313,7 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
 
   return {
     raw,
-    qty,
+    qty: qtyUom.qty,
     uom,
     category: resolvedCategory,
     brand,
@@ -326,6 +331,8 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
         qtyUom.uom !== "CAR1000"),
     mpn_guess,
     unsupported_breaker,
+    qty_unclear: qtyUom.unclear,
+    pack_unclear: qtyUom.pack_unclear,
   };
 }
 
@@ -379,10 +386,11 @@ function extractCategory(text: string): SkuCategory | null {
     return "contactor";
   }
   if (/\bFUSIBLES?\b/.test(text) || /\b(FRS-?R|LPN-?RK|TRS-?R|A6D|KTN-?R)\b/.test(text)) return "fuse";
+  if (/\bTUBOS? LED\b/.test(text)) return "lighting";
   if (/\b(CABLE|CABLES|CAB CU|THW|XHHW)\b/.test(text) || (/\bCAL(?:IBRE)?\b/.test(text) && /\b(AWG|THW|COBRE|CU)\b/.test(text))) {
     return "cable";
   }
-  if (/\b(POLIDUCTO|POLIDUTO|CONDUIT|TUBOS?|CANALETA|CHAROLA|COPLES?|CONECTORES?|CODOS?)\b/.test(text)) return "conduit";
+  if (/\b(POLIDUCTO|POLIDUTO|CONDUIT|TUBOS?|CANALETA|CHAROLA|COPLES?|CONECTORES?|CODOS?|CONTRATUERCAS?|MONITOR(?:ES)?|CAJAS?(?: DE)? REGISTROS?|TUBERIAS?)\b/.test(text)) return "conduit";
   if (/\b(CONTACTOS?|APAGADOR(?:ES)?|PLACAS?|GFCI)\b/.test(text)) return "wiring_device";
   if (/\bGABINETES?\b/.test(text)) return "enclosure";
   if (/\b(LUMINARIA|LAMPARA)S?\b/.test(text) || /\bLED[- ]?(T8|HB|REF)\b/.test(text) || /\bREFLECTORES?\b/.test(text) || /\bHIGH\s*BAY\b/.test(text)) return "lighting";
@@ -396,55 +404,6 @@ function extractPackUom(text: string): string | null {
   if (/\bC\/?1000M\b/.test(text) || /\bCAR1000\b/.test(text)) return "CAR1000";
   if (/\bXM\b/.test(text) && !/\bR\/?100M\b/.test(text)) return "M";
   return null;
-}
-
-function extractQtyUom(text: string, packUom: string | null): { qty: number | null; uom: string | null } {
-  const sanitized = text
-    .replace(/\bR\/?100M\b/g, " RLL100 ")
-    .replace(/\bC\/?1000M\b/g, " CAR1000 ")
-    .replace(/\bR100M\b/g, " RLL100 ");
-  // Roll/carrete counts must win over the 100 m pack length in phrases like
-  // "3 rollos de 100 m"; otherwise the meter regex under-quotes by 3×.
-  const rollWithPackLength = sanitized.match(
-    /\b(\d+(?:\.\d+)?)\s*(?:ROLLOS?|RLLOS|RLLS|RLL)\s*(?:DE\s+)?100\s*(?:M|MTS|METROS?)?\b/,
-  );
-  if (rollWithPackLength) {
-    return { qty: Number(rollWithPackLength[1]), uom: packUom ?? "RLL100" };
-  }
-  const carreteWithPackLength = sanitized.match(
-    /\b(\d+(?:\.\d+)?)\s*(?:CARRETES?|CAR)\s*(?:DE\s+)?1000\s*(?:M|MTS|METROS?)?\b/,
-  );
-  if (carreteWithPackLength) {
-    return { qty: Number(carreteWithPackLength[1]), uom: packUom ?? "CAR1000" };
-  }
-  const patterns: Array<{ re: RegExp; uom: string }> = [
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:ROLLOS?|RLLOS|RLLS|RLL|RLL100)\b/, uom: "RLL100" },
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:CARRETES?|CAR|CAR1000)\b/, uom: "CAR1000" },
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:M|MTS|METROS?)\b/, uom: "M" },
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:TRAMOS?|TRM3M)\b/, uom: "TRM3M" },
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:CAJAS|CJA10)\b/, uom: "CJA10" },
-    { re: /\b(\d+(?:\.\d+)?)\s*(?:PZA|PZAS|PZS|PIEZAS?|PZ)\b/, uom: "PZA" },
-    {
-      re: /\b(\d+(?:\.\d+)?)\s*(?:PASTILLAS?|CENTROS?|GABINETES?|LUMINARIAS?|REFLECTORES?|CONTACTORES?|APAGADORES?|INTERRUPTORES?|TABLEROS?|CANALETAS?|CHALUPAS?|CAJAS?|BREAKERS?|CONTACTOS?|CODOS?|COPLES?|CONECTORES?|FUSIBLES?)\b/,
-      uom: "PZA",
-    },
-  ];
-  for (const p of patterns) {
-    const m = sanitized.match(p.re);
-    if (m) return { qty: Number(m[1]), uom: packUom ?? p.uom };
-  }
-  const leading = sanitized.match(/^(\d+(?:\.\d+)?)\b/);
-  if (leading) {
-    const uomHint = packUom
-      ? packUom
-      : /\b(ROLLO|ROLLOS)\b/.test(sanitized)
-        ? "RLL100"
-        : /\b(METRO|METROS|MTS)\b/.test(sanitized)
-          ? "M"
-          : "PZA";
-    return { qty: Number(leading[1]), uom: normalizeUom(uomHint) };
-  }
-  return { qty: null, uom: packUom };
 }
 
 interface BreakerMpnToken {

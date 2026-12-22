@@ -3,10 +3,12 @@ import type {
   CanonicalStockRecord,
   EnrichedSkuRecord,
   QuoteLineFlag,
+  SkuCategory,
 } from "@voltquote/schema";
 import { Bm25Index } from "./bm25.js";
 import { catalogIndexText } from "./enrich.js";
 import { hasCleanMpn, normalizeMpn, specRichness, trigramSimilarity } from "./normalize.js";
+import { leadWordInDescription, productAgrees, productNoun } from "./products.js";
 import {
   expandQueryForRetrieval,
   parseMexicanElectricalQuery,
@@ -87,6 +89,12 @@ export class HybridSkuMatcher {
     const extra_flags: QuoteLineFlag[] = [];
     if (parsed.poles_unconfirmed) extra_flags.push("POLES_UNCONFIRMED");
     if (parsed.missing_critical_spec) extra_flags.push("MISSING_SPEC");
+    // The schema has no quantity flag. MISSING_SPEC is the closest one.
+    if (parsed.qty === null) {
+      parsed.qty = 1;
+      addFlag(extra_flags, "MISSING_SPEC");
+    }
+    if (parsed.qty_unclear) addFlag(extra_flags, "MISSING_SPEC");
 
     if (shouldLeaveUnmatched(parsed)) {
       if (parsed.category === "breaker" && !extra_flags.includes("MISSING_SPEC")) extra_flags.push("MISSING_SPEC");
@@ -111,8 +119,21 @@ export class HybridSkuMatcher {
     }
 
     const mpnGuess = parsed.mpn_guess ?? guessMpn(query, parsed);
-    if (mpnGuess) {
-      for (const sku of this.byMpn.get(normalizeMpn(mpnGuess)) ?? []) {
+    // Codes written in the request, not the ones derived from specs ("QO 20" -> QO120).
+    // A short bare number is a quantity or a model of something else, never a code.
+    const writtenCodes = new Set(
+      [
+        ...parsed.tokens.map(normalizeMpn).filter((code) => /^(?=.*\d)(?=.*[A-Z]).{4,}$|^\d{5,}$/.test(code)),
+        normalizeMpn(hints.mpn ?? ""),
+        normalizeMpn(hints.sku ?? ""),
+      ].filter(Boolean),
+    );
+    const exactIds = new Set<string>();
+    for (const code of writtenCodes) {
+      for (const sku of this.byMpn.get(code) ?? []) exactIds.add(sku.erp_sku_id);
+    }
+    for (const code of new Set([...writtenCodes, normalizeMpn(mpnGuess ?? "")])) {
+      for (const sku of this.byMpn.get(code) ?? []) {
         scored.set(sku.erp_sku_id, {
           sku,
           score: 1,
@@ -158,12 +179,31 @@ export class HybridSkuMatcher {
       }
     }
 
-    let candidates = [...scored.values()]
+    const compatible = [...scored.values()]
       .map((c) => ({ ...c, score: c.score + attributeBoost(parsed, c.sku, this.totalStock(c.sku.erp_sku_id)) }))
       .filter((c) => attributeCompatible(parsed, c.sku))
       .sort((a, b) => compareCandidates(a, b, parsed, this));
 
-    candidates = candidates.slice(0, 8);
+    // A shared number is not evidence of the same product. Without a category,
+    // only a written code or the product word in the ERP description counts.
+    const wanted = productNoun(raw);
+    const candidates = compatible
+      .filter(
+        (c) =>
+          exactIds.has(c.sku.erp_sku_id) ||
+          (productAgrees(wanted, c.sku.raw_description) &&
+            (parsed.category !== null || leadWordInDescription(raw, c.sku.raw_description))),
+      )
+      .slice(0, 8);
+    if (candidates.length === 0 && compatible.length > 0) {
+      return withNomDisclaimer({
+        parsed,
+        top: null,
+        candidates: compatible.slice(0, 5),
+        match_type: "UNMATCHED",
+        extra_flags: addFlag(extra_flags, "AMBIGUOUS_MATCH"),
+      });
+    }
 
     if (candidates.length === 0) {
       return withNomDisclaimer({ parsed, top: null, candidates: [], match_type: "UNMATCHED", extra_flags });
@@ -214,6 +254,12 @@ export class HybridSkuMatcher {
     }
 
     if (top.score < 0.9 || parsed.missing_critical_spec) extra_flags.push("AMBIGUOUS_MATCH");
+    const exact = exactIds.has(top.sku.erp_sku_id);
+    if (!productAgrees(wanted, top.sku.raw_description) || (!exact && !parsed.category)) {
+      addFlag(extra_flags, "AMBIGUOUS_MATCH");
+    }
+    if (!exact && hasUnstatedSpec(parsed, top.sku)) addFlag(extra_flags, "MISSING_SPEC");
+    if (parsed.pack_unclear && top.sku.selling_uom !== parsed.uom) addFlag(extra_flags, "MISSING_SPEC");
 
     return withNomDisclaimer({
       parsed,
@@ -296,6 +342,23 @@ function shouldLeaveUnmatched(parsed: ParsedQuery): boolean {
   if (parsed.category === "fuse" && (!parsed.specs.amps || !parsed.specs.fuse_class)) return true;
   if (/INTERRUPTOR PRINCIPAL/.test(parsed.raw.toUpperCase()) && !parsed.specs.amps) return true;
   return false;
+}
+
+function addFlag(flags: QuoteLineFlag[], flag: QuoteLineFlag): QuoteLineFlag[] {
+  if (!flags.includes(flag)) flags.push(flag);
+  return flags;
+}
+
+/** Specs that split a family into different SKUs. If the text omits one, the pick is a guess. */
+const DECISIVE_SPECS: Partial<Record<SkuCategory, Array<"color" | "series" | "conduit_inches">>> = {
+  cable: ["color"],
+  conduit: ["conduit_inches", "series"],
+  wiring_device: ["color", "series"],
+  enclosure: ["series"],
+};
+
+function hasUnstatedSpec(parsed: ParsedQuery, sku: EnrichedSkuRecord): boolean {
+  return (DECISIVE_SPECS[sku.category] ?? []).some((key) => sku.structured_specs[key] && !parsed.specs[key]);
 }
 
 function guessMpn(raw: string, parsed: ParsedQuery): string | null {
@@ -461,6 +524,14 @@ function attributeCompatible(parsed: ParsedQuery, sku: EnrichedSkuRecord): boole
     parsed.specs.fuse_class &&
     sku.structured_specs.fuse_class &&
     sku.structured_specs.fuse_class !== parsed.specs.fuse_class
+  ) {
+    return false;
+  }
+  if (
+    parsed.category === "conduit" &&
+    (["conduit_inches", "series"] as const).some(
+      (key) => parsed.specs[key] && sku.structured_specs[key] && parsed.specs[key] !== sku.structured_specs[key],
+    )
   ) {
     return false;
   }
