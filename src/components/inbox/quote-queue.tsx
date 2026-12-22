@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ExamplePicker, type DemoExample } from "@/components/demo/example-picker";
+import { FollowUpList } from "@/components/inbox/follow-up-list";
 import { IntakePanel, type IntakeCreatePayload } from "@/components/inbox/intake-panel";
 import { ActionButton } from "@/components/ui/action-button";
 import { AlertBanner, EmptyState } from "@/components/ui/feedback";
@@ -68,15 +69,20 @@ export function slaSnapshot(receivedAt: string, now = Date.now()) {
   };
 }
 
+/** Only a draft still owes the buyer a first response. Other statuses have no live SLA. */
+export function quoteSla(status: RfqListItem["quote_status"], receivedAt: string, now = Date.now()) {
+  return status === "DRAFT" ? slaSnapshot(receivedAt, now) : null;
+}
+
 function exceptionScore(item: RfqListItem): number {
   return item.traffic.red * 100 + item.traffic.yellow * 10 + item.traffic.por_cotizar;
 }
 
 export function prioritizeInbox(items: RfqListItem[], now = Date.now()): RfqListItem[] {
   return [...items].sort((a, b) => {
-    const slaA = slaSnapshot(a.rfq.received_at, now);
-    const slaB = slaSnapshot(b.rfq.received_at, now);
-    if (slaA.breached !== slaB.breached) return slaA.breached ? -1 : 1;
+    const breachedA = quoteSla(a.quote_status, a.rfq.received_at, now)?.breached ?? false;
+    const breachedB = quoteSla(b.quote_status, b.rfq.received_at, now)?.breached ?? false;
+    if (breachedA !== breachedB) return breachedA ? -1 : 1;
     const scoreDiff = exceptionScore(b) - exceptionScore(a);
     if (scoreDiff !== 0) return scoreDiff;
     return new Date(a.rfq.received_at).getTime() - new Date(b.rfq.received_at).getTime();
@@ -87,7 +93,7 @@ export function QuoteQueue() {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("");
-  const [inboxView, setInboxView] = useState<"exceptions" | "all">("exceptions");
+  const [inboxView, setInboxView] = useState<"exceptions" | "all" | "follow-up">("exceptions");
   const [buyerFilter, setBuyerFilter] = useState("");
   const [obraQuery, setObraQuery] = useState("");
 
@@ -166,7 +172,7 @@ export function QuoteQueue() {
 
   const items = inbox.data?.items ?? [];
   const visibleItems = useMemo(() => {
-    const filtered = inboxView === "all" ? items : items.filter((item) => inboxItemHasExceptions(item.traffic));
+    const filtered = inboxView === "exceptions" ? items.filter((item) => inboxItemHasExceptions(item.traffic)) : items;
     return prioritizeInbox(filtered);
   }, [inboxView, items]);
   const counts = useMemo(
@@ -203,7 +209,9 @@ export function QuoteQueue() {
           <div>
             <h2 className="text-lg font-semibold">Bandeja de RFQs</h2>
             <p className="text-sm text-slate-500">
-              {counts.total} {counts.total === 1 ? "solicitud" : "solicitudes"} · {counts.review} en borrador
+              {inboxView === "follow-up"
+                ? "Cotizaciones por dar seguimiento hoy"
+                : `${counts.total} ${counts.total === 1 ? "solicitud" : "solicitudes"} · ${counts.review} en borrador`}
               {inboxView === "exceptions" ? " · solo excepciones (Rojo, Amarillo, Por Cotizar)" : ""}
             </p>
           </div>
@@ -229,7 +237,14 @@ export function QuoteQueue() {
           >
             Todos
           </ActionButton>
-          {STATUS_FILTERS.map(([value, label]) => (
+          <ActionButton
+            variant={inboxView === "follow-up" ? "primary" : "secondary"}
+            className="px-2 py-1 text-xs"
+            onClick={() => setInboxView("follow-up")}
+          >
+            Por dar seguimiento
+          </ActionButton>
+          {(inboxView === "follow-up" ? [] : STATUS_FILTERS).map(([value, label]) => (
             <ActionButton
               key={label}
               variant={statusFilter === value ? "primary" : "secondary"}
@@ -264,7 +279,8 @@ export function QuoteQueue() {
             <AlertBanner>{(inbox.error as Error).message}</AlertBanner>
           </div>
         ) : null}
-        <div className="max-w-full overflow-x-auto">
+        {inboxView === "follow-up" ? <FollowUpList customerId={buyerFilter} project={obraQuery.trim()} /> : null}
+        <div className="max-w-full overflow-x-auto" hidden={inboxView === "follow-up"}>
           {inbox.isLoading ? (
             <TableSkeleton rows={6} columns={6} />
           ) : (
@@ -299,7 +315,7 @@ export function QuoteQueue() {
                   </tr>
                 ) : (
                   visibleItems.map((item) => {
-                    const sla = slaSnapshot(item.rfq.received_at);
+                    const sla = quoteSla(item.quote_status, item.rfq.received_at);
                     return (
                       <tr key={item.rfq.id} className="border-t border-slate-100 hover:bg-orange-50/40">
                         <td className="px-3 py-2">
@@ -332,11 +348,13 @@ export function QuoteQueue() {
                               <StatusBadge tone="neutral">PC {item.traffic.por_cotizar}</StatusBadge>
                             ) : null}
                           </div>
-                          <div className="mt-1">
-                            <StatusBadge tone={sla.tone} title="SLA de primera respuesta: 3 minutos">
-                              {sla.label}
-                            </StatusBadge>
-                          </div>
+                          {sla ? (
+                            <div className="mt-1">
+                              <StatusBadge tone={sla.tone} title="SLA de primera respuesta: 3 minutos">
+                                {sla.label}
+                              </StatusBadge>
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-3 py-2">
                           <StatusBadge tone={quoteStatusTone(item.quote_status)}>
