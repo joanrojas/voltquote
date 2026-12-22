@@ -48,8 +48,8 @@ function LostSalesSummaryView({ summary }: { summary: LostSalesSummary }) {
         <p className="text-xs uppercase tracking-wide text-slate-500">Dueño · visibilidad comercial</p>
         <h2 className="text-2xl font-semibold">Ventas perdidas</h2>
         <p className="mt-1 text-sm text-slate-600">
-          Motivos que Microsip, CONTPAQi o Aspel SAE no capturan. Los montos salen del snapshot de
-          packages/pricing en centavos exactos.
+          Motivos que Microsip, CONTPAQi o Aspel SAE no capturan. Los montos son los de cada cotización al
+          registrar la pérdida.
         </p>
         <p className="mt-2 text-lg font-semibold">Total perdido: {formatMxnFromCentavos(summary.total_lost_centavos)}</p>
       </div>
@@ -79,7 +79,7 @@ function LostSalesSummaryView({ summary }: { summary: LostSalesSummary }) {
       <section className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <h3 className="font-semibold">Top SKUs perdidos por falta de stock</h3>
-          <p className="text-xs text-slate-500">Para Compras: reponer lo que más se pierde por SIN_STOCK.</p>
+          <p className="text-xs text-slate-500">Para Compras: reponer lo que más se pierde por falta de stock.</p>
           {summary.top_sin_stock_skus.length === 0 ? (
             <p className="mt-3 text-sm text-slate-600">Aún no hay pérdidas por falta de stock.</p>
           ) : (
@@ -95,7 +95,7 @@ function LostSalesSummaryView({ summary }: { summary: LostSalesSummary }) {
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <h3 className="font-semibold">Top marcas / familias perdidas por precio</h3>
-          <p className="text-xs text-slate-500">Para Pricing: revisar listas donde PRECIO es el motivo.</p>
+          <p className="text-xs text-slate-500">Para revisar las listas donde el motivo es el precio.</p>
           {summary.top_precio_families.length === 0 ? (
             <p className="mt-3 text-sm text-slate-600">Aún no hay pérdidas por precio.</p>
           ) : (

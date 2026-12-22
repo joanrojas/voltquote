@@ -1,11 +1,13 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { ConfirmOrderAction } from "@/components/confirm-order-action";
 import { ActionButton } from "@/components/ui/action-button";
 import { Dialog } from "@/components/ui/dialog";
 import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { newIdempotencyKey } from "@/lib/api-client";
+import { quoteActions } from "@/lib/follow-up";
 import type { RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
 const REASONS = [
@@ -80,14 +82,14 @@ export function LostSaleModal({
     <Dialog
       open
       title={line ? "Línea perdida" : "Marcar como perdida"}
-      description={`El monto se toma del snapshot de precios del servidor${
-        line ? " (importe de línea)" : " (total con IVA)"
-      }.`}
+      description={
+        line ? "Se registra el importe de la partida, antes de IVA." : "Se registra el total de la cotización con IVA."
+      }
       closeDisabled={busy}
       onClose={onClose}
     >
       <p className="text-sm text-slate-600">
-        Snapshot: <MoneyCell amount={snapshotAmount} currency={workspace.totals.currency} />
+        Monto: <MoneyCell amount={snapshotAmount} currency={workspace.totals.currency} />
       </p>
       <fieldset className="mt-4 space-y-2">
         <legend className="text-xs uppercase tracking-wide text-slate-500">Motivo</legend>
@@ -142,6 +144,23 @@ export function LostSaleModal({
   );
 }
 
+const STEP_COPY = {
+  APPROVED: {
+    title: "Siguiente paso: enviar al comprador",
+    detail:
+      "Manda el PDF o el resumen por WhatsApp o correo y luego márcala como enviada. VoltQuote no envía el mensaje. Si el comprador ya aceptó, confirma el pedido.",
+  },
+  SENT: {
+    title: "¿Qué respondió el comprador?",
+    detail: "Registra el resultado en cuanto lo tengas. Si se pierde, te pediremos el motivo.",
+  },
+  WON: {
+    title: "Partidas perdidas",
+    detail: "Si el comprador dejó fuera alguna partida, registra el motivo.",
+  },
+  LOST: { title: "Cotización perdida", detail: "Esta cotización está cerrada." },
+} as const;
+
 export function LostSaleCapture({
   rfqId,
   workspace,
@@ -168,9 +187,8 @@ export function LostSaleCapture({
     [workspace.quote_lines],
   );
 
-  const canSend = workspace.quote.status === "APPROVED";
-  const canLoseQuote = workspace.quote.status === "SENT";
-  const canLoseLine = workspace.quote.status === "SENT" || workspace.quote.status === "WON";
+  const status = workspace.quote.status;
+  const actions = quoteActions(status);
   const activeLine =
     typeof open === "string" && open !== "QUOTE" ? pricedLines.find((line) => line.id === open) ?? null : null;
 
@@ -198,41 +216,53 @@ export function LostSaleCapture({
     }
   }
 
-  if (
-    workspace.quote.status !== "APPROVED" &&
-    workspace.quote.status !== "SENT" &&
-    workspace.quote.status !== "WON" &&
-    workspace.quote.status !== "LOST"
-  ) {
-    return null;
-  }
+  if (status === "DRAFT") return null;
+  const copy = STEP_COPY[status];
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
-      <h3 className="font-semibold text-ink-950">Seguimiento de pérdida</h3>
-      <p className="mt-1 text-sm text-slate-600">
-        APPROVED, SENT, WON, LOST y la exportación ERP son eventos distintos. El ERP no guarda el motivo de
-        pérdida; VoltQuote sí, con el monto exacto del snapshot de precios.
-      </p>
+    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel" data-testid="quote-next-step">
+      <h3 className="font-semibold text-ink-950">{copy.title}</h3>
+      <p className="mt-1 text-sm text-slate-600">{copy.detail}</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {canSend ? (
+        {actions.markSent ? (
           <ActionButton busy={busy} busyLabel="Marcando…" onClick={() => void markSent()}>
             Marcar como enviada
           </ActionButton>
         ) : null}
-        {canLoseQuote ? (
-          <ActionButton variant="danger" onClick={() => setOpen("QUOTE")}>
-            Marcar como perdida
-          </ActionButton>
+        {actions.confirmOrderEarly ? (
+          <ConfirmOrderAction
+            rfqId={rfqId}
+            workspace={workspace}
+            label="Confirmar pedido"
+            variant="secondary"
+            onChanged={onChanged}
+          />
+        ) : null}
+        {actions.recordResult ? (
+          <>
+            <ConfirmOrderAction
+              rfqId={rfqId}
+              workspace={workspace}
+              label="Ganada"
+              variant="copper"
+              onChanged={onChanged}
+            />
+            <ActionButton variant="danger" onClick={() => setOpen("QUOTE")}>
+              Perdida
+            </ActionButton>
+          </>
         ) : null}
       </div>
-      {workspace.quote.status === "LOST" ? (
+      {status === "LOST" && workspace.quote.loss_reason ? (
         <p className="mt-2 text-sm text-rose-800">
-          Esta cotización está perdida
-          {workspace.quote.loss_reason ? ` · ${workspace.quote.loss_reason}` : ""}.
+          Motivo:{" "}
+          {REASONS.find((item) => item.id === workspace.quote.loss_reason)?.label ?? workspace.quote.loss_reason}
         </p>
       ) : null}
-      {canLoseLine ? (
+      {status === "SENT" && pricedLines.length > 0 ? (
+        <p className="mt-4 text-sm font-medium text-ink-950">¿Solo se perdió una partida?</p>
+      ) : null}
+      {actions.loseLine ? (
         <ul className="mt-3 space-y-2 text-sm">
           {pricedLines.map((line) => (
             <li key={line.id} className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
