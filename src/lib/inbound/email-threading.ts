@@ -3,8 +3,8 @@ import { ApiError } from "../errors";
 import { createInboundRfq } from "../quote-service";
 import { getStore, hydrateStore, withDistributorStore } from "../store";
 import { newId } from "../ids";
-import { extractInboundBom, parseInboundEmailPayload, type ParsedInboundEmail } from "./email-parser";
-import { normalizeInboundEmailRfq } from "./email-intake";
+import { extractInboundBom, parseInboundEmailPayload, withExtension, type ParsedInboundEmail } from "./email-parser";
+import { stripQuotedEmailReply } from "./email-intake";
 import {
   assertSenderAllowed,
   inboundTenantContext,
@@ -17,7 +17,9 @@ import {
 } from "./idempotency";
 import { resolveLiveInboundEmailDistributor } from "./channel-routes";
 import type { InboundAcceptResult } from "./intake";
+import type { RfqSourceFileInput } from "./rfq-sources";
 import {
+  classifyInboundAttachment,
   getResendReceivingClient,
   type FetchedResendEmail,
   type ResendEmailReceivedEvent,
@@ -252,6 +254,7 @@ export async function handleThreadedInboundEmail(
         pasted_text: bom.pasted_text || undefined,
         files: bom.files,
         title: headers.subject || "RFQ email",
+        contact: { email: headers.sender },
       },
       `EMAIL:${email.messageId}`,
       "EMAIL",
@@ -346,11 +349,18 @@ async function createRfqFromFetchedEmail(args: {
   headers: EmailThreadHeaders;
   threadRfqId: string | null;
 }): Promise<InboundAcceptResult> {
-  const intake = await normalizeInboundEmailRfq(args.fetched);
-  const files = intake.spreadsheet
-    ? [{ name: intake.spreadsheet.name, mime: intake.spreadsheet.mime, buffer: intake.spreadsheet.buffer }]
-    : [];
-  const pasted = intake.stripped_text || intake.raw_text;
+  const files: RfqSourceFileInput[] = [];
+  const warnings: string[] = [];
+  for (const { status, buffer, filename, mime, warning } of args.fetched.attachments) {
+    if (status === "fetched" && buffer) {
+      const extension = classifyInboundAttachment(filename, mime) === "csv" ? ".csv" : ".xlsx";
+      files.push({ name: withExtension(filename, extension), mime, buffer });
+    } else {
+      warnings.push(warning ?? `«${filename}» no se leyó: no pudimos descargarlo.`);
+    }
+  }
+  const raw = args.fetched.plain_text.trim();
+  const pasted = stripQuotedEmailReply(raw) || raw;
   if (!pasted && files.length === 0) {
     throw new ApiError(400, "VALIDATION_ERROR", "El correo no contiene partidas ni adjuntos soportados");
   }
@@ -362,7 +372,9 @@ async function createRfqFromFetchedEmail(args: {
       {
         pasted_text: pasted || undefined,
         files,
+        warnings,
         title: args.headers.subject || "RFQ email",
+        contact: { email: args.headers.sender },
       },
       `EMAIL:${args.event.email_id}`,
       "EMAIL",

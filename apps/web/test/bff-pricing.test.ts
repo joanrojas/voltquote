@@ -22,7 +22,7 @@ describe("BFF pricing, gates, audit, PDF", () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(
       tenant,
-      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m" },
+      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m", customer_erp_id: "CLI-0482" },
       "idem-parity-1",
     );
     const line = created.quote_lines[0]!;
@@ -90,7 +90,7 @@ describe("BFF pricing, gates, audit, PDF", () => {
 
   it("returns 409 on stale quote version", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-ver-1");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "idem-ver-1");
     await expect(
       patchQuoteLine(tenant, created.rfq.id, created.quote_lines[0]!.id, {
         expected_quote_version: created.quote.version + 5,
@@ -131,7 +131,7 @@ describe("BFF pricing, gates, audit, PDF", () => {
 
   it("isolates tenant B from sandbox RFQs", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-tenant-1");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "idem-tenant-1");
     await expect(getWorkspace(tenantB(), created.rfq.id)).rejects.toMatchObject({ status: 404 });
     const listed = await listRfqs(tenantB(), {});
     expect(listed).toHaveLength(0);
@@ -139,7 +139,7 @@ describe("BFF pricing, gates, audit, PDF", () => {
 
   it("hydrates persisted RFQs for non-sandbox tenants after a cold start", async () => {
     const sandbox = await sandboxTenant();
-    const created = await createRfq(sandbox, { pasted_text: "3 pastillas QO 1P 20A" }, "idem-tenant-b-hydrate");
+    const created = await createRfq(sandbox, { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" }, "idem-tenant-b-hydrate");
     const source = getStore(sandbox.distributor_id).rfqs.get(created.rfq.id);
     expect(source).toBeTruthy();
 
@@ -164,8 +164,8 @@ describe("BFF pricing, gates, audit, PDF", () => {
 
   it("replays Idempotency-Key without creating a second RFQ", async () => {
     const tenant = await sandboxTenant();
-    const first = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "same-key");
-    const second = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "same-key");
+    const first = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "same-key");
+    const second = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "same-key");
     expect(second.rfq.id).toBe(first.rfq.id);
   });
 
@@ -185,7 +185,7 @@ describe("BFF pricing, gates, audit, PDF", () => {
 
   it("renders an approved quote PDF buffer with react-pdf", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A" }, "idem-pdf-1");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" }, "idem-pdf-1");
     let version = created.quote.version;
     for (const line of created.quote_lines) {
       if (line.flags.includes("UOM_CONVERTED")) {

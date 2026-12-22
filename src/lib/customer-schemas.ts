@@ -40,6 +40,13 @@ export const CreateCustomerSchema = z
       .optional()
       .nullable()
       .transform((value) => (value ? value : null)),
+    email: z
+      .union([z.literal(""), z.string().trim().toLowerCase().max(160).email()], {
+        errorMap: () => ({ message: "El correo no es válido" }),
+      })
+      .optional()
+      .nullable()
+      .transform((value) => (value ? value : null)),
   })
   .strict();
 
@@ -62,7 +69,38 @@ export const CreateRfqJsonSchema = z
     pasted_text: z.string().max(200_000).optional(),
     customer_erp_id: z.string().trim().max(80).optional(),
     customer_id: z.string().trim().max(80).optional(),
+    customer_unassigned: z.boolean().optional(),
     project_name: z.string().trim().max(160).optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    const chosen = Boolean(value.customer_id || value.customer_erp_id);
+    if (chosen && value.customer_unassigned) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Elige un cliente o «Cliente sin asignar», no ambos.",
+      });
+    }
+    // Golden RFQs carry their own explicit customer.
+    if (!chosen && !value.customer_unassigned && !value.golden_rfq_id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Elige el cliente o crea la cotización como «Cliente sin asignar».",
+      });
+    }
+  });
+
+export const AssignCustomerSchema = z
+  .object({
+    expected_quote_version: z
+      .number({ required_error: "expected_quote_version es obligatorio" })
+      .int()
+      .positive(),
+    customer_id: z
+      .string({ required_error: "Elige un cliente" })
+      .trim()
+      .min(1, "Elige un cliente")
+      .max(80),
   })
   .strict();
 

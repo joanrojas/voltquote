@@ -20,7 +20,7 @@ const STANDARD_FONT_FILES = [
 
 async function approveSampleQuote(idempotencyPrefix: string) {
   const tenant = await sandboxTenant();
-  const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A" }, `${idempotencyPrefix}-rfq`);
+  const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" }, `${idempotencyPrefix}-rfq`);
   let version = created.quote.version;
   for (const line of created.quote_lines) {
     if (line.flags.includes("UOM_CONVERTED")) {

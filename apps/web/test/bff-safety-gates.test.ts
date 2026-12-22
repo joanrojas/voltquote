@@ -107,7 +107,7 @@ describe("BFF safety, money, approval, copper TTL, and discount gates", () => {
 
     const cable = await createRfq(
       tenant,
-      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m" },
+      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m", customer_erp_id: "CLI-0482" },
       "idem-snapshot-uom",
     );
     const uomLine = cable.quote_lines.find((entry) => entry.flags.includes("UOM_CONVERTED"));
@@ -128,7 +128,7 @@ describe("BFF safety, money, approval, copper TTL, and discount gates", () => {
 
   it("rejects a supervisor PIN override on a line that is not below the margin floor", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-pin-above-floor");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "idem-pin-above-floor");
     const line = created.quote_lines.find((entry) => entry.matched_sku_id) ?? created.quote_lines[0]!;
     expect(line.flags).not.toContain("BELOW_MARGIN_FLOOR");
     await expect(

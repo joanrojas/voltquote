@@ -315,6 +315,7 @@ describe("upload boundary", () => {
     stubVision([line({ rawLine: "3 pastillas QO de 20", quantity: 3 })]);
     const form = new FormData();
     form.append("files", new File([new Uint8Array(JPEG)], "lista.jpg", { type: "image/jpeg" }));
+    form.append("customer_unassigned", "true");
     const created = await createRfqRoute(
       new Request("http://voltquote.local/api/rfqs", {
         method: "POST",

@@ -2,6 +2,8 @@ import { ApiError } from "./errors";
 
 /** Strict total request / file cap for every RFQ upload. */
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+/** Files read into one RFQ. Together they also share the 5 MB cap. */
+export const MAX_RFQ_FILES = 8;
 /** Browser guard below Vercel's 4.5 MB request limit; the server cap stays 5 MB. */
 export const CLIENT_UPLOAD_GUARD_BYTES = 4 * 1024 * 1024;
 export const UNSUPPORTED_RFQ_UPLOAD_MESSAGE =

@@ -7,7 +7,7 @@ import {
 import { D, money2 } from "@voltquote/pricing";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
-import { ensureSeededCustomers, resolveStoredCustomer } from "./customer-service";
+import { assertCustomerAssigned, ensureSeededCustomers, resolveStoredCustomer } from "./customer-service";
 import { ensureSeededInbox, revalidateCopperTtl } from "./quote-service";
 import { loadSandboxCatalog } from "./sandbox-data";
 import {
@@ -237,6 +237,8 @@ export async function markQuoteSent(tenant: TenantContext, rfqId: string, idempo
       "Solo una cotización aprobada puede marcarse como enviada. APPROVED, SENT, WON, LOST y ERP_EXPORTED son eventos distintos.",
     );
   }
+
+  assertCustomerAssigned(stored.rfq.customer_id);
 
   const catalog = await loadSandboxCatalog();
   revalidateCopperTtl(stored, catalog);

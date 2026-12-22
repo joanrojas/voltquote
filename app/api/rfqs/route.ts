@@ -57,6 +57,7 @@ export async function POST(request: Request) {
         pasted_text: String(form.get("pasted_text") ?? "") || undefined,
         customer_erp_id: String(form.get("customer_erp_id") ?? "") || undefined,
         customer_id: String(form.get("customer_id") ?? "") || undefined,
+        customer_unassigned: form.get("customer_unassigned") === "true" || undefined,
         golden_rfq_id: String(form.get("golden_rfq_id") ?? "") || undefined,
         project_name: String(form.get("project_name") ?? "") || undefined,
       });

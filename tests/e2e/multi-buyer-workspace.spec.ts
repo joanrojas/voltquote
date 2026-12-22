@@ -78,6 +78,7 @@ test.describe("Multi-buyer parallel RFQ workspace", () => {
       headers: { "Idempotency-Key": `e2e-exception-${Date.now()}`, "content-type": "application/json" },
       data: {
         pasted_text: "3 pastillas QO de 20\nxyzsku-desconocido-999\n100 metros del cable 12 negro THW Condumex rollo 100m",
+        customer_erp_id: "CLI-0482",
         project_name: "Obra Exception E2E",
       },
     });

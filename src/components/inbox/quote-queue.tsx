@@ -47,6 +47,9 @@ const STATUS_LABEL: Record<string, string> = {
   LOST: "Perdida",
 };
 
+/** The demo examples are priced for this seeded buyer. */
+const EXAMPLE_CUSTOMER_ID = "cust-CLI-0482";
+
 export const INBOX_SLA_MINUTES = 3;
 
 export function slaSnapshot(receivedAt: string, now = Date.now()) {
@@ -117,8 +120,8 @@ export function QuoteQueue() {
   const create = useMutation({
     mutationFn: async (payload: IntakeCreatePayload) => {
       if (payload.files?.length) {
-        const unsupported = payload.files.find((file) => !isSupportedRfqUploadName(file.name));
-        if (unsupported) {
+        // With at least one readable source the server creates the quote and names the rest.
+        if (!payload.pasted_text && !payload.files.some((file) => isSupportedRfqUploadName(file.name))) {
           throw new Error(UNSUPPORTED_RFQ_UPLOAD_MESSAGE);
         }
         const tooLarge = payload.files.find((file) => file.size > MAX_UPLOAD_BYTES);
@@ -132,10 +135,14 @@ export function QuoteQueue() {
             `El archivo ${oversized.name} supera 4 MB. Reduce el archivo o pega el texto.`,
           );
         }
+        if (files.reduce((total, file) => total + file.size, 0) > CLIENT_UPLOAD_GUARD_BYTES) {
+          throw new Error("Los archivos juntos superan 4 MB. Divídelos en varias cotizaciones.");
+        }
         const form = new FormData();
         files.forEach((file) => form.append("files", file));
         if (payload.pasted_text) form.append("pasted_text", payload.pasted_text);
         if (payload.customer_id) form.append("customer_id", payload.customer_id);
+        if (payload.customer_unassigned) form.append("customer_unassigned", "true");
         if (payload.project_name) form.append("project_name", payload.project_name);
         return api<RfqWorkspaceResponse>("/api/rfqs", {
           method: "POST",
@@ -150,6 +157,7 @@ export function QuoteQueue() {
           golden_rfq_id: payload.golden_rfq_id,
           pasted_text: payload.pasted_text,
           customer_id: payload.customer_id,
+          customer_unassigned: payload.customer_unassigned,
           project_name: payload.project_name,
         }),
       });
@@ -166,7 +174,9 @@ export function QuoteQueue() {
 
   const items = inbox.data?.items ?? [];
   const visibleItems = useMemo(() => {
-    const filtered = inboxView === "all" ? items : items.filter((item) => inboxItemHasExceptions(item.traffic));
+    const filtered = inboxView === "all" ? items : items.filter(
+            (item) => inboxItemHasExceptions(item.traffic) || (!item.customer_id && item.quote_status === "DRAFT"),
+          );
     return prioritizeInbox(filtered);
   }, [inboxView, items]);
   const counts = useMemo(
@@ -181,6 +191,7 @@ export function QuoteQueue() {
   function loadExample(example: DemoExample) {
     create.mutate({
       pasted_text: example.pastedText,
+      customer_id: EXAMPLE_CUSTOMER_ID,
       project_name: example.projectName,
     });
   }
@@ -204,7 +215,7 @@ export function QuoteQueue() {
             <h2 className="text-lg font-semibold">Bandeja de RFQs</h2>
             <p className="text-sm text-slate-500">
               {counts.total} {counts.total === 1 ? "solicitud" : "solicitudes"} · {counts.review} en borrador
-              {inboxView === "exceptions" ? " · solo excepciones (Rojo, Amarillo, Por Cotizar)" : ""}
+              {inboxView === "exceptions" ? " · solo excepciones (Rojo, Amarillo, Por Cotizar, Sin cliente)" : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -309,7 +320,11 @@ export function QuoteQueue() {
                           <div className="mt-1 text-[11px] text-slate-500">{item.line_count} líneas</div>
                         </td>
                         <td className="px-3 py-2">
-                          <div className="font-medium">{item.customer_name}</div>
+                          {item.customer_id ? (
+                            <div className="font-medium">{item.customer_name}</div>
+                          ) : (
+                            <StatusBadge tone="sla-warn">Cliente sin asignar</StatusBadge>
+                          )}
                           {item.title && item.title !== item.project_name ? (
                             <div className="text-xs text-slate-500">{item.title}</div>
                           ) : null}

@@ -131,7 +131,7 @@ describe("exception-only review and WhatsApp summary", () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(
       tenant,
-      { pasted_text: "3 pastillas QO de 20\nxyzsku-desconocido-999" },
+      { pasted_text: "3 pastillas QO de 20\nxyzsku-desconocido-999", customer_erp_id: "CLI-0482" },
       "idem-exception",
     );
     const first = created.quote_lines[0]!;
@@ -154,6 +154,7 @@ describe("exception-only review and WhatsApp summary", () => {
       tenant,
       {
         pasted_text: "2 rollos cable 12 rojo THW Viakon",
+        customer_erp_id: "CLI-0482",
         project_name: "Nave Apodaca",
       },
       "idem-wa",

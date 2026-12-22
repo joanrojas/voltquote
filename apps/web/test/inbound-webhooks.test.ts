@@ -15,6 +15,7 @@ import {
   setWhatsAppExtractors,
 } from "../src/lib/inbound/whatsapp-parser";
 import { getWorkspace, listRfqs } from "../src/lib/quote-service";
+import { UNASSIGNED_CUSTOMER } from "../src/lib/customer-service";
 import { loadSandboxCatalog } from "../src/lib/sandbox-data";
 import { sandboxNow } from "../src/lib/pricing-bridge";
 import { MAX_UPLOAD_BYTES } from "../src/lib/upload-limits";
@@ -453,7 +454,7 @@ describe("signed inbound email and WhatsApp webhooks", () => {
       }),
     );
     const pdfBom = await extractInboundBom(pdfParsed);
-    expect(pdfBom.pasted_text).toContain("pastillas QO");
+    expect(pdfBom.files[0]?.text).toContain("pastillas QO");
 
     const flateText = extractPdfTextLayer(flatePdf("3 pastillas QO de 20"));
     expect(flateText).toContain("pastillas QO");
@@ -704,7 +705,8 @@ describe("signed inbound email and WhatsApp webhooks", () => {
     const json = (await response.json()) as { rfq_id: string };
     const workspace = await getWorkspace(await sandboxTenant(), json.rfq_id);
     const catalog = await loadSandboxCatalog();
-    const customer = catalog.customerByErpId.get("CLI-0482")!;
+    expect(workspace.rfq.customer_id).toBeNull();
+    const customer = UNASSIGNED_CUSTOMER;
     for (const line of workspace.quote_lines) {
       if (!line.matched_sku_id || !line.sku) continue;
       const priced = priceLine(
