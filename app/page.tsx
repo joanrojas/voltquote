@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { headers } from "next/headers";
 import { QuoteQueue } from "@/components/inbox/quote-queue";
+import { isDemoViewer } from "@/lib/demo-mode";
 import { ApiError } from "@/lib/errors";
 import { resolveViewerActor } from "@/lib/viewer-identity";
 
 export default async function IntakeQueuePage() {
+  let demoMode: boolean;
   try {
-    await resolveViewerActor(await headers());
+    demoMode = isDemoViewer(await resolveViewerActor(await headers()));
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       return (
@@ -16,10 +18,10 @@ export default async function IntakeQueuePage() {
         >
           <section className="w-full rounded-xl border border-slate-200 bg-white p-6 shadow-panel">
             <p className="text-xs uppercase tracking-[0.2em] text-copper-600">VoltQuote MX</p>
-            <h2 className="mt-2 text-2xl font-semibold">Bandeja de RFQs</h2>
+            <h2 className="mt-2 text-2xl font-semibold">Bandeja de solicitudes</h2>
             <p className="mt-2 text-sm text-slate-600">
-              Inicia sesión con el código de la demo para ver la cola priorizada, cargar una RFQ de ejemplo y cotizar
-              sin ruido de red.
+              Inicia sesión con el código de la demo para ver las solicitudes por atender, cargar un ejemplo y
+              cotizar.
             </p>
             <Link
               href="/entrar"
@@ -34,5 +36,5 @@ export default async function IntakeQueuePage() {
     throw error;
   }
 
-  return <QuoteQueue />;
+  return <QuoteQueue demoMode={demoMode} />;
 }

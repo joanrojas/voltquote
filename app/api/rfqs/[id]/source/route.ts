@@ -13,7 +13,7 @@ const ParamsSchema = z.object({ id: z.string().uuid() });
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   return withTenant(request, async (tenant) => {
     const params = ParamsSchema.safeParse(await context.params);
-    if (!params.success) throw new ApiError(400, "VALIDATION_ERROR", "Identificador de RFQ inválido");
+    if (!params.success) throw new ApiError(400, "VALIDATION_ERROR", "El identificador de la solicitud no es válido");
     const file = await getRfqSourceFile(tenant, params.data.id);
     return new Response(new Uint8Array(file.content), {
       status: 200,

@@ -195,7 +195,7 @@ test.describe("Lost-sale tracking", () => {
     await expect(page.getByText("Esta cotización ya está marcada como Ganada.")).toBeVisible();
     await page.getByRole("button", { name: "Línea perdida" }).first().click();
     await expect(page.getByRole("heading", { name: "Línea perdida" })).toBeVisible();
-    await page.getByRole("radio", { name: "Sin stock", exact: true }).check();
+    await page.getByRole("radio", { name: "Sin existencia", exact: true }).check();
     await page.getByRole("button", { name: "Registrar pérdida" }).click();
     await expect(page.getByText("Línea registrada como perdida.")).toBeVisible();
 
@@ -210,7 +210,7 @@ test.describe("Lost-sale tracking", () => {
     expect(afterSku).toBeGreaterThan(beforeSku);
 
     await page.goto("/perdidas");
-    await expect(page.getByRole("heading", { name: "Top SKUs perdidos por falta de stock" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "SKUs que más se pierden por falta de existencia" })).toBeVisible();
     await expect(page.getByText(sku).first()).toBeVisible();
   });
 });

@@ -32,7 +32,7 @@ const FLAG_REASONS: Record<QuoteLineFlag, { reason: string; action: string }> = 
   },
   UOM_CONVERTED: {
     reason: "La unidad pedida se convirtió a la unidad de venta.",
-    action: "Revisa la conversión y confirma la UoM.",
+    action: "Revisa la conversión y confirma la unidad.",
   },
   UOM_ROUNDING: {
     reason: "La cantidad se redondeó al empaque completo.",

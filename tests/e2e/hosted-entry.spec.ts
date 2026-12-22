@@ -22,7 +22,7 @@ test.describe("Hosted Vercel demo entry", () => {
     const rfqs = await request.get("/api/rfqs");
     expect(rfqs.status()).toBe(401);
     const body = (await rfqs.json()) as { error?: { message?: string } };
-    expect(body.error?.message).toMatch(/identidad del viewer/i);
+    expect(body.error?.message).toMatch(/Inicia sesión/);
   });
 
   test("invalid access code shows an actionable Spanish error", async ({ page }) => {
@@ -38,10 +38,13 @@ test.describe("Hosted Vercel demo entry", () => {
     await page.getByLabel("Código de acceso").fill(accessCode);
     await page.getByRole("button", { name: "Entrar" }).click();
     await page.waitForURL("/");
-    await expect(page.getByRole("heading", { name: "Bandeja de RFQs" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Bandeja de solicitudes" })).toBeVisible();
     await expect(page.getByText("Demo VoltQuote")).toBeVisible();
     await expect(page.getByRole("button", { name: "Salir" })).toBeVisible();
-    await page.getByText("Cargando sandbox").waitFor({ state: "hidden", timeout: 60_000 }).catch(() => undefined);
+    await expect(page.getByTestId("demo-badge")).toBeVisible();
+    await expect(page.getByTestId("probar-un-ejemplo")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cargar ejemplo", exact: true })).toBeVisible();
+    await page.getByText("Cargando…").waitFor({ state: "hidden", timeout: 60_000 }).catch(() => undefined);
     await expect(page.locator("table tbody tr").first()).toBeVisible({ timeout: 60_000 });
 
     const cookies = await context.cookies();

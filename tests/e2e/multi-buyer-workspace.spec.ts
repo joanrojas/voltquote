@@ -63,7 +63,7 @@ test.describe("Multi-buyer parallel RFQ workspace", () => {
     await page.goto(`/clientes/${buyerA.body.id}`);
     await expect(page.getByRole("heading", { name: buyerA.body.commercial_name })).toBeVisible();
     await expect(page.getByRole("cell", { name: "Obra E2E Alfa", exact: true })).toBeVisible();
-    await expect(page.getByText(/RFQs:/)).toBeVisible();
+    await expect(page.getByText(/Solicitudes:/)).toBeVisible();
   });
 
   test("edits the contact of an existing buyer and warns when it is shared", async ({ page, request }) => {

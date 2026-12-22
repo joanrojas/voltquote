@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ActionButton } from "@/components/ui/action-button";
 import { api, newIdempotencyKey } from "@/lib/api-client";
+import { requestTitle } from "@/lib/plain-copy";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 
 /** Shows the obra and, while the quote is a draft, lets the rep correct it. */
@@ -36,14 +37,14 @@ export function ProjectControl({ data }: { data: RfqWorkspaceResponse }) {
     if (!data.project_name && !draft) return null;
     return (
       <span className="flex items-center gap-1 rounded bg-slate-100 px-2 py-0.5">
-        {data.project_name ? `Obra: ${data.project_name}` : "Sin obra"}
+        {data.project_name ? `Obra: ${requestTitle(data.project_name)}` : "Sin obra"}
         {draft ? (
           <button
             type="button"
             className="text-copper-700 underline"
             onClick={() => {
               rename.reset();
-              setName(data.project_name ?? "");
+              setName(requestTitle(data.project_name ?? ""));
             }}
           >
             Editar obra
@@ -72,6 +73,7 @@ export function ProjectControl({ data }: { data: RfqWorkspaceResponse }) {
       />
       <ActionButton
         type="submit"
+        variant="secondary"
         className="px-2 py-1 text-xs"
         disabled={!name.trim()}
         busy={rename.isPending}

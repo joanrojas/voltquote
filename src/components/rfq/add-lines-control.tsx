@@ -17,9 +17,11 @@ type NewLines =
 
 export function AddLinesControl({
   data,
+  primary = false,
   onAdded,
 }: {
   data: RfqWorkspaceResponse;
+  primary?: boolean;
   onAdded: (firstLineId: string | null) => void;
 }) {
   const queryClient = useQueryClient();
@@ -87,7 +89,8 @@ export function AddLinesControl({
     // Workbench shortcuts listen on window and must not act on the lines behind the dialog.
     <div onKeyDown={(event) => event.stopPropagation()}>
       <ActionButton
-        variant="secondary"
+        variant={primary ? "primary" : "secondary"}
+        className={primary ? "w-full" : ""}
         onClick={() => {
           add.reset();
           setOpen(true);
@@ -104,7 +107,7 @@ export function AddLinesControl({
       >
         <div className="flex gap-2">
           <ActionButton
-            variant={source === "TEXT" ? "primary" : "secondary"}
+            variant={source === "TEXT" ? "selected" : "secondary"}
             className="px-2 py-1 text-xs"
             aria-pressed={source === "TEXT"}
             onClick={() => setSource("TEXT")}
@@ -112,7 +115,7 @@ export function AddLinesControl({
             Escribir o pegar
           </ActionButton>
           <ActionButton
-            variant={source === "CATALOG" ? "primary" : "secondary"}
+            variant={source === "CATALOG" ? "selected" : "secondary"}
             className="px-2 py-1 text-xs"
             aria-pressed={source === "CATALOG"}
             onClick={() => setSource("CATALOG")}
@@ -173,7 +176,7 @@ export function AddLinesControl({
             <input
               className="w-full rounded-lg border border-slate-300 px-2 py-2 text-sm"
               aria-label="Buscar SKU para agregar"
-              placeholder="Buscar SKU, MPN o descripción"
+              placeholder="Buscar SKU, número de parte o descripción"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
             />
@@ -184,7 +187,7 @@ export function AddLinesControl({
                 <AlertBanner>{(catalog.error as Error).message}</AlertBanner>
               </div>
             ) : query && catalog.data?.items.length === 0 ? (
-              <p className="mt-2 text-sm text-slate-600">No hay SKUs para “{query}”. Prueba código, MPN o descripción.</p>
+              <p className="mt-2 text-sm text-slate-600">No hay SKUs para “{query}”. Prueba código, número de parte o descripción.</p>
             ) : query ? (
               <ul className="mt-2 max-h-64 space-y-2 overflow-auto text-sm">
                 {(catalog.data?.items ?? []).map((item) => (
@@ -194,7 +197,7 @@ export function AddLinesControl({
                     </p>
                     <div className="flex items-center gap-2 text-xs text-slate-500">
                       <MoneyCell amount={item.list_price} currency={item.currency ?? "MXN"} />
-                      <span className="vq-tabular">Stock {item.qty_available_total}</span>
+                      <span className="vq-tabular">Existencia {item.qty_available_total}</span>
                       <ActionButton
                         variant="ghost"
                         className="px-0 py-0 text-sm"

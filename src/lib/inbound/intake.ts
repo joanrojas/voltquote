@@ -133,7 +133,7 @@ export async function handleInboundEmail(
     inReplyTo: email.inReplyTo,
     pasted_text: bom.pasted_text,
     files: bom.files,
-    title: "RFQ email",
+    title: "Solicitud por correo",
     contact: { email: email.sender },
   });
 }
@@ -179,7 +179,7 @@ export async function handleInboundWhatsApp(
         inReplyTo: null,
         pasted_text: bom.pasted_text,
         files: bom.files,
-        title: "RFQ WhatsApp",
+        title: "Solicitud por WhatsApp",
         contact: { phone: message.from ? `+${message.from.replace(/^\+/, "")}` : null },
       }),
     );

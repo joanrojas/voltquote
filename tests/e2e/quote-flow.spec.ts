@@ -4,7 +4,7 @@ import { apiJson, chooseDemoCustomer, createTextRfq, waitForInbox } from "./help
 test.describe("VoltQuote E2E quote flow", () => {
   test("inbox loads with Golden RFQs", async ({ page }) => {
     await waitForInbox(page);
-    await expect(page.getByRole("heading", { name: "Bandeja de RFQs" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Bandeja de solicitudes" })).toBeVisible();
     await expect(page.getByText("Dev Viewer (local/dev)")).toBeVisible();
     await expect(page.getByRole("button", { name: "Excepciones" })).toBeVisible();
     await expect(page.getByText(/solo excepciones/)).toBeVisible();
@@ -20,7 +20,7 @@ test.describe("VoltQuote E2E quote flow", () => {
     const rows = page.locator("table tbody tr");
     await expect(rows.first()).toBeVisible();
     expect(await rows.count()).toBeGreaterThanOrEqual(50);
-    await expect(page.getByText(/solicitudes/)).toBeVisible();
+    await expect(page.getByText(/[0-9]+ solicitudes/)).toBeVisible();
     await expect(page.locator("table tbody").getByText("Remodelación eléctrica local Centro Apodaca").first()).toBeVisible();
   });
 
@@ -28,7 +28,7 @@ test.describe("VoltQuote E2E quote flow", () => {
     await createTextRfq(page, "3 pastillas QO de 20\n100 metros del cable 12 negro THW Condumex rollo 100m");
     await expect(page.getByText("COT-2026-")).toBeVisible();
     await expect(page.locator(".traffic-red, .traffic-yellow, .traffic-green").first()).toBeVisible();
-    await expect(page.getByText("Stock")).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Existencia" })).toBeVisible();
     await expect(page.getByText(/Desc\./).first()).toBeVisible();
   });
 
@@ -49,10 +49,10 @@ test.describe("VoltQuote E2E quote flow", () => {
 
   test("searches the catalog from the SKU drawer", async ({ page }) => {
     await createTextRfq(page, "3 pastillas QO de 20");
-    await page.getByRole("button", { name: /QO|Sin match|·/ }).first().click();
-    await expect(page.getByRole("heading", { name: "Equivalentes y Stock" })).toBeVisible();
+    await page.getByRole("button", { name: /QO|Sin SKU identificado|·/ }).first().click();
+    await expect(page.getByRole("heading", { name: "Equivalentes y existencia" })).toBeVisible();
     await page.getByRole("button", { name: "Buscar en Catálogo" }).click();
-    await page.getByPlaceholder("Buscar SKU, MPN o descripción").fill("QO120");
+    await page.getByPlaceholder("Buscar SKU, número de parte o descripción").fill("QO120");
     await expect(page.getByText("QO120").first()).toBeVisible({ timeout: 20_000 });
   });
 
@@ -249,7 +249,7 @@ test.describe("VoltQuote E2E quote flow", () => {
 
   test("rejects a legacy .xls with an actionable Spanish error", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
+    await page.getByRole("heading", { name: "Bandeja de solicitudes" }).waitFor();
     await chooseDemoCustomer(page);
     await page.locator('input[type="file"]').setInputFiles({
       name: "lista.xls",
@@ -263,7 +263,7 @@ test.describe("VoltQuote E2E quote flow", () => {
 
   test("explains in Spanish what to do when photo reading is not configured", async ({ page }) => {
     await page.goto("/");
-    await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
+    await page.getByRole("heading", { name: "Bandeja de solicitudes" }).waitFor();
     await chooseDemoCustomer(page);
     await page.locator('input[type="file"]').setInputFiles({
       name: "lista.png",
@@ -292,7 +292,7 @@ test.describe("VoltQuote E2E quote flow", () => {
       "%%EOF",
     ].join("\n");
     await page.goto("/");
-    await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
+    await page.getByRole("heading", { name: "Bandeja de solicitudes" }).waitFor();
     await chooseDemoCustomer(page);
     await page.locator('input[type="file"]').setInputFiles({
       name: "lista.pdf",

@@ -34,8 +34,7 @@ export default async function TableroPage({ searchParams }: { searchParams: Prom
         <main className="mx-auto max-w-3xl px-4 py-10" data-testid="tablero-signed-out">
           <h2 className="text-2xl font-semibold">Tablero del dueño</h2>
           <p className="mt-3 rounded border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-            Inicia sesión para ver los indicadores de tu distribuidora. Esta página no expone datos de otro
-            tenant.
+            Inicia sesión para ver los indicadores de tu distribuidora. Solo verás datos de tu empresa.
           </p>
           <Link href="/entrar" className="mt-4 inline-block text-sm text-copper-600 underline">
             Entrar a la demo

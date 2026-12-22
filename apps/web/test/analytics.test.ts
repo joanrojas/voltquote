@@ -426,7 +426,7 @@ describe("GET /api/analytics and /tablero", () => {
     expect(markup).toContain("Tablero del dueño");
     expect(markup).toContain("Sin datos");
     expect(markup).toMatch(/Margen promedio: \d+\.\d{2}%/);
-    expect(markup).toContain("0 de 59 RFQs con ambas fechas");
+    expect(markup).toContain("0 de 59 solicitudes con ambas fechas");
     expect(markup).toContain("/tablero?detail=quoted#detalle");
     expect(markup).not.toContain('id="detalle"');
   });

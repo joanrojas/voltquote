@@ -253,7 +253,7 @@ export async function handleThreadedInboundEmail(
       {
         pasted_text: bom.pasted_text || undefined,
         files: bom.files,
-        title: headers.subject || "RFQ email",
+        title: headers.subject || "Solicitud por correo",
         contact: { email: headers.sender },
       },
       `EMAIL:${email.messageId}`,
@@ -373,7 +373,7 @@ async function createRfqFromFetchedEmail(args: {
         pasted_text: pasted || undefined,
         files,
         warnings,
-        title: args.headers.subject || "RFQ email",
+        title: args.headers.subject || "Solicitud por correo",
         contact: { email: args.headers.sender },
       },
       `EMAIL:${args.event.email_id}`,

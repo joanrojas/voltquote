@@ -29,7 +29,7 @@ export function DeliveryTimeControl({
   if (!editable && !saved) return null;
   return (
     <div
-      className="mt-1 w-48 space-y-1 text-[10px]"
+      className="mt-1 space-y-1 text-xs md:w-48 md:text-[10px]"
       data-testid={`delivery-time-${line.line_number}`}
       onClick={(event) => event.stopPropagation()}
     >
@@ -59,7 +59,7 @@ export function DeliveryTimeControl({
       {editable && open ? (
         <>
           <input
-            className="w-full rounded border border-slate-300 px-1 py-1 text-xs"
+            className="w-full rounded border border-slate-300 px-2 py-2 text-base md:px-1 md:py-1 md:text-xs"
             aria-label={`Tiempo de entrega línea ${line.line_number}`}
             placeholder="Escribe el tiempo de entrega"
             maxLength={DELIVERY_TIME_MAX_CHARS}

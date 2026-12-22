@@ -94,7 +94,7 @@ export const CreateRfqJsonSchema = z
 export const AssignCustomerSchema = z
   .object({
     expected_quote_version: z
-      .number({ required_error: "expected_quote_version es obligatorio" })
+      .number({ required_error: "Falta la versión de la cotización. Recarga la página e inténtalo de nuevo." })
       .int()
       .positive(),
     customer_id: z

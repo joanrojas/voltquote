@@ -31,7 +31,7 @@ export function ConfirmOrderAction({
   rfqId: string;
   workspace: RfqWorkspaceResponse;
   label: string;
-  variant: "copper" | "secondary";
+  variant: "primary" | "secondary";
   onChanged: () => Promise<unknown> | unknown;
 }) {
   const [busy, setBusy] = useState(false);
@@ -104,7 +104,7 @@ export function ConfirmOrderAction({
           <ActionButton variant="secondary" disabled={busy} onClick={() => setOpen(false)}>
             Cancelar
           </ActionButton>
-          <ActionButton variant="copper" busy={busy} busyLabel="Confirmando…" onClick={() => void markWon()}>
+          <ActionButton variant="primary" busy={busy} busyLabel="Confirmando…" onClick={() => void markWon()}>
             Sí, confirmar pedido
           </ActionButton>
         </div>

@@ -36,7 +36,7 @@ export async function renderApprovedQuotePdf(
   const workspace = await getWorkspace(tenant, rfqId);
   const stored = getStore(tenant.distributor_id).rfqs.get(rfqId);
   if (!stored) {
-    throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
+    throw new ApiError(404, "NOT_FOUND", "Solicitud no encontrada");
   }
   const catalog = await loadSandboxCatalog();
   const profile = loadDistributorProfile(tenant.distributor_id);

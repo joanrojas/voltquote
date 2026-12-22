@@ -1,5 +1,7 @@
 import type { CreditHoldView } from "@/lib/types";
 
+export const CREDIT_ACK_ID = "credit-hold-ack";
+
 /** Without `onCheck` the notice only informs: preview and quotes that are no longer drafts. */
 export function CreditHoldNotice({
   hold,
@@ -24,7 +26,12 @@ export function CreditHoldNotice({
       </p>
       {onCheck ? (
         <label className="mt-2 flex items-center gap-2 font-medium">
-          <input type="checkbox" checked={checked} onChange={(event) => onCheck(event.target.checked)} />
+          <input
+            id={CREDIT_ACK_ID}
+            type="checkbox"
+            checked={checked}
+            onChange={(event) => onCheck(event.target.checked)}
+          />
           Reconozco el aviso de crédito y quiero aprobar esta cotización
         </label>
       ) : null}

@@ -3,6 +3,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api-client";
+import { requestTitle } from "@/lib/plain-copy";
 import type { CustomerView } from "@/lib/types";
 import { isSupportedRfqUploadName, UNSUPPORTED_RFQ_UPLOAD_MESSAGE } from "@/lib/upload-limits";
 import { ActionButton } from "@/components/ui/action-button";
@@ -25,7 +26,7 @@ export function IntakePanel({
   creating,
   createError,
   notice,
-  goldenOptions,
+  demoExamples,
   onCreate,
   onNotice,
 }: {
@@ -34,7 +35,8 @@ export function IntakePanel({
   creating: boolean;
   createError?: string | null;
   notice?: string | null;
-  goldenOptions: Array<{ id: string; title: string }>;
+  /** Null outside demo mode: the section is not rendered. */
+  demoExamples: Array<{ id: string; title: string }> | null;
   onCreate: (payload: IntakeCreatePayload) => void;
   onNotice: (message: string) => void;
 }) {
@@ -109,7 +111,7 @@ export function IntakePanel({
           También puedes pegar un chat de WhatsApp o correo.
         </p>
         <label className="mt-3 block text-xs font-medium text-slate-600" htmlFor="intake-customer">
-          Comprador de la nueva RFQ
+          Comprador de la nueva solicitud
         </label>
         <select
           id="intake-customer"
@@ -197,6 +199,7 @@ export function IntakePanel({
               onChange={(e) => setQuickEmail(e.target.value)}
             />
             <ActionButton
+              variant="secondary"
               className="w-full"
               disabled={!quickName.trim()}
               busy={createCustomer.isPending}
@@ -257,7 +260,7 @@ export function IntakePanel({
         </p>
         <textarea
           className="mt-3 h-28 w-full rounded-lg border border-slate-300 p-2 text-sm"
-          placeholder="Pega aquí el BOM o el mensaje del cliente…"
+          placeholder="Pega aquí la lista de material o el mensaje del cliente…"
           value={paste}
           onChange={(e) => setPaste(e.target.value)}
         />
@@ -272,34 +275,37 @@ export function IntakePanel({
         </ActionButton>
       </section>
 
-      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Golden RFQ Sandbox</h2>
-        <select
-          className="mt-3 w-full rounded-lg border border-slate-300 p-2 text-sm"
-          value={goldenId}
-          onChange={(e) => setGoldenId(e.target.value)}
-        >
-          {goldenOptions.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.id} · {item.title}
-            </option>
-          ))}
-        </select>
-        <ActionButton
-          variant="copper"
-          className="mt-2 w-full"
-          busy={creating}
-          busyLabel="Cargando Golden RFQ…"
-          onClick={() =>
-            onCreate({
-              golden_rfq_id: goldenId,
-              ...buyerFields(),
-            })
-          }
-        >
-          Cargar Golden RFQ
-        </ActionButton>
-      </section>
+      {demoExamples ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel" data-testid="demo-examples">
+          <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Ejemplos de la demo</h2>
+          <select
+            aria-label="Ejemplo de la demo"
+            className="mt-3 w-full rounded-lg border border-slate-300 p-2 text-sm"
+            value={goldenId}
+            onChange={(e) => setGoldenId(e.target.value)}
+          >
+            {demoExamples.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.id} · {requestTitle(item.title)}
+              </option>
+            ))}
+          </select>
+          <ActionButton
+            variant="secondary"
+            className="mt-2 w-full"
+            busy={creating}
+            busyLabel="Cargando ejemplo…"
+            onClick={() =>
+              onCreate({
+                golden_rfq_id: goldenId,
+                ...buyerFields(),
+              })
+            }
+          >
+            Cargar ejemplo
+          </ActionButton>
+        </section>
+      ) : null}
       {notice ? <InlineNotice>{notice}</InlineNotice> : null}
       {createError ? <AlertBanner>{createError}</AlertBanner> : null}
       {customersError ? <AlertBanner>{customersError}</AlertBanner> : null}

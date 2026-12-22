@@ -140,8 +140,8 @@ describe("WhatsApp text for the buyer", () => {
   it("never shows the internal intake title as the buyer's project", async () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" }, "wa-title");
-    expect(created.title).toBe("RFQ web");
-    expect(created.whatsapp_summary).not.toContain("RFQ web");
+    expect(created.title).toBe("Solicitud web");
+    expect(created.whatsapp_summary).not.toContain("Solicitud web");
     expect(created.whatsapp_summary).not.toContain("Obra / Proyecto");
   });
 

@@ -34,7 +34,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     try {
       body = await request.json();
     } catch {
-      throw new ApiError(400, "VALIDATION_ERROR", "JSON inválido");
+      throw new ApiError(400, "VALIDATION_ERROR", "Los datos enviados no son válidos. Recarga la página e inténtalo de nuevo.");
     }
     const parsed = UpdateCustomerContactSchema.safeParse(body);
     if (!parsed.success) {

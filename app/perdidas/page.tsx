@@ -21,8 +21,7 @@ export default async function PerdidasPage() {
         <main className="mx-auto max-w-3xl px-4 py-10">
           <h2 className="text-2xl font-semibold">Ventas perdidas</h2>
           <p className="mt-3 rounded border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
-            Inicia sesión para ver el resumen de pérdidas de tu distribuidora. Esta página no expone datos
-            de otro tenant.
+            Inicia sesión para ver el resumen de pérdidas de tu distribuidora. Solo verás datos de tu empresa.
           </p>
           <Link href="/" className="mt-4 inline-block text-sm text-copper-600 underline">
             Volver a la bandeja
@@ -56,32 +55,34 @@ function LostSalesSummaryView({ summary }: { summary: LostSalesSummary }) {
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <h3 className="font-semibold">MXN perdido por motivo</h3>
-        <table className="mt-3 min-w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>
-              <th className="px-2 py-2">Motivo</th>
-              <th className="px-2 py-2">Eventos</th>
-              <th className="px-2 py-2">MXN</th>
-            </tr>
-          </thead>
-          <tbody>
-            {summary.by_reason.map((row) => (
-              <tr key={row.reason} className="border-t">
-                <td className="px-2 py-2">{row.label}</td>
-                <td className="px-2 py-2">{row.event_count}</td>
-                <td className="px-2 py-2">{formatMxnFromCentavos(row.lost_amount_centavos)}</td>
+        <div className="overflow-x-auto">
+          <table className="mt-3 min-w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-2 py-2">Motivo</th>
+                <th className="px-2 py-2">Eventos</th>
+                <th className="px-2 py-2">MXN</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {summary.by_reason.map((row) => (
+                <tr key={row.reason} className="border-t">
+                  <td className="px-2 py-2">{row.label}</td>
+                  <td className="px-2 py-2">{row.event_count}</td>
+                  <td className="px-2 py-2">{formatMxnFromCentavos(row.lost_amount_centavos)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <section className="grid gap-4 lg:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h3 className="font-semibold">Top SKUs perdidos por falta de stock</h3>
-          <p className="text-xs text-slate-500">Para Compras: reponer lo que más se pierde por falta de stock.</p>
+          <h3 className="font-semibold">SKUs que más se pierden por falta de existencia</h3>
+          <p className="text-xs text-slate-500">Para Compras: reponer lo que más se pierde por falta de existencia.</p>
           {summary.top_sin_stock_skus.length === 0 ? (
-            <p className="mt-3 text-sm text-slate-600">Aún no hay pérdidas por falta de stock.</p>
+            <p className="mt-3 text-sm text-slate-600">Aún no hay pérdidas por falta de existencia.</p>
           ) : (
             <ol className="mt-3 space-y-2 text-sm">
               {summary.top_sin_stock_skus.map((row) => (
@@ -94,7 +95,7 @@ function LostSalesSummaryView({ summary }: { summary: LostSalesSummary }) {
           )}
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h3 className="font-semibold">Top marcas / familias perdidas por precio</h3>
+          <h3 className="font-semibold">Marcas y familias que más se pierden por precio</h3>
           <p className="text-xs text-slate-500">Para revisar las listas donde el motivo es el precio.</p>
           {summary.top_precio_families.length === 0 ? (
             <p className="mt-3 text-sm text-slate-600">Aún no hay pérdidas por precio.</p>
@@ -118,28 +119,30 @@ function LostSalesSummaryView({ summary }: { summary: LostSalesSummary }) {
         {summary.buyers.length === 0 ? (
           <p className="mt-3 text-sm text-slate-600">Aún no hay cotizaciones ganadas o perdidas.</p>
         ) : (
-          <table className="mt-3 min-w-full text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-              <tr>
-                <th className="px-2 py-2">Comprador</th>
-                <th className="px-2 py-2">Ganadas</th>
-                <th className="px-2 py-2">Perdidas</th>
-                <th className="px-2 py-2">Tasa de cierre</th>
-                <th className="px-2 py-2">Motivo principal</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.buyers.map((row) => (
-                <tr key={row.buyer_key} className="border-t">
-                  <td className="px-2 py-2">{row.buyer_name}</td>
-                  <td className="px-2 py-2">{row.won_count}</td>
-                  <td className="px-2 py-2">{row.lost_count}</td>
-                  <td className="px-2 py-2">{row.win_rate_pct}%</td>
-                  <td className="px-2 py-2">{row.top_loss_reason_label ?? "—"}</td>
+          <div className="overflow-x-auto">
+            <table className="mt-3 min-w-full text-left text-sm">
+              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                <tr>
+                  <th className="px-2 py-2">Comprador</th>
+                  <th className="px-2 py-2">Ganadas</th>
+                  <th className="px-2 py-2">Perdidas</th>
+                  <th className="px-2 py-2">Tasa de cierre</th>
+                  <th className="px-2 py-2">Motivo principal</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {summary.buyers.map((row) => (
+                  <tr key={row.buyer_key} className="border-t">
+                    <td className="px-2 py-2">{row.buyer_name}</td>
+                    <td className="px-2 py-2">{row.won_count}</td>
+                    <td className="px-2 py-2">{row.lost_count}</td>
+                    <td className="px-2 py-2">{row.win_rate_pct}%</td>
+                    <td className="px-2 py-2">{row.top_loss_reason_label ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </main>

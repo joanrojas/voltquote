@@ -87,6 +87,7 @@ import type {
   StoredRfq,
   WorkspaceQuoteLine,
 } from "./types";
+import { requestTitle } from "./plain-copy";
 import { quoteLabel } from "./quote-revision-view";
 import { buildWhatsAppSummary } from "./whatsapp-summary";
 import {
@@ -720,14 +721,14 @@ function trafficCounts(lines: WorkspaceQuoteLine[]) {
 
 export function assertTenant(stored: StoredRfq | undefined, distributorId: string): StoredRfq {
   if (!stored || stored.rfq.distributor_id !== distributorId) {
-    throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
+    throw new ApiError(404, "NOT_FOUND", "Solicitud no encontrada");
   }
   return stored;
 }
 
 export function assertVersion(stored: StoredRfq, expected: number) {
   if (stored.quote.version !== expected) {
-    throw new ApiError(409, "STALE_QUOTE_VERSION", "La cotización cambió; recarga el workspace", {
+    throw new ApiError(409, "STALE_QUOTE_VERSION", "La cotización cambió; recarga la página", {
       current_version: stored.quote.version,
     });
   }
@@ -758,7 +759,7 @@ async function sourcePreviewFromGolden(catalog: SandboxCatalog, golden: GoldenRf
     const extracted = await extractExcelBom(resolveInside(catalog.dataDir, golden.excel_path));
     return {
       kind: "EXCEL",
-      sheet: extracted[0]?.source_ref.sheet ?? "BOM",
+      sheet: extracted[0]?.source_ref.sheet ?? "Lista",
       headers: ["Partida", "Cant", "U.M.", "Descripción"],
       rows: golden.lines.map((line) => ({
         row: line.line_number + 6,
@@ -1008,8 +1009,8 @@ async function seedInboxInMemory(tenant: TenantContext): Promise<boolean> {
         ? [{ name: golden.excel_path, mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }]
         : [],
       source_preview: preview,
-      title: golden.title,
-      project_name: golden.title,
+      title: requestTitle(golden.title),
+      project_name: requestTitle(golden.title),
       golden_rfq_id: golden.id,
       rfq_id: deterministicId,
       quote_id: goldenQuoteId(golden.id),
@@ -1282,14 +1283,14 @@ export async function createRfq(
   if (cached) return cached as RfqWorkspaceResponse;
 
   if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) {
-    throw new ApiError(403, "TENANT_FORBIDDEN", "El tenant B no puede crear RFQs del sandbox");
+    throw new ApiError(403, "TENANT_FORBIDDEN", "Tu distribuidora no puede crear solicitudes en este entorno");
   }
 
   if ((input.files?.length ?? 0) > MAX_RFQ_FILES) {
-    throw new ApiError(400, "VALIDATION_ERROR", `Máximo ${MAX_RFQ_FILES} archivos por RFQ`);
+    throw new ApiError(400, "VALIDATION_ERROR", `Máximo ${MAX_RFQ_FILES} archivos por solicitud`);
   }
   if (input.golden_rfq_id && (input.files?.length || input.pasted_text?.trim())) {
-    throw new ApiError(400, "VALIDATION_ERROR", "Un Golden RFQ no se combina con archivos ni texto pegado.");
+    throw new ApiError(400, "VALIDATION_ERROR", "Un ejemplo de la demo no se combina con archivos ni texto pegado.");
   }
   const sources = input.golden_rfq_id ? null : await readRfqSources(input, { allowDocument: true });
   if (sources) {
@@ -1315,7 +1316,7 @@ export async function createRfq(
 
   if (!sources) {
     const golden = catalog.goldens.find((g) => g.id === input.golden_rfq_id);
-    if (!golden) throw new ApiError(404, "NOT_FOUND", "Golden RFQ no encontrada");
+    if (!golden) throw new ApiError(404, "NOT_FOUND", "No encontramos ese ejemplo de la demo");
     const extractedRaw = await extractGoldenLines(catalog, golden);
     const extracted =
       extractedRaw.length > 0
@@ -1343,8 +1344,8 @@ export async function createRfq(
       raw_message: golden.raw_message,
       source_files: [],
       source_preview: await sourcePreviewFromGolden(catalog, golden),
-      title: golden.title,
-      project_name: input.project_name?.trim() || golden.title,
+      title: requestTitle(golden.title),
+      project_name: input.project_name?.trim() || requestTitle(golden.title),
       golden_rfq_id: golden.id,
       rfq_id: goldenRfqId(golden.id),
       quote_id: goldenQuoteId(golden.id),
@@ -1366,7 +1367,7 @@ export async function createRfq(
     idempotency,
     route: "POST /api/rfqs",
     channel: "WEB",
-    titleFallback: "RFQ web",
+    titleFallback: "Solicitud web",
     project_name: input.project_name?.trim() || null,
   });
 }
@@ -1375,7 +1376,7 @@ export async function getRfqSourceFile(tenant: TenantContext, rfqId: string): Pr
   await ensureSeededInbox(tenant);
   assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   const file = await readRfqSourceFile(tenant.distributor_id, rfqId);
-  if (!file) throw new ApiError(404, "NOT_FOUND", "Esta RFQ no tiene un archivo original guardado");
+  if (!file) throw new ApiError(404, "NOT_FOUND", "Esta solicitud no tiene un archivo original guardado");
   return file;
 }
 
@@ -1455,7 +1456,7 @@ export async function createInboundRfq(
     idempotency,
     route,
     channel,
-    titleFallback: channel === "EMAIL" ? "RFQ email" : "RFQ WhatsApp",
+    titleFallback: channel === "EMAIL" ? "Solicitud por correo" : "Solicitud por WhatsApp",
   });
 }
 
@@ -1595,7 +1596,7 @@ export async function patchQuoteLine(
     const allowed = allowedUomsForSku(skuForUom ?? null);
     const wanted = (body.requested_uom ?? body.quoted_uom ?? "").toUpperCase();
     if (wanted && skuForUom && !allowed.includes(wanted) && !allowed.includes(requested_uom)) {
-      throw new ApiError(422, "VALIDATION_ERROR", `UoM ${wanted} no es válida para este SKU`);
+      throw new ApiError(422, "VALIDATION_ERROR", `La unidad ${wanted} no es válida para este SKU`);
     }
   }
 
@@ -2099,10 +2100,10 @@ export async function requireApprovedQuote(tenant: TenantContext, rfqId: string)
   await ensureSeededInbox(tenant);
   const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   if (stored.quote.status !== "APPROVED" && stored.quote.status !== "SENT" && stored.quote.status !== "WON") {
-    throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "Exportar requiere cotización APPROVED");
+    throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "Aprueba la cotización antes de exportarla");
   }
   if (!stored.quote.approved_by_user_id) {
-    throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "La cotización requiere approved_by_user_id");
+    throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "Falta la identidad de quien aprobó la cotización. Solicita una revisión.");
   }
   assertCustomerAssigned(stored.rfq.customer_id);
   return stored;

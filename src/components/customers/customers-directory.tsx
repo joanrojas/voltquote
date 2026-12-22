@@ -62,7 +62,7 @@ export function CustomersDirectory() {
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <h2 className="text-lg font-semibold">Nuevo comprador</h2>
         <p className="mt-1 text-sm text-slate-600">
-          El RFC es metadato comercial. El descuento se valida contra el techo de la lista de precios.
+          El RFC es opcional. El descuento no puede pasar del tope de la lista de precios.
         </p>
         <input
           className="mt-3 w-full rounded border px-2 py-1 text-sm"
@@ -130,7 +130,7 @@ export function CustomersDirectory() {
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <div>
             <h2 className="text-lg font-semibold">Compradores</h2>
-            <p className="text-sm text-slate-500">Directorio aislado por distribuidor</p>
+            <p className="text-sm text-slate-500">Clientes de tu distribuidora</p>
           </div>
           <Link href="/" className="text-sm text-copper-700 underline">
             Volver a la bandeja
@@ -149,7 +149,7 @@ export function CustomersDirectory() {
           {customers.isLoading ? (
             <li className="px-4 py-6 text-sm text-slate-500">Cargando compradores…</li>
           ) : (customers.data?.items ?? []).length === 0 ? (
-            <li className="px-4 py-6 text-sm text-slate-500">No hay compradores. Crea el primero a la izquierda.</li>
+            <li className="px-4 py-6 text-sm text-slate-500">No hay compradores. Crea el primero en «Nuevo comprador».</li>
           ) : (
             (customers.data?.items ?? []).map((customer) => (
               <li key={customer.id} className="px-4 py-3">

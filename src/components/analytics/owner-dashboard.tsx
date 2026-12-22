@@ -64,12 +64,12 @@ export function OwnerDashboardView({ report, customers }: OwnerDashboard) {
         <p className="text-xs uppercase tracking-wide text-slate-500">Dueño · solo lectura</p>
         <h2 className="text-2xl font-semibold">Tablero del dueño</h2>
         <p className="mt-1 text-sm text-slate-600">
-          {plural(report.rfq_count, "RFQ recibida", "RFQs recibidas")} en el periodo. Las cotizaciones se filtran por
+          {plural(report.rfq_count, "solicitud recibida", "solicitudes recibidas")} en el periodo. Las cotizaciones se filtran por
           fecha de recepción y las pérdidas por fecha de registro.
         </p>
         {report.unpriced_count > 0 ? (
           <p className="mt-1 text-sm text-slate-600">
-            {plural(report.unpriced_count, "RFQ sin partidas con precio no suma", "RFQs sin partidas con precio no suman")}{" "}
+            {plural(report.unpriced_count, "solicitud sin partidas con precio no suma", "solicitudes sin partidas con precio no suman")}{" "}
             a los montos.
           </p>
         ) : null}
@@ -91,12 +91,12 @@ export function OwnerDashboardView({ report, customers }: OwnerDashboard) {
         >
           <p>De recepción a aprobación.</p>
           <p>
-            Muestra: {speed.sample_count} de {speed.sample_count + speed.missing_count} RFQs con ambas fechas.
+            Muestra: {speed.sample_count} de {speed.sample_count + speed.missing_count} solicitudes con ambas fechas.
           </p>
           {speed.sample_count > 0 ? <p>Mediana: {formatDuration(speed.median_seconds)}.</p> : null}
           {speed.demo_sample_count > 0 ? (
             <p className="text-amber-900">
-              {plural(speed.demo_sample_count, "es RFQ de ejemplo", "son RFQs de ejemplo")}: su recepción es la hora en
+              {plural(speed.demo_sample_count, "es solicitud de ejemplo", "son solicitudes de ejemplo")}: su recepción es la hora en
               que se cargó la demo.
             </p>
           ) : null}
@@ -187,9 +187,9 @@ export function OwnerDashboardView({ report, customers }: OwnerDashboard) {
       </section>
 
       <section className="grid gap-4 lg:grid-cols-2">
-        <TopTable title="Top 10 SKUs más cotizados" header="SKU" rows={report.top_skus} detail="sku" filters={filters} />
+        <TopTable title="Los 10 SKUs más cotizados" header="SKU" rows={report.top_skus} detail="sku" filters={filters} />
         <TopTable
-          title="Top 10 marcas más cotizadas"
+          title="Las 10 marcas más cotizadas"
           header="Marca"
           rows={report.top_brands}
           detail="brand"
@@ -275,8 +275,8 @@ function KpiCard({
       <p className="vq-tabular mt-2 break-words text-xl font-semibold text-ink-950">{value}</p>
       <div className="mt-2 space-y-1 text-xs text-slate-600">{children}</div>
       {href ? (
-        <Link href={href} className={`mt-3 inline-block text-sm ${LINK}`} aria-label={`Ver RFQs: ${title}`}>
-          Ver RFQs
+        <Link href={href} className={`mt-3 inline-block text-sm ${LINK}`} aria-label={`Ver solicitudes: ${title}`}>
+          Ver solicitudes
         </Link>
       ) : null}
     </article>
@@ -287,19 +287,19 @@ function detailTitle(report: OwnerAnalytics): string {
   const { kind, value } = report.detail!;
   switch (kind) {
     case "speed":
-      return "RFQs con tiempo de cotización";
+      return "Solicitudes con tiempo de cotización";
     case "lost": {
       const reason = report.lost.by_reason.find((row) => row.reason === value);
-      return reason ? `Pérdidas por motivo: ${reason.label}` : "RFQs con ventas perdidas";
+      return reason ? `Pérdidas por motivo: ${reason.label}` : "Solicitudes con ventas perdidas";
     }
     case "sku":
-      return `RFQs con el SKU ${value}`;
+      return `Solicitudes con el SKU ${value}`;
     case "brand":
-      return `RFQs con la marca ${value}`;
+      return `Solicitudes con la marca ${value}`;
     case "status":
       return `Cotizaciones en estado: ${STATUS_LABEL[value ?? ""]}`;
     default:
-      return "RFQs cotizadas";
+      return "Solicitudes cotizadas";
   }
 }
 
@@ -320,11 +320,11 @@ function Detail({ report }: { report: OwnerAnalytics }) {
         </Link>
       </div>
       <p className="text-xs text-slate-500">
-        {plural(detail.row_count, "RFQ", "RFQs")} · {formatMxnFromCentavos(detail.total_centavos)}
+        {plural(detail.row_count, "solicitud", "solicitudes")} · {formatMxnFromCentavos(detail.total_centavos)}
         {detail.row_count > DETAIL_ROW_LIMIT ? ` · se muestran las primeras ${DETAIL_ROW_LIMIT}` : ""}
       </p>
       {detail.rows.length === 0 ? (
-        <p className="mt-3 text-sm text-slate-600">No hay RFQs para este detalle con los filtros actuales.</p>
+        <p className="mt-3 text-sm text-slate-600">No hay solicitudes para este detalle con los filtros actuales.</p>
       ) : (
         <DataTable headers={headers}>
           {detail.rows.map((row) => (
@@ -335,7 +335,7 @@ function Detail({ report }: { report: OwnerAnalytics }) {
                     {row.folio}
                   </Link>
                 ) : (
-                  <span className="text-slate-500">RFQ ya no disponible</span>
+                  <span className="text-slate-500">Solicitud ya no disponible</span>
                 )}
               </td>
               <td className="px-2 py-2">{row.customer_name}</td>
