@@ -1143,7 +1143,7 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
     folio: stored.quote.folio,
     distributorName: catalog.distributor.legal_name,
     customerName: customer?.legal_name ?? "Cliente",
-    projectName: stored.project_name ?? stored.title,
+    projectName: stored.project_name,
     quote: stored.quote,
     totals,
     lines: stored.quote_lines,
