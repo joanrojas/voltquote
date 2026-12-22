@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import { readFileSync } from "node:fs";
+import { normalizeUom } from "@voltquote/pricing";
 import type { RfqSourceRef } from "@voltquote/schema";
 import { parseMexicanElectricalQuery } from "./slang.js";
 import { normalizeMpn, stripAccents } from "./normalize.js";
@@ -235,6 +236,19 @@ export function parseBomQty(raw: string): number | null {
   return null;
 }
 
+const HEADERLESS_UNITS = new Set(["PZA", "M", "RLL100", "CAR1000", "CJA10", "TRM3M", "KG", "JGO"]);
+
+function headerlessCsvColumns(table: string[][]): ColumnMap | null {
+  // CSV rows are 1-based like Excel. Require the entire file to fit the legacy layout.
+  if (!table.length || !table.every((row) =>
+    row.length === 4 &&
+    (parseBomQty(row[1]!) ?? 0) > 0 &&
+    HEADERLESS_UNITS.has(normalizeUom(row[2]) ?? "") &&
+    row[3]
+  )) return null;
+  return { headerRow: -1, qtyCol: 1, uomCol: 2, descCol: 3, brandCol: 0, skuCol: 0, mpnCol: 0 };
+}
+
 export function extractCsvBom(
   input: string | Buffer,
   options: { file?: string } = {},
@@ -242,7 +256,7 @@ export function extractCsvBom(
   const text = decodeCsvText(input);
   const delimiter = detectDelimiter(text);
   const table = parseCsvTable(text, delimiter);
-  const columns = detectHeader(table);
+  const columns = detectHeader(table) ?? headerlessCsvColumns(table);
   if (!columns) {
     throw new Error("No se detectó encabezado de BOM en el CSV");
   }
@@ -450,7 +464,7 @@ function parseCsvTable(text: string, delimiter: string): string[][] {
       }
       continue;
     }
-    if (ch === '"') {
+    if (ch === '"' && !cell.trim()) {
       inQuotes = true;
       continue;
     }
@@ -465,6 +479,7 @@ function parseCsvTable(text: string, delimiter: string): string[][] {
     if (ch === "\r") continue;
     cell += ch;
   }
+  if (inQuotes) throw new Error("Campo CSV con comillas sin cerrar");
   if (cell || row.length > 1) pushRow();
   return rows;
 }
