@@ -64,7 +64,7 @@ function rejectedFile(message: string): ApiError {
 }
 
 /** Optional antivirus gateway. Once configured, no verdict means no intake. */
-async function scanForMalware(buffer: Buffer): Promise<void> {
+export async function scanForMalware(buffer: Buffer): Promise<void> {
   const url = process.env.MALWARE_SCAN_URL?.trim();
   if (!url) return;
   const key = process.env.MALWARE_SCAN_KEY?.trim();
@@ -94,7 +94,9 @@ async function scanForMalware(buffer: Buffer): Promise<void> {
   if (clean !== true) throw rejectedFile("El antivirus rechazó el archivo. No se creó la cotización.");
 }
 
-function isKnownMaterial(item: ExtractedLine): boolean {
+export function isKnownMaterial(
+  item: { raw_text: string; parsed_brand?: string | null; parsed_mpn?: string | null },
+): boolean {
   return Boolean(parseMexicanElectricalQuery(item.raw_text).category || item.parsed_brand || item.parsed_mpn);
 }
 

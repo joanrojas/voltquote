@@ -119,6 +119,11 @@ export default function QuotePreviewPage() {
         </ActionButton>
       </div>
 
+      {!data.rfq.customer_id ? (
+        <AlertBanner>
+          Cliente sin asignar: precios de lista. Vuelve al workspace y asigna un cliente para aprobar, enviar o exportar.
+        </AlertBanner>
+      ) : null}
       {!approved ? (
         <AlertBanner tone="info">
           La exportación oficial se habilita después de Aprobar y Generar Cotización. Esta vista usa los
@@ -136,7 +141,8 @@ export default function QuotePreviewPage() {
         <p className="text-xs uppercase tracking-wide text-slate-500">{data.distributor.legal_name}</p>
         <h3 className="text-xl font-semibold">Cotización {data.quote.folio}</h3>
         <p className="text-sm text-slate-600">
-          {data.customer?.legal_name} · RFC {data.customer?.rfc} · Vigencia {data.quote.valid_until}
+          {data.customer?.legal_name ?? "Cliente sin asignar"}
+          {data.customer?.rfc ? ` · RFC ${data.customer.rfc}` : ""} · Vigencia {data.quote.valid_until}
         </p>
         <p className="mt-2 text-sm">
           Moneda: {data.quote.currency} · Tipo de cambio aplicado: ${data.totals.fx_rate_applied} MXN/USD

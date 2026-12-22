@@ -31,6 +31,7 @@ function vqTempDirs(): string[] {
 function uploadBom(name: string, contents: BlobPart) {
   const form = new FormData();
   form.append("files", new Blob([contents]), name);
+  form.append("customer_unassigned", "true");
   return POST(new Request("http://voltquote.local/api/rfqs", {
     method: "POST",
     headers: { "Idempotency-Key": crypto.randomUUID() },
@@ -243,7 +244,7 @@ describe("Tier 3 security hardening", () => {
     expect(tenant.user.full_name).toContain("Ada Viewer");
     expect(tenant.user.id).toBe(SANDBOX_REP_ID);
 
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-actor");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "idem-actor");
     const line = created.quote_lines[0]!;
     await patchQuoteLine(tenant, created.rfq.id, line.id, {
       expected_quote_version: created.quote.version,
@@ -293,7 +294,7 @@ describe("Tier 3 security hardening", () => {
 
   it("does not silently evict stored quotes past 120 records", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-bound-seed");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "idem-bound-seed");
     const template = getStore().rfqs.get(created.rfq.id)!;
     for (let i = 0; i < MAX_STORED_SANDBOX_RFQS + 5; i += 1) {
       const id = `extra-${i}`;

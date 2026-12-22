@@ -54,7 +54,7 @@ async function clearLineGates(
   return version;
 }
 
-async function approvedPricedQuote(text = "3 pastillas QO de 20", customer_id?: string) {
+async function approvedPricedQuote(text = "3 pastillas QO de 20", customer_id = "cust-CLI-0482") {
   process.env.VOLTQUOTE_SUPERVISOR_PIN = TEST_SUPERVISOR_PIN;
   const tenant = await sandboxTenant();
   const created = await createRfq(tenant, { pasted_text: text, customer_id }, `idem-${crypto.randomUUID()}`);
@@ -285,7 +285,7 @@ describe("Won quotes and ERP Pedido export", () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(
       tenant,
-      { pasted_text: "3 pastillas QO de 20\n1 pieza especial sin catalogo XYZ-NO-EXISTE" },
+      { pasted_text: "3 pastillas QO de 20\n1 pieza especial sin catalogo XYZ-NO-EXISTE", customer_erp_id: "CLI-0482" },
       "idem-mixed-1",
     );
     let version = created.quote.version;
@@ -315,7 +315,7 @@ describe("Won quotes and ERP Pedido export", () => {
 
   it("blocks ERP export when every line is Por Cotizar", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-zero-1");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "idem-zero-1");
     let version = created.quote.version;
     for (const line of created.quote_lines) {
       const patched = await patchQuoteLine(tenant, created.rfq.id, line.id, {

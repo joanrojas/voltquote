@@ -131,7 +131,7 @@ test.describe("VoltQuote E2E quote flow", () => {
     }>(request, "/api/rfqs", {
       method: "POST",
       headers: { "Idempotency-Key": `e2e-pdf-${Date.now()}`, "content-type": "application/json" },
-      data: { pasted_text: "3 pastillas QO 1P 20A" },
+      data: { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" },
     });
     expect(created.status).toBe(201);
 

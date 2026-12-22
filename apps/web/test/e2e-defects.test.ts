@@ -85,7 +85,7 @@ describe("Tier 1/2 E2E defect coverage", () => {
 
   it("rejects non-positive quantities and negative discounts", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A" }, "idem-bounds");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" }, "idem-bounds");
     const line = created.quote_lines[0]!;
     await expect(
       patchQuoteLine(tenant, created.rfq.id, line.id, {
@@ -121,7 +121,7 @@ describe("Tier 1/2 E2E defect coverage", () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(
       tenant,
-      { pasted_text: "échame:\n3 pastillitas QO de 20\n5m de poliducto 3/4\ncable 12 rojo THW" },
+      { pasted_text: "échame:\n3 pastillitas QO de 20\n5m de poliducto 3/4\ncable 12 rojo THW", customer_erp_id: "CLI-0482" },
       "idem-echame",
     );
     expect(created.quote_lines.some((l) => /échame|echame/i.test(l.raw_text))).toBe(false);
@@ -130,7 +130,7 @@ describe("Tier 1/2 E2E defect coverage", () => {
 
   it("marks Por Cotizar with dashes, undo, header counts, and blocks $0 approval", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A" }, "idem-pc-1");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" }, "idem-pc-1");
     const line = created.quote_lines[0]!;
     const pending = await patchQuoteLine(tenant, created.rfq.id, line.id, {
       expected_quote_version: created.quote.version,
@@ -198,7 +198,7 @@ describe("Tier 1/2 E2E defect coverage", () => {
 
   it("keeps 1P 20A QO alternatives on 1-pole SKUs and warns on QO vs QP", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "pastilla Square D QO 1P 20A" }, "idem-poles");
+    const created = await createRfq(tenant, { pasted_text: "pastilla Square D QO 1P 20A", customer_erp_id: "CLI-0482" }, "idem-poles");
     const line = created.quote_lines[0]!;
     expect(line.matched_sku_id).toBe("QO120");
     for (const alt of line.candidate_alternatives.slice(0, 3)) {
@@ -242,7 +242,7 @@ describe("Tier 1/2 E2E defect coverage", () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(
       tenant,
-      { pasted_text: "2 rollos cable 12 rojo THW Viakon" },
+      { pasted_text: "2 rollos cable 12 rojo THW Viakon", customer_erp_id: "CLI-0482" },
       "idem-pdf-copper",
     );
     const ready = await clearReadyLines(tenant, created.rfq.id);

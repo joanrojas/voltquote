@@ -46,6 +46,12 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 - Photo and 1-page PDF intake (`src/lib/inbound/document-intake.ts`) checks the magic bytes, rejects encrypted, multi-page or active PDFs and, when `MALWARE_SCAN_URL` is set, scans fail-closed. The vision model returns text only. Any doubt about quantity, unit or legibility sets `reading_note`, which keeps the line out of green and blocks approval until a person confirms it.
 - Original photos and PDFs live in `rfq_source_file`, never in `workspace_snapshot`. The insert shares the snapshot transaction, and the app role cannot update or delete it.
 
+### Buyer & Intake Integrity
+
+- Never default the buyer. `rfq.customer_id = null` means "Cliente sin asignar": list price, no discount, and no approval, sending or export (`assertCustomerAssigned`). Inbound contacts match only by one exact normalized phone or email in the same tenant.
+- Changing the buyer (`assignQuoteCustomer`) reprices every line through `packages/pricing` and drops negotiated discounts and price approvals.
+- Every attached source goes through `src/lib/inbound/rfq-sources.ts`. Whatever cannot be used is named in `source_preview.warnings`, never dropped silently.
+
 ### Postgres BFF Persistence Invariant
 
 - Every new Postgres BFF table must align tenant keying with `006_workspace_snapshot.sql` (never add `REFERENCES distributor(id)` unless `db:migrate` + `seed` guarantees Postgres `distributor` rows).

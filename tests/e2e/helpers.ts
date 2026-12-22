@@ -10,6 +10,7 @@ export async function waitForInbox(page: Page) {
 
 export async function createTextRfq(page: Page, text: string) {
   await page.goto("/");
+  await page.getByLabel("Comprador de la nueva RFQ").selectOption("cust-CLI-0482");
   await page.getByPlaceholder("Pega aquí el BOM o el mensaje del cliente…").fill(text);
   await page.getByRole("button", { name: "Crear desde texto" }).click();
   await page.waitForURL(/\/rfqs\/[0-9a-f-]+/i, { timeout: 60_000 });
