@@ -18,13 +18,15 @@ import {
   copperAgeHours,
   DiscountCeilingError,
   assertDiscountWithinCeiling,
+  evaluateDiscountCeiling,
   discountCeilingPct,
   isCopperPriceStale,
 } from "@voltquote/pricing";
-import { evaluateApprovalGates, gatesAreClear } from "./approval-gates";
+import { creditHoldView, evaluateApprovalGates, gatesAreClear } from "./approval-gates";
 import {
   applyEffectiveTrafficLight,
   brandsDiffer,
+  pendingReviewFlags,
   requestedBrandDiffers,
   requiresNomDisclaimer,
 } from "./exception-review";
@@ -543,12 +545,20 @@ function priceRfqLine(args: {
     discount_manual_sku_id: preserve.discount_manual_sku_id ?? null,
     reading_note: preserve.reading_note ?? null,
     reading_confirmed_by_user_id: preserve.reading_confirmed_by_user_id ?? null,
+    review_confirmation: preserve.review_confirmation ?? null,
     approval_snapshot: preserve.approval_snapshot ?? null,
   };
   if (priced.uom_error && !pricedLine.flags.includes("UOM_ERROR")) {
     pricedLine.flags = [...pricedLine.flags, "UOM_ERROR"];
   }
   return applyEffectiveTrafficLight(pricedLine);
+}
+
+/** Pricing cannot derive these from the catalog, so repricing the same SKU must carry them over. */
+function matcherFlags(line: WorkspaceQuoteLine): QuoteLineFlag[] {
+  return line.flags.filter(
+    (flag) => flag === "POLES_UNCONFIRMED" || flag === "MISSING_SPEC" || flag === "AMBIGUOUS_MATCH",
+  );
 }
 
 function lineApprovalSnapshot(line: WorkspaceQuoteLine): NonNullable<WorkspaceQuoteLine["approval_snapshot"]> {
@@ -1137,12 +1147,14 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
   stored.quote_lines.forEach((line) => applyEffectiveTrafficLight(line));
   const catalog = await loadSandboxCatalog();
   const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
+  const creditHold = creditHoldView(stored, customer);
   const gates = evaluateApprovalGates(
     stored.quote,
     stored.quote_lines,
     catalog.distributor,
     tenant.user,
     stored.rfq.customer_id,
+    creditHold,
   );
   const totals = totalsView(stored);
   // The rep pastes this summary to the buyer, so it also waits for a customer.
@@ -1174,6 +1186,14 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
     project_name: stored.project_name ?? stored.title,
     golden_rfq_id: stored.golden_rfq_id,
     whatsapp_summary: summary,
+    credit_hold: creditHold,
+    max_discount_pct: customer
+      ? evaluateDiscountCeiling({
+          customer,
+          requested_pct: 0,
+          extra_override_pct: tenant.user.max_discount_override_pct,
+        }).max_discount_pct
+      : null,
   };
 }
 
@@ -1569,6 +1589,7 @@ export async function patchQuoteLine(
     matched_sku_id: nextSku,
     match_type: nextSku ? nextMatchType : "UNMATCHED",
     match_confidence: nextSku === current.matched_sku_id ? current.match_confidence : 1,
+    extra_flags: skuChanged ? undefined : matcherFlags(current),
     discount_pct: discount,
     extra_discount_override_pct: tenant.user.max_discount_override_pct,
     candidates: current.candidate_alternatives,
@@ -1592,6 +1613,13 @@ export async function patchQuoteLine(
     })
   ) {
     clearLineApprovals(updated);
+  }
+  if (
+    skuChanged ||
+    updated.requested_qty !== current.requested_qty ||
+    updated.requested_uom !== current.requested_uom
+  ) {
+    updated.review_confirmation = null;
   }
 
   if (body.confirm_uom) {
@@ -1620,6 +1648,27 @@ export async function patchQuoteLine(
       requested_qty: updated.requested_qty,
       requested_uom: updated.requested_uom,
       matched_sku_id: updated.matched_sku_id,
+    });
+  }
+  if (body.confirm_review) {
+    const flags = pendingReviewFlags(updated);
+    if (flags.length === 0) {
+      throw new ApiError(400, "VALIDATION_ERROR", "La línea no tiene dudas por confirmar");
+    }
+    updated.review_confirmation = {
+      user_id: tenant.user.id,
+      confirmed_at: new Date().toISOString(),
+      sku_code: updated.matched_sku_id,
+      quantity: updated.requested_qty,
+      uom: updated.requested_uom,
+      flags: [...new Set([...(updated.review_confirmation?.flags ?? []), ...flags])],
+    };
+    audit(tenant, "CONFIRM_LINE_REVIEW", updated.id, {
+      flags,
+      matched_sku_id: updated.matched_sku_id,
+      requested_qty: updated.requested_qty,
+      requested_uom: updated.requested_uom,
+      qty_available_total: updated.qty_available_total,
     });
   }
   if (body.confirm_equivalent_nom_disclaimer) {
@@ -1686,6 +1735,7 @@ export async function patchQuoteLine(
     catalog.distributor,
     tenant.user,
     stored.rfq.customer_id,
+    creditHoldView(stored, customer),
   );
   await persistStore(tenant.distributor_id);
   return {
@@ -1745,6 +1795,7 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
       matched_sku_id: line.matched_sku_id,
       match_type: line.match_type,
       match_confidence: line.match_confidence,
+      extra_flags: matcherFlags(line),
       discount_pct: line.discount_pct,
       extra_discount_override_pct: tenant.user.max_discount_override_pct,
       candidates: line.candidate_alternatives,
@@ -1758,9 +1809,6 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
   await persistStore(tenant.distributor_id);
   return getWorkspace(tenant, rfqId);
 }
-
-/** Matcher findings about the request itself. Pricing does not derive them, so repricing must carry them over. */
-const REQUEST_FLAGS: QuoteLineFlag[] = ["MISSING_SPEC", "POLES_UNCONFIRMED", "AMBIGUOUS_MATCH"];
 
 /**
  * Assigns or changes the buyer of a draft and reprices every line with that
@@ -1809,7 +1857,7 @@ export async function assignQuoteCustomer(
         matched_sku_id: line.matched_sku_id,
         match_type: line.match_type,
         match_confidence: line.match_confidence,
-        extra_flags: line.flags.filter((flag) => REQUEST_FLAGS.includes(flag)),
+        extra_flags: matcherFlags(line),
         candidates,
         ai_original_sku_id: line.ai_original_sku_id,
         preserve: {
@@ -1853,6 +1901,7 @@ export async function approveQuote(
   rfqId: string,
   expectedVersion: number,
   idempotency: string,
+  acknowledgedCreditStatus?: string,
 ) {
   await hydrateStore(tenant.distributor_id);
   await ensureSeededInbox(tenant);
@@ -1871,12 +1920,15 @@ export async function approveQuote(
   const catalog = await loadSandboxCatalog();
   revalidateCopperTtl(stored, catalog);
   stored.quote_lines.forEach((line) => applyEffectiveTrafficLight(invalidateStaleApprovals(line)));
+  const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
+  const creditHold = creditHoldView(stored, customer);
   const gates = evaluateApprovalGates(
     stored.quote,
     stored.quote_lines,
     catalog.distributor,
     tenant.user,
     stored.rfq.customer_id,
+    creditHold && { ...creditHold, acknowledged: creditHold.status === acknowledgedCreditStatus },
   );
   if (!gatesAreClear(gates)) {
     await persistStore(tenant.distributor_id);
@@ -1897,6 +1949,20 @@ export async function approveQuote(
   });
   if (!sendCheck.ok) {
     throw new ApiError(422, "APPROVAL_GATE_BLOCKED", sendCheck.reason ?? "Gate de envío bloqueado");
+  }
+
+  if (creditHold) {
+    stored.credit_hold_ack = {
+      customer_id: stored.rfq.customer_id,
+      credit_status: creditHold.status,
+      user_id: tenant.user.id,
+      actor_id: tenant.actor_id,
+      acknowledged_at: new Date().toISOString(),
+    };
+    audit(tenant, "ACKNOWLEDGE_CREDIT_HOLD", stored.quote.id, {
+      customer_id: stored.rfq.customer_id,
+      credit_status: creditHold.status,
+    });
   }
 
   stored.quote = {

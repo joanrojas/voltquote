@@ -190,17 +190,20 @@ export function MatchDrawer({
           Confirmar equivalente y aviso NOM-001-SEDE
         </ActionButton>
       ) : null}
-      <ActionButton variant="secondary" className="mt-2 w-full" disabled={patchBusy} onClick={onPorCotizar}>
-        Marcar como Por Cotizar / Pendiente
-      </ActionButton>
-      {line.status_override === "POR_COTIZAR" ? (
+      {line.status_override === "ACTIVE" ? (
+        <ActionButton variant="secondary" className="mt-2 w-full" disabled={patchBusy} onClick={onPorCotizar}>
+          Marcar como Por Cotizar / Pendiente
+        </ActionButton>
+      ) : (
         <ActionButton variant="secondary" className="mt-2 w-full" disabled={patchBusy} onClick={onRestore}>
           Restaurar línea
         </ActionButton>
+      )}
+      {line.status_override !== "DISCARDED" ? (
+        <ActionButton variant="secondary" className="mt-2 w-full" disabled={patchBusy} onClick={onDiscard}>
+          Descartar línea
+        </ActionButton>
       ) : null}
-      <ActionButton variant="secondary" className="mt-2 w-full" disabled={patchBusy} onClick={onDiscard}>
-        Descartar línea
-      </ActionButton>
     </Drawer>
   );
 }

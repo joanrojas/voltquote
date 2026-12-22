@@ -1,3 +1,4 @@
+import { pendingReviewFlags } from "../src/lib/exception-review";
 import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -97,15 +98,17 @@ async function sentPricedQuote() {
       confirm_uom?: boolean;
       confirm_equivalent_nom_disclaimer?: boolean;
       confirm_stale_copper?: boolean;
+      confirm_review?: boolean;
       status_override?: "POR_COTIZAR";
     } = { expected_quote_version: version };
     if (line.flags.includes("UOM_CONVERTED")) patch.confirm_uom = true;
     if (line.match_type === "EQUIVALENT") patch.confirm_equivalent_nom_disclaimer = true;
     if (line.flags.includes("STALE_COPPER")) patch.confirm_stale_copper = true;
+    if (pendingReviewFlags(line).length > 0) patch.confirm_review = true;
     if ((!line.matched_sku_id || line.traffic_light === "RED") && !line.flags.includes("BELOW_MARGIN_FLOOR")) {
       patch.status_override = "POR_COTIZAR";
     }
-    if (patch.confirm_uom || patch.confirm_equivalent_nom_disclaimer || patch.confirm_stale_copper || patch.status_override) {
+    if (patch.confirm_uom || patch.confirm_equivalent_nom_disclaimer || patch.confirm_stale_copper || patch.confirm_review || patch.status_override) {
       const updated = await patchQuoteLine(tenant, created.rfq.id, line.id, patch);
       version = updated.quote_version;
     }

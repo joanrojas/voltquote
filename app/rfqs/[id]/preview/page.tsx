@@ -15,6 +15,7 @@ import { api, newIdempotencyKey } from "@/lib/api-client";
 import { requiresNomDisclaimer } from "@/lib/exception-review";
 import { importeConLetra } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
+import { CreditHoldNotice } from "@/components/rfq/credit-hold-notice";
 import { QUOTE_STATUS_LABEL } from "@/components/rfq/workbench-utils";
 
 export default function QuotePreviewPage() {
@@ -124,6 +125,7 @@ export default function QuotePreviewPage() {
           Cliente sin asignar: precios de lista. Vuelve al workspace y asigna un cliente para aprobar, enviar o exportar.
         </AlertBanner>
       ) : null}
+      {data.credit_hold ? <CreditHoldNotice hold={data.credit_hold} /> : null}
       {!approved ? (
         <AlertBanner tone="info">
           La exportación oficial se habilita después de Aprobar y Generar Cotización. Esta vista usa los

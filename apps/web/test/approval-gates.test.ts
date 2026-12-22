@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Distributor, Quote } from "@voltquote/schema";
-import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
+import { QUOTE_LINE_FLAGS, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { evaluateApprovalGates, gatesAreClear } from "../src/lib/approval-gates";
+import { effectiveTrafficLight, flagReason, lineAttentionReasons } from "../src/lib/exception-review";
 import type { AppUser, WorkspaceQuoteLine } from "../src/lib/types";
 
 const distributor: Distributor = {
@@ -102,6 +103,56 @@ function line(overrides: Partial<WorkspaceQuoteLine> = {}): WorkspaceQuoteLine {
     ...overrides,
   };
 }
+
+describe("line review gate", () => {
+  const confirmation = (flags: WorkspaceQuoteLine["flags"], quantity = 1, sku = "QO120") => ({
+    user_id: "rep",
+    confirmed_at: "2026-12-20T12:00:00Z",
+    sku_code: sku,
+    quantity,
+    uom: "PZA",
+    flags,
+  });
+  const gate = (item: WorkspaceQuoteLine) =>
+    evaluateApprovalGates(quote(), [item], distributor, user).find((g) => g.code === "UNCONFIRMED_LINE_REVIEW");
+
+  it.each(["AMBIGUOUS_MATCH", "MISSING_SPEC", "POLES_UNCONFIRMED", "LOW_STOCK"] as const)(
+    "blocks %s until the line is confirmed for the same SKU and quantity",
+    (flag) => {
+      const pending = line({ flags: [flag] });
+      expect(gate(pending)).toMatchObject({ blocked: true, line_ids: ["l1"] });
+      expect(effectiveTrafficLight(pending)).toBe("YELLOW");
+      expect(lineAttentionReasons(pending)).toEqual([{ code: flag, ...flagReason(flag) }]);
+
+      const confirmed = line({ flags: [flag], review_confirmation: confirmation([flag]) });
+      expect(gate(confirmed)?.blocked).toBe(false);
+      expect(effectiveTrafficLight(confirmed)).toBe("GREEN");
+      expect(gate(line({ flags: [flag], review_confirmation: confirmation([flag], 2) }))?.blocked).toBe(true);
+      expect(gate(line({ flags: [flag], review_confirmation: confirmation([flag], 1, "QO130") }))?.blocked).toBe(true);
+    },
+  );
+
+  it("asks again when a new doubt appears after the confirmation", () => {
+    const item = line({
+      flags: ["POLES_UNCONFIRMED", "LOW_STOCK"],
+      review_confirmation: confirmation(["POLES_UNCONFIRMED"]),
+    });
+    expect(gate(item)?.blocked).toBe(true);
+    expect(lineAttentionReasons(item).map((reason) => reason.code)).toEqual(["LOW_STOCK"]);
+  });
+
+  it("explains every flag in Spanish with an action", () => {
+    for (const flag of QUOTE_LINE_FLAGS) {
+      expect(flagReason(flag).reason, flag).toBeTruthy();
+      expect(flagReason(flag).action, flag).toBeTruthy();
+    }
+    expect(lineAttentionReasons(line({ match_type: "UNMATCHED", matched_sku_id: null }))[0]?.code).toBe("UNMATCHED");
+    expect(lineAttentionReasons(line({ match_type: "MANUAL", nom_disclaimer_required: true }))[0]?.code).toBe(
+      "EQUIVALENT_SUGGESTED",
+    );
+    expect(lineAttentionReasons(line({ flags: ["USD_FX_APPLIED"] }))).toEqual([]);
+  });
+});
 
 describe("evaluateApprovalGates", () => {
   it("clears a fully confirmed green quote", () => {

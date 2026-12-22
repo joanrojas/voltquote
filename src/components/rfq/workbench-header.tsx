@@ -1,14 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { ActionButton } from "@/components/ui/action-button";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { StatusBadge, quoteStatusTone } from "@/components/ui/status-badge";
-import { slaSnapshot } from "@/components/inbox/quote-queue";
+import { quoteSla } from "@/components/inbox/quote-queue";
 import { copperTtlLabel, formatPct } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 import { CustomerControl } from "./customer-control";
-import { QUOTE_STATUS_LABEL, channelLabel, oldestCopperAgeHours } from "./workbench-utils";
+import { QUOTE_STATUS_LABEL, bulkGreenShortcut, channelLabel, oldestCopperAgeHours } from "./workbench-utils";
 
 export function WorkbenchHeader({
   data,
@@ -35,7 +36,9 @@ export function WorkbenchHeader({
   onBulkGreen: () => void;
   onApprove: () => void;
 }) {
-  const sla = slaSnapshot(data.rfq.received_at);
+  const [shortcut, setShortcut] = useState("Ctrl+Enter");
+  useEffect(() => setShortcut(bulkGreenShortcut(navigator.userAgent)), []);
+  const sla = quoteSla(data.quote.status, data.rfq.received_at);
   const copperAge = oldestCopperAgeHours(data.quote_lines);
   const copperLabel = copperTtlLabel(copperAge, data.distributor.copper_ttl_hours);
   const approved =
@@ -62,9 +65,11 @@ export function WorkbenchHeader({
             </StatusBadge>
             <StatusBadge tone="neutral">{channelLabel(data.rfq.channel)}</StatusBadge>
             <StatusBadge tone="neutral">Rev. {data.quote.version}</StatusBadge>
-            <StatusBadge tone={sla.tone} title="SLA de primera respuesta: 3 minutos">
-              {sla.label}
-            </StatusBadge>
+            {sla ? (
+              <StatusBadge tone={sla.tone} title="SLA de primera respuesta: 3 minutos">
+                {sla.label}
+              </StatusBadge>
+            ) : null}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <h2 className="min-w-0 truncate text-lg font-semibold text-ink-950">
@@ -83,9 +88,9 @@ export function WorkbenchHeader({
               {data.quote.currency} · TC USD ${data.totals.fx_rate_applied}
             </span>
             <span className="flex items-center gap-1">
-              <StatusBadge tone="red">{red}</StatusBadge>
-              <StatusBadge tone="yellow">{yellow}</StatusBadge>
-              <StatusBadge tone="green">{green}</StatusBadge>
+              <StatusBadge tone="red" title="Bloqueadas">{red}</StatusBadge>
+              <StatusBadge tone="yellow" title="Por revisar">{yellow}</StatusBadge>
+              <StatusBadge tone="green" title="Verdes">{green}</StatusBadge>
             </span>
             {copperLabel ? (
               <StatusBadge
@@ -126,7 +131,7 @@ export function WorkbenchHeader({
               }
               onClick={onBulkGreen}
             >
-              Aprobar Verdes (Cmd+Enter)
+              Aprobar Verdes ({shortcut})
             </ActionButton>
             <ActionButton
               busy={approveBusy}
