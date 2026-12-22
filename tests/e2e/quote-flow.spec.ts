@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { apiJson, createTextRfq, waitForInbox } from "./helpers";
+import { apiJson, chooseDemoCustomer, createTextRfq, waitForInbox } from "./helpers";
 
 test.describe("VoltQuote E2E quote flow", () => {
   test("inbox loads with Golden RFQs", async ({ page }) => {
@@ -249,6 +249,7 @@ test.describe("VoltQuote E2E quote flow", () => {
   test("rejects a legacy .xls with an actionable Spanish error", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
+    await chooseDemoCustomer(page);
     await page.locator('input[type="file"]').setInputFiles({
       name: "lista.xls",
       mimeType: "application/vnd.ms-excel",
@@ -262,6 +263,7 @@ test.describe("VoltQuote E2E quote flow", () => {
   test("explains in Spanish what to do when photo reading is not configured", async ({ page }) => {
     await page.goto("/");
     await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
+    await chooseDemoCustomer(page);
     await page.locator('input[type="file"]').setInputFiles({
       name: "lista.png",
       mimeType: "image/png",
@@ -290,6 +292,7 @@ test.describe("VoltQuote E2E quote flow", () => {
     ].join("\n");
     await page.goto("/");
     await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
+    await chooseDemoCustomer(page);
     await page.locator('input[type="file"]').setInputFiles({
       name: "lista.pdf",
       mimeType: "application/pdf",
