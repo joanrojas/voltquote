@@ -3,6 +3,7 @@ import { COPPER_VALIDITY_DISCLAIMER, NOM_EQUIVALENT_DISCLAIMER } from "./approva
 import { isDiscardedLine } from "./exception-review";
 import { formatMxn } from "./money";
 import {
+  deliveryLabel,
   formatDateEsMx,
   formatQty,
   isApprovedForBuyer,
@@ -25,7 +26,8 @@ function lineText(line: WorkspaceQuoteLine, currency: Quote["currency"]): string
   const label = substitutionLabel(line);
   const description = `${shortDescription(line)}${label ? ` (${label})` : ""}`;
   if (isUnpricedLine(line)) return `${line.line_number}. ${description}: por cotizar`;
-  return `${line.line_number}. ${formatQty(line.quoted_qty)} ${line.quoted_uom} · ${description}: ${formatMxn(line.line_total, currency)}`;
+  const delivery = deliveryLabel(line);
+  return `${line.line_number}. ${formatQty(line.quoted_qty)} ${line.quoted_uom} · ${description}: ${formatMxn(line.line_total, currency)}${delivery ? ` · ${delivery}` : ""}`;
 }
 
 /** Text the buyer receives. Guidance for the rep belongs in the UI, never here. */

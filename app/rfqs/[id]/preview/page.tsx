@@ -14,6 +14,7 @@ import { StatusBadge, quoteStatusTone } from "@/components/ui/status-badge";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { requiresNomDisclaimer } from "@/lib/exception-review";
 import { importeConLetra } from "@/lib/money";
+import { deliveryLabel } from "@/lib/quote-output";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 import { CreditHoldNotice } from "@/components/rfq/credit-hold-notice";
 import { QUOTE_STATUS_LABEL } from "@/components/rfq/workbench-utils";
@@ -165,6 +166,7 @@ export default function QuotePreviewPage() {
               .filter((line) => line.status_override !== "DISCARDED")
               .map((line) => {
                 const pending = line.status_override === "POR_COTIZAR";
+                const delivery = deliveryLabel(line);
                 return (
                   <tr key={line.id} className="border-t">
                     <td className="vq-tabular px-2 py-2">{line.line_number}</td>
@@ -177,6 +179,7 @@ export default function QuotePreviewPage() {
                           : " · Equivalente"
                         : ""}
                       {pending ? " · Por cotizar / Pendiente" : ""}
+                      {delivery ? <div className="text-xs text-slate-600">{delivery}</div> : null}
                     </td>
                     <td className="vq-tabular px-2 py-2">
                       {pending ? "—" : `${line.quoted_qty} ${line.quoted_uom}`}
