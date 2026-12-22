@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -7,7 +7,7 @@ import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { ApiError } from "./errors";
 import { SUPABASE_ROOT_2021_CA } from "./supabase-ca";
 import { MAX_STORED_AUDIT_EVENTS, MAX_STORED_IDEMPOTENCY_KEYS } from "./upload-limits";
-import type { IdempotencyRecord, StoredCustomer, StoredRfq } from "./types";
+import type { IdempotencyRecord, RfqSourceFile, StoredCustomer, StoredRfq } from "./types";
 
 export interface MemoryStore {
   rfqs: Map<string, StoredRfq>;
@@ -392,11 +392,48 @@ async function readPostgresStore(distributorId: string): Promise<MemoryStore | n
   });
 }
 
-async function writePostgresStore(distributorId: string, store: MemoryStore): Promise<void> {
+async function writePostgresStore(
+  distributorId: string,
+  store: MemoryStore,
+  sourceFile?: RfqSourceFile,
+): Promise<void> {
   if (!postgresEnabled()) return;
   await withAppClient(distributorId, async (client) => {
     await writeWorkspaceSnapshot(client, distributorId, store);
+    if (!sourceFile) return;
+    await client.query(
+      `INSERT INTO rfq_source_file (distributor_id, rfq_id, file_name, mime, content)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [distributorId, sourceFile.rfq_id, sourceFile.file_name, sourceFile.mime, sourceFile.content],
+    );
   });
+}
+
+/** File-store twin of rfq_source_file. `rfqId` is always a UUID, never user text. */
+function sourceFilePath(distributorId: string, rfqId: string): string {
+  return join(sandboxStoreDir(), "sources", distributorId, `${rfqId}.json`);
+}
+
+function writeLocalSourceFile(distributorId: string, file: RfqSourceFile): void {
+  const path = sourceFilePath(distributorId, file.rfq_id);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ ...file, content: file.content.toString("base64") }));
+}
+
+export async function readRfqSourceFile(distributorId: string, rfqId: string): Promise<RfqSourceFile | null> {
+  if (postgresEnabled()) {
+    return withAppClient(distributorId, async (client) => {
+      const result = await client.query<RfqSourceFile>(
+        "SELECT rfq_id, file_name, mime, content FROM rfq_source_file WHERE distributor_id = $1 AND rfq_id = $2",
+        [distributorId, rfqId],
+      );
+      return result.rows[0] ?? null;
+    });
+  }
+  const path = sourceFilePath(distributorId, rfqId);
+  if (!existsSync(path)) return null;
+  const stored = JSON.parse(readFileSync(path, "utf8")) as Omit<RfqSourceFile, "content"> & { content: string };
+  return { ...stored, content: Buffer.from(stored.content, "base64") };
 }
 
 export function getStore(distributorId?: string): MemoryStore {
@@ -424,15 +461,22 @@ export async function hydrateStore(distributorId?: string): Promise<MemoryStore>
   return getStore(id);
 }
 
-export async function persistStore(distributorId?: string): Promise<void> {
+/** Commits the snapshot and, for a new photo/PDF RFQ, its original file in one transaction. */
+export async function persistStore(distributorId?: string, sourceFile?: RfqSourceFile): Promise<void> {
   const id = activeDistributorId(distributorId);
   const store = getStore(id);
   const next = cloneStore(store);
   next.revision = store.revision + 1;
   if (postgresEnabled()) {
-    await writePostgresStore(id, next);
+    await writePostgresStore(id, next, sourceFile);
   } else {
-    writeFileStore(id, next);
+    if (sourceFile) writeLocalSourceFile(id, sourceFile);
+    try {
+      writeFileStore(id, next);
+    } catch (error) {
+      if (sourceFile) rmSync(sourceFilePath(id, sourceFile.rfq_id), { force: true });
+      throw error;
+    }
   }
   store.revision = next.revision;
 }

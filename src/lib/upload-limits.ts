@@ -1,20 +1,25 @@
 import { ApiError } from "./errors";
 
-/** Strict total request / file cap for Excel and CSV RFQ uploads. */
+/** Strict total request / file cap for every RFQ upload. */
 export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 /** Browser guard below Vercel's 4.5 MB request limit; the server cap stays 5 MB. */
 export const CLIENT_UPLOAD_GUARD_BYTES = 4 * 1024 * 1024;
 export const UNSUPPORTED_RFQ_UPLOAD_MESSAGE =
-  "Por ahora aceptamos Excel .xlsx, CSV o texto pegado";
+  "Aceptamos fotos JPG, PNG o WEBP, PDF de 1 página, Excel .xlsx, CSV o texto pegado";
 
 export function isSupportedRfqUploadName(name: string): boolean {
-  return /\.(xlsx|csv)$/i.test(name);
+  return /\.(xlsx|csv)$/i.test(name) || isDocumentUploadName(name);
+}
+
+/** Photos and PDFs go through the document reader instead of the spreadsheet parser. */
+export function isDocumentUploadName(name: string): boolean {
+  return /\.(jpe?g|png|webp|pdf)$/i.test(name);
 }
 
 export function unsupportedRfqUpload(name?: string): ApiError {
   return new ApiError(415, "UNSUPPORTED_MEDIA_TYPE", UNSUPPORTED_RFQ_UPLOAD_MESSAGE, {
     file_name: name ?? null,
-    accepted: [".xlsx", ".csv"],
+    accepted: [".jpg", ".jpeg", ".png", ".webp", ".pdf", ".xlsx", ".csv"],
   });
 }
 

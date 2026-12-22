@@ -98,6 +98,9 @@ export interface WorkspaceQuoteLine extends Omit<QuoteLine, "candidate_alternati
   uom_error?: string | null;
   discount_is_manual?: boolean;
   discount_manual_sku_id?: string | null;
+  /** Why a photo/PDF line must be compared with the original. Null when the reading is clear. */
+  reading_note?: string | null;
+  reading_confirmed_by_user_id?: string | null;
   approval_snapshot?: {
     sku_code: string | null;
     quantity: number;
@@ -111,6 +114,7 @@ export interface ApprovalGateResult {
   code:
     | "UNRESOLVED_RED_LINES"
     | "UNACKNOWLEDGED_UOM"
+    | "UNCONFIRMED_READING"
     | "UNCONFIRMED_EQUIVALENT"
     | "EXPIRED_COPPER_TTL"
     | "BELOW_MARGIN_FLOOR"
@@ -138,6 +142,15 @@ export interface QuoteTotalsView {
   recommended_valid_until: string;
 }
 
+/** One transcribed row of a photo or PDF, linked to the BOM lines it produced. */
+export interface SourcePreviewLine {
+  text: string;
+  line_numbers: number[];
+  /** [left, top, right, bottom] as fractions of the page. Approximate, display only. */
+  region: [number, number, number, number] | null;
+  doubtful: boolean;
+}
+
 export interface SourcePreview {
   kind: "EXCEL" | "CSV" | "TEXT" | "DOCUMENT";
   sheet?: string;
@@ -145,6 +158,8 @@ export interface SourcePreview {
   rows?: Array<{ row: number; cells: string[] }>;
   text?: string;
   file_name?: string;
+  mime?: string;
+  lines?: SourcePreviewLine[];
 }
 
 export const COMMERCIAL_TERMS = ["CONTADO", "CREDITO_15D", "CREDITO_30D", "EN_REVISION"] as const;
@@ -243,6 +258,7 @@ export interface PatchQuoteLineRequest {
   discount_pct?: number;
   discard_line?: boolean;
   confirm_uom?: boolean;
+  confirm_reading?: boolean;
   confirm_equivalent_nom_disclaimer?: boolean;
   confirm_stale_copper?: boolean;
   copper_confirm_note?: string;
@@ -262,6 +278,14 @@ export interface StoredRfq {
   project_name: string | null;
   golden_rfq_id: string | null;
   source_preview: SourcePreview;
+}
+
+/** Original upload of a photo/PDF RFQ. Stored outside the workspace snapshot. */
+export interface RfqSourceFile {
+  rfq_id: string;
+  file_name: string;
+  mime: string;
+  content: Buffer;
 }
 
 export interface IdempotencyRecord {

@@ -48,11 +48,19 @@ export function lineUomError(line: Pick<WorkspaceQuoteLine, "flags" | "uom_error
   return null;
 }
 
+/** A doubtful photo/PDF reading needs a person, even when the match itself is exact. */
+export function needsReadingReview(
+  line: Pick<WorkspaceQuoteLine, "reading_note" | "reading_confirmed_by_user_id">,
+): boolean {
+  return Boolean(line.reading_note) && !line.reading_confirmed_by_user_id;
+}
+
 export function effectiveTrafficLight(line: WorkspaceQuoteLine): TrafficLight {
   if (line.match_type === "UNMATCHED" || !line.matched_sku_id) return "RED";
   const uomError = lineUomError(line);
   if (uomError) return "RED";
-  return trafficLightFor(resolvedFlags(line), trafficMatchType(line), uomError);
+  const light = trafficLightFor(resolvedFlags(line), trafficMatchType(line), uomError);
+  return light === "GREEN" && needsReadingReview(line) ? "YELLOW" : light;
 }
 
 export function applyEffectiveTrafficLight(line: WorkspaceQuoteLine): WorkspaceQuoteLine {

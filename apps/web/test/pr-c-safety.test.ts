@@ -12,6 +12,7 @@ import { NOM_EQUIVALENT_DISCLAIMER } from "../src/lib/approval-gates";
 import { ApiError } from "../src/lib/errors";
 import { pinAttemptKey, pinFailureCount, resetPinRateLimit } from "../src/lib/pin-rate-limit";
 import { recommendedValidUntil } from "../src/lib/pricing-bridge";
+import { UNSUPPORTED_RFQ_UPLOAD_MESSAGE } from "../src/lib/upload-limits";
 import { partitionExceptionReview } from "../src/lib/exception-review";
 import { inflateSync } from "node:zlib";
 import { renderApprovedQuotePdf } from "../src/lib/pdf/render-quote-pdf";
@@ -119,7 +120,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
     resetPinRateLimit();
   });
 
-  it("rejects PDF, image, and .xls uploads with 415 and no placeholder line", async () => {
+  it("rejects fake PDF, fake image, and .xls uploads with 415 and no placeholder line", async () => {
     const tenant = await sandboxTenant();
     for (const name of ["lista.pdf", "foto.jpg", "scan.png", "legacy.xls"]) {
       await expect(
@@ -133,7 +134,9 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
       ).rejects.toMatchObject({
         status: 415,
         code: "UNSUPPORTED_MEDIA_TYPE",
-        message: "Por ahora aceptamos Excel .xlsx, CSV o texto pegado",
+        message: name.endsWith(".xls")
+          ? UNSUPPORTED_RFQ_UPLOAD_MESSAGE
+          : "El contenido del archivo no coincide con su extensión. Sube una foto JPG, PNG o WEBP, o un PDF de 1 página.",
       } satisfies Partial<ApiError>);
     }
   });
