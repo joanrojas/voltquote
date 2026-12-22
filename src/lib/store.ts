@@ -263,15 +263,11 @@ export function poolConfigForUrl(url: string): { connectionString: string; ssl?:
 async function getPool(): Promise<PgPool> {
   const url = process.env.DATABASE_URL?.trim();
   if (!url) throw new ApiError(503, "STORE_UNAVAILABLE", STORE_CONNECT_MESSAGE);
-  if (globalPg.__voltquotePgPool && globalPg.__voltquotePgPoolUrl === url) {
-    return globalPg.__voltquotePgPool;
-  }
-  if (globalPg.__voltquotePgPool) {
-    await globalPg.__voltquotePgPool.end().catch(() => undefined);
-    globalPg.__voltquotePgPool = undefined;
-    globalPg.__voltquotePgPoolUrl = undefined;
-  }
   const { default: pg } = await import("pg");
+  // No await from here until the new pool is stored: concurrent first calls
+  // would each create a pool and exceed the connection limit.
+  const current = globalPg.__voltquotePgPool;
+  if (current && globalPg.__voltquotePgPoolUrl === url) return current;
   const pool = new pg.Pool({
     ...poolConfigForUrl(url),
     max: 2,
@@ -283,6 +279,7 @@ async function getPool(): Promise<PgPool> {
   });
   globalPg.__voltquotePgPool = pool;
   globalPg.__voltquotePgPoolUrl = url;
+  if (current) await current.end().catch(() => undefined);
   return pool;
 }
 
@@ -311,6 +308,11 @@ function translateStoreError(error: unknown): never {
 }
 
 const clientAls = new AsyncLocalStorage<{ distributorId: string; client: PgPoolClient }>();
+
+/** True inside a transaction already open for this tenant. */
+export function hasAmbientClient(distributorId: string): boolean {
+  return clientAls.getStore()?.distributorId === distributorId;
+}
 
 /**
  * Reuses the tenant transaction already open in this async context. A second
