@@ -1,3 +1,4 @@
+import "./register-pdfkit-standard-fonts";
 import { renderToBuffer, type DocumentProps } from "@react-pdf/renderer";
 import { createElement, type ReactElement } from "react";
 import { loadSandboxCatalog } from "../sandbox-data";

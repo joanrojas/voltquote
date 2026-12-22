@@ -68,6 +68,7 @@ Never auto-swap incompatible mounts or series (for example Square D QO vs Siemen
 ## Engineering & Quality Rules
 
 - Prefer deterministic scripts and code mode over prose-only checks. If a rule can be linted, lint it (`npm run lint:agents`, `npm run lint:migrations`).
+- Quote PDF export uses `@react-pdf/renderer` + `pdfkit` 0.21. Keep `pdfkit`, `@react-pdf/font`, and `@react-pdf/renderer` in `serverExternalPackages`, trace `node_modules/pdfkit/js/standard-fonts/**` (and `js/data/**`) with `outputFileTracingIncludes`, and import `src/lib/pdf/register-pdfkit-standard-fonts.ts` before `@react-pdf/renderer`. pdfkit loads Helvetica via `createRequire("./standard-fonts/*.cjs")`, which Next.js output file tracing does not follow; missing those files crash `POST /api/rfqs/[id]/export/pdf` on Vercel.
 - Typed API boundaries: Zod-validate every API route and webhook body/query. Reject invalid input with 400 and a Spanish error envelope. Never return HTTP 401 on SSR pages (`app/**/page.tsx`, layouts). Unauthenticated hosted viewers see a rendered signed-out state; API routes may return 401.
 - **1-Bug = 1-Regression Test.** Every bug fix adds a unit or Playwright regression test that would have caught the bug.
 - Production parity: verify UI and routing against a production build (`next start` / `npm start`). Playwright boots the production server unless `VOLTQUOTE_E2E_URL` is set. Use the targeted local checks below and let CI run the full suite.
