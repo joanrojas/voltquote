@@ -10,7 +10,7 @@ import { dropCatalogOverlayCache, refreshCatalogOverlay } from "../src/lib/catal
 import { commitCatalogEntries } from "../src/lib/catalog-store";
 import { listRfqs } from "../src/lib/quote-service";
 import { loadSandboxCatalog } from "../src/lib/sandbox-data";
-import { cloneStore, getStore, hydrateStore, resetPostgresPool, resetStore } from "../src/lib/store";
+import { cloneStore, getStore, hydrateStore, readLostSaleEvents, resetPostgresPool, resetStore } from "../src/lib/store";
 import { TENANT_B_ID } from "../src/lib/types";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
 
@@ -256,5 +256,29 @@ describe.skipIf(!canRunPostgresTests())("Postgres-backed catalog imports", () =>
     const inboxes = await Promise.all([listRfqs(tenant, {}), listRfqs(tenant, {}), listRfqs(tenant, {})]);
     for (const inbox of inboxes) expect(inbox.length).toBeGreaterThanOrEqual(50);
     expect(auditCount()).toBe("1");
+  });
+
+  it("creates one two-client pool when the first queries are concurrent", async () => {
+    await resetPostgresPool();
+    const startedAt = query("SELECT clock_timestamp();");
+    await Promise.all(Array.from({ length: 6 }, () => readLostSaleEvents(SANDBOX_DISTRIBUTOR_ID)));
+    const opened = Number(
+      query(`SELECT count(*) FROM pg_stat_activity
+        WHERE datname = '${TEST_DB}' AND pid <> pg_backend_pid() AND backend_start > '${startedAt}';`),
+    );
+    expect(opened).toBeGreaterThan(0);
+    expect(opened).toBeLessThanOrEqual(2);
+  });
+
+  it("shows a committed import to reads that start while older reads are running", async () => {
+    const tenant = await sandboxTenant();
+    await commitCatalogUpload(tenant, csv("199.90"), "pg-join");
+    dropCatalogOverlayCache();
+    const early = Array.from({ length: 5 }, () => loadSandboxCatalog());
+    await commitCatalogUpload(tenant, csv("210.00"), "pg-join-2");
+    const late = await Promise.all(Array.from({ length: 5 }, () => loadSandboxCatalog()));
+    for (const catalog of late) expect(catalog.priceBySku.get("VQPG1")?.list_price).toBe(210);
+    await Promise.all(early);
+    expect((await loadSandboxCatalog()).priceBySku.get("VQPG1")?.list_price).toBe(210);
   });
 });

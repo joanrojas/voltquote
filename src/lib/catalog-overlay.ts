@@ -10,6 +10,8 @@ import type { CatalogSku } from "@voltquote/sandbox";
 import type { SavedCatalogMapping } from "./catalog-mapping";
 import { readCatalogChanges, removeCatalogFiles } from "./catalog-store";
 import type { SandboxCatalog } from "./sandbox-data";
+import { createRunSharer } from "./share-run";
+import { hasAmbientClient } from "./store";
 
 /** Immutable view of a tenant's saved imports. A new object means new data. */
 export interface CatalogOverlay {
@@ -23,12 +25,20 @@ export interface CatalogOverlay {
 }
 
 const overlays = new Map<string, CatalogOverlay>();
+const shareRefresh = createRunSharer<CatalogOverlay>();
 
 /**
  * Checks the store on every call so an import made by another instance is
  * visible at once. A failed read throws: the cached copy may hold old prices.
  */
 export async function refreshCatalogOverlay(distributorId: string): Promise<CatalogOverlay> {
+  // Inside a transaction, waiting for another caller's read could wait for a
+  // connection while holding one. Read on the open client instead.
+  if (hasAmbientClient(distributorId)) return readOverlay(distributorId);
+  return shareRefresh(distributorId, () => readOverlay(distributorId));
+}
+
+async function readOverlay(distributorId: string): Promise<CatalogOverlay> {
   const known = overlays.get(distributorId);
   const changes = await readCatalogChanges(distributorId, known ?? null);
   if (known && known.token === changes.token) return known;

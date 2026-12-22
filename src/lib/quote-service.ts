@@ -43,6 +43,7 @@ import {
 } from "./pricing-bridge";
 import { findCatalogSkus } from "./catalog-search";
 import { loadSandboxCatalog, type SandboxCatalog } from "./sandbox-data";
+import { createRunSharer } from "./share-run";
 import {
   assertPinAttemptsAllowed,
   pinAttemptKeys,
@@ -1019,6 +1020,10 @@ async function seedInboxInMemory(tenant: TenantContext): Promise<boolean> {
   return true;
 }
 
+// One seed check per tenant and instance: waiting on the advisory lock would
+// hold a pool connection for as long as the first seed takes.
+const shareSeed = createRunSharer<void>();
+
 async function seedInboxWithPostgresLock(tenant: TenantContext): Promise<void> {
   const distributorId = tenant.distributor_id;
   await withSeedLock(distributorId, async (client) => {
@@ -1044,7 +1049,7 @@ async function seedInboxWithPostgresLock(tenant: TenantContext): Promise<void> {
 
 export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
   if (postgresStoreEnabled()) {
-    await seedInboxWithPostgresLock(tenant);
+    await shareSeed(tenant.distributor_id, () => seedInboxWithPostgresLock(tenant));
     return;
   }
   await hydrateStore(tenant.distributor_id);
