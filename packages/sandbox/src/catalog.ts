@@ -53,6 +53,11 @@ const FUSE_CLASS_VOLTAGE_V: Record<string, number> = {
   A6D: 600,
 };
 
+/** "1/0" becomes "1CERO". "10" and "1-0" both read as 10 AWG once an MPN is stripped of separators. */
+function gaugeIdToken(gauge: string): string {
+  return gauge.replace("/0", "CERO");
+}
+
 interface BrandCable {
   brand_raw: string;
   canonical_brand: string;
@@ -167,7 +172,7 @@ export function generateCatalog(rng: Rng, targetCount = 2500): GeneratedCatalog 
   unique.push(...generateConduit());
   unique.push(...generateEnclosuresAndLighting());
 
-  // Fill remaining slots with extra XHHW / uso rudo / additional fittings.
+  // Fill remaining slots with conduit fittings and mounting hardware.
   let filler = 0;
   while (unique.length < Math.floor(targetCount * 0.95)) {
     unique.push(makeFillerSku(filler++));
@@ -200,6 +205,7 @@ export function generateCatalog(rng: Rng, targetCount = 2500): GeneratedCatalog 
   if (skus.length !== targetCount) {
     throw new Error(`Expected ${targetCount} SKUs, generated ${skus.length}`);
   }
+  assertUniqueCatalogKeys(skus, new Set(duplicateSkuIds));
 
   const copperIds = skus.filter((s) => s.is_copper_indexed && s.is_active).map((s) => s.erp_sku_id);
   const staleCount = Math.round(copperIds.length * 0.08);
@@ -211,6 +217,33 @@ export function generateCatalog(rng: Rng, targetCount = 2500): GeneratedCatalog 
     duplicateSet.has(sku.erp_sku_id) ? stockForDuplicate(sku) : stockFor(sku, rng),
   );
   return { skus, prices, stock, duplicateSkuIds };
+}
+
+/**
+ * Ids must be unique across the whole seed. MPNs must be unique per brand, compared without
+ * separators as the matcher does. Seeded ERP duplicates (`duplicateSkuIds`) repeat their
+ * source MPN on purpose, so only their ids are checked.
+ */
+export function assertUniqueCatalogKeys(
+  skus: CatalogSku[],
+  duplicateSkuIds: ReadonlySet<string> = new Set(),
+): void {
+  const ids = new Set<string>();
+  const mpnOwner = new Map<string, string>();
+  const problems: string[] = [];
+  for (const sku of skus) {
+    if (ids.has(sku.erp_sku_id)) problems.push(`erp_sku_id ${sku.erp_sku_id}`);
+    ids.add(sku.erp_sku_id);
+    if (duplicateSkuIds.has(sku.erp_sku_id)) continue;
+    const mpn = sku.manufacturer_part_number.toUpperCase().replace(/[\s\-/]/g, "");
+    const key = `${sku.canonical_brand}|${mpn}`;
+    const owner = mpnOwner.get(key);
+    if (owner !== undefined) problems.push(`MPN ${key} (${owner}, ${sku.erp_sku_id})`);
+    else mpnOwner.set(key, sku.erp_sku_id);
+  }
+  if (problems.length > 0) {
+    throw new Error(`Sandbox catalog has ${problems.length} duplicate keys: ${problems.slice(0, 10).join("; ")}`);
+  }
 }
 
 function generateCables(): CatalogSku[] {
@@ -226,7 +259,7 @@ function generateCables(): CatalogSku[] {
         for (const pack of packs) {
           // Carretes only for heavier commercial gauges to keep mix realistic.
           if (pack.uom === "CAR1000" && !["6", "4", "2", "1/0", "2/0"].includes(gauge)) continue;
-          const gaugeToken = gauge.replace("/", "");
+          const gaugeToken = gaugeIdToken(gauge);
           const id = `${brand.prefix}-THW${gaugeToken}-${color.code}-${pack.uom}`;
           out.push({
             erp_sku_id: id,
@@ -703,16 +736,60 @@ function generateEnclosuresAndLighting(): CatalogSku[] {
   return out;
 }
 
+const FITTING_KINDS = [
+  { code: "CREG", name: "CAJA REGISTRO" },
+  { code: "MON", name: "MONITOR PARED DELGADA" },
+  { code: "CTU", name: "CONTRATUERCA" },
+  { code: "ABU", name: "ABRAZADERA UNICANAL" },
+  { code: "ABO", name: "ABRAZADERA OMEGA" },
+  { code: "CLB", name: "CONDULET LB" },
+  { code: "CLL", name: "CONDULET LL" },
+  { code: "CTE", name: "CONDULET TEE" },
+  { code: "TCO", name: "TAPA CONDULET" },
+  { code: "ECO", name: "EMPAQUE CONDULET" },
+  { code: "NIP", name: "NIPLE" },
+  { code: "RBU", name: "REDUCCION BUSHING" },
+  { code: "TUN", name: "TUERCA UNION" },
+  { code: "MUF", name: "MUFA" },
+  { code: "COL", name: "COLGADOR PERA" },
+  { code: "GRA", name: "GRAPA" },
+] as const;
+const FITTING_FINISHES = [
+  { code: "GAL", name: "GALV" },
+  { code: "ALU", name: "ALUM" },
+  { code: "INX", name: "INOX" },
+  { code: "ZMK", name: "ZAMAK" },
+] as const;
+const FITTING_DUTIES = [
+  { code: "LIG", name: "LIGERO" },
+  { code: "EST", name: "ESTANDAR" },
+  { code: "RFZ", name: "REFORZADO" },
+  { code: "INT", name: "INTEMPERIE" },
+] as const;
+const FITTING_SIZES = [
+  { inches: "1/2", mm: "13MM" },
+  { inches: "3/4", mm: "19MM" },
+  { inches: "1", mm: "25MM" },
+  { inches: "1-1/4", mm: "32MM" },
+  { inches: "1-1/2", mm: "38MM" },
+  { inches: "2", mm: "51MM" },
+] as const;
+
+/** Sizes stay glued to their unit so filler never holds a bare number that customer text could hit. */
 function makeFillerSku(n: number): CatalogSku {
-  const sizes = ["1/2", "3/4", "1", "1-1/4", "1-1/2", "2"];
-  const size = sizes[n % sizes.length]!;
-  const kind = n % 3 === 0 ? "CAJA REGISTRO" : n % 3 === 1 ? "MONITOR PARED DELGADA" : "CONTRATUERCA";
-  const id = `FILL-${n.toString().padStart(4, "0")}`;
+  const at = <T>(items: readonly T[], index: number): T => items[index % items.length]!;
+  const size = at(FITTING_SIZES, n);
+  const group = Math.floor(n / FITTING_SIZES.length);
+  const kind = at(FITTING_KINDS, group);
+  const variant = Math.floor(group / FITTING_KINDS.length);
+  const finish = at(FITTING_FINISHES, variant);
+  const duty = at(FITTING_DUTIES, Math.floor(variant / FITTING_FINISHES.length));
+  const id = `${kind.code}-${size.mm}-${finish.code}-${duty.code}`;
   return {
     erp_sku_id: id,
     erp_code: id,
     manufacturer_part_number: id,
-    raw_description: `${kind} ${size} IN GALV LOTE ${n}`,
+    raw_description: `${kind.name} ${size.mm} ${finish.name} ${duty.name}`,
     brand_raw: "GENERICO",
     category_raw: "TUBERIA Y CANALIZACION",
     selling_uom: "PZA",
@@ -724,7 +801,7 @@ function makeFillerSku(n: number): CatalogSku {
     updated_at: SNAPSHOT_AT,
     category: "conduit",
     canonical_brand: "Genérico",
-    structured_specs: { conduit_inches: size, conduit_type: kind },
+    structured_specs: { conduit_inches: size.inches, conduit_type: kind.name },
   };
 }
 
