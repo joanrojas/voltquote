@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-21T18:00:00Z"
+    "updated_at": "2026-12-22T18:14:22Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -804,12 +804,345 @@
       "blocked_reason": ""
     },
     {
+      "id": "UX-GREEN",
+      "title": "Trustworthy green lines on messy counter language",
+      "phase": "W2",
+      "track": "matching",
+      "effort": "M",
+      "depends_on": ["W1-MATCH"],
+      "gates": [],
+      "status": "active",
+      "pr_url": "",
+      "context": "Counter reps skip green lines. In a local production build, \"1 transformador 45 kva\" matched a junction box as GREEN 100% and was approved with no gate; \"pastillas qo 1p 20a x 6\" became 1 piece GREEN; \"1,500 m cable 12\" became 500 m plus a phantom line.",
+      "decision": "GREEN requires a recognised product category (or exact MPN/SKU) that agrees with the match, plus an explicit quantity. Anything assumed is flagged for confirmation.",
+      "acceptance": [
+        "No GREEN without a recognised category or exact MPN/SKU match.",
+        "No GREEN when the quantity was assumed; trailing counts, thousands separators, and fractions parse correctly.",
+        "Greetings, phone numbers, and delivery chat do not become BOM lines, and possible products are never dropped silently.",
+        "Unsafe mount swaps remain 0%."
+      ],
+      "tests": [
+        "Regression test per reported phrase",
+        "npm run eval"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Revert the matcher PR; keep the regression phrases as known failures.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-SKUIDS",
+      "title": "Unique demo SKU ids and non-matching filler",
+      "phase": "W2",
+      "track": "matching",
+      "effort": "S",
+      "depends_on": ["W1-MATCH"],
+      "gates": [],
+      "status": "active",
+      "pr_url": "",
+      "context": "packages/sandbox strips the slash from gauges, so 10 AWG and 1/0 share SKU ids and \"35 m cable 10\" was priced as 1/0. Filler SKUs named LOTE n win matches on bare numbers.",
+      "decision": "Seed ids are unique and the generator fails on duplicates. Filler cannot win on a bare number.",
+      "acceptance": [
+        "Every seeded SKU id is unique, and the generator fails on duplicates.",
+        "\"35 m cable 10 verde\" resolves to 10 AWG.",
+        "Seed output lands in data/sandbox on Windows too."
+      ],
+      "tests": [
+        "Duplicate-id unit test",
+        "npm run eval"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Revert the seed change and reseed the demo tenant.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-YELLOW",
+      "title": "Explain every exception and require a decision",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["W2-UX"],
+      "gates": [],
+      "status": "active",
+      "pr_url": "",
+      "context": "Lines with POLES_UNCONFIRMED, AMBIGUOUS_MATCH, MISSING_SPEC, or LOW_STOCK show no reason and do not block approval. The discount label shows the contract discount as if it were the maximum.",
+      "decision": "Each flag shows one Spanish reason and one action. The server blocks approval until a person confirms or changes the line; confirmations are audited and reset when SKU or quantity changes.",
+      "acceptance": [
+        "Every flag shows a Spanish reason and action on the line.",
+        "Unconfirmed ambiguity, missing spec, poles, and low stock block approval on the server.",
+        "The label separates the contract discount from the real maximum.",
+        "Discarded lines can be restored while the quote is a draft."
+      ],
+      "tests": [
+        "Approval-gate unit tests per flag",
+        "Playwright spec for a yellow line"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Revert the added gates; copper, PIN, and reading_note gates stay.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-CREDIT",
+      "title": "Credit-hold warning before approval",
+      "phase": "W2",
+      "track": "web",
+      "effort": "S",
+      "depends_on": ["W2-UX"],
+      "gates": [],
+      "status": "active",
+      "pr_url": "",
+      "context": "A customer in EN_REVISION was approved with no alert. P2-CREDIT keeps full ERP credit exposure and AR; the warning is needed before a pilot.",
+      "decision": "Use only the credit status already stored. Approval requires an explicit audited acknowledgement. No balances are invented.",
+      "acceptance": [
+        "Workbench and preview show a Spanish credit-hold warning.",
+        "Approval on a held customer requires an audited acknowledgement."
+      ],
+      "tests": [
+        "Credit-hold approval unit test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Remove the acknowledgement gate and keep the visible warning.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-BUYER",
+      "title": "Never guess the customer",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["EM-02"],
+      "gates": [],
+      "status": "active",
+      "pr_url": "",
+      "context": "Quotes without a chosen buyer silently use one default customer and its discounts, and the buyer cannot be changed.",
+      "decision": "Assign only on an explicit choice or one unique exact phone/email match in the tenant. Otherwise the quote is \"Cliente sin asignar\", at list price, and cannot be approved.",
+      "acceptance": [
+        "No default customer on web or inbound intake.",
+        "Unassigned quotes cannot be approved, sent, or exported.",
+        "Changing the customer of a draft reprices every line through packages/pricing and is audited."
+      ],
+      "tests": [
+        "Unique, missing, and ambiguous contact-match tests",
+        "Customer-change repricing test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Revert to requiring a manual customer choice; do not restore the silent default.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-FILES",
+      "title": "No silently ignored attachments",
+      "phase": "W2",
+      "track": "web",
+      "effort": "S",
+      "depends_on": ["EM-02"],
+      "gates": [],
+      "status": "active",
+      "pr_url": "",
+      "context": "Two CSVs plus pasted text produced a quote from the first CSV only, with no warning.",
+      "decision": "Combine supported sources into one BOM, or name what was not used in a visible Spanish warning. Every upload cap still applies per file.",
+      "acceptance": [
+        "Multiple files and pasted text form one BOM with the source kept per line.",
+        "Unsupported or unreadable files are named in a Spanish warning."
+      ],
+      "tests": [
+        "Multi-file plus text intake regression test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Accept one source per quote and reject the rest with a clear error.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-CATALOG",
+      "title": "Durable catalog import with column mapping",
+      "phase": "W2",
+      "track": "web",
+      "effort": "L",
+      "depends_on": ["W2-WON"],
+      "gates": [],
+      "status": "active",
+      "pr_url": "",
+      "context": "Imported SKUs live only in memory and vanished after a restart. Nonstandard headers give zero valid rows with no way to map them.",
+      "decision": "Persist imports per tenant under RLS following the Postgres BFF invariant. Unrecognised headers open a mapping step. price_updated_at is never overwritten by synced_at.",
+      "acceptance": [
+        "Imported SKUs survive a restart and are visible across instances.",
+        "Users can map unknown columns with a preview.",
+        "A failed catalog read fails closed in Spanish.",
+        "Counter slang such as \"pastilla 20\" returns catalog results."
+      ],
+      "tests": [
+        "Restart regression test",
+        "npm run test:db conflict-rollback and tenant-isolation tests"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Disable commit on /catalog/import and keep the last persisted snapshot.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-OUTPUT",
+      "title": "Customer-ready PDF and WhatsApp text",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["W1-WEB"],
+      "gates": [],
+      "status": "active",
+      "pr_url": "",
+      "context": "The buyer-facing WhatsApp text has no line items and can tell the buyer to approve the quote. The PDF prints the internal customer segment and lacks distributor identity.",
+      "decision": "Buyer output contains only buyer information. Branding and bank details come from validated configuration and are omitted when missing.",
+      "acceptance": [
+        "WhatsApp text lists lines, totals, and validity with no internal text.",
+        "PDF omits the segment and shows configured branding, salesperson, project, and bank details.",
+        "No placeholder or invented data is printed."
+      ],
+      "tests": [
+        "Buyer-output content tests"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Revert the templates; keep the removal of internal text.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-FOLLOWUP",
+      "title": "Follow-up list and honest SLA badge",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["W2-UX"],
+      "gates": [],
+      "status": "active",
+      "pr_url": "",
+      "context": "The 3-minute SLA badge keeps counting on closed quotes, and nothing lists sent quotes without an answer or about to expire. \"Marcar como enviada\" is hidden under loss tracking.",
+      "decision": "One deterministic rule decides what needs follow-up. SLA runs only while a first response is pending. VoltQuote never messages the buyer automatically.",
+      "acceptance": [
+        "Sent quotes without a result and quotes near expiry are listed.",
+        "Closed quotes show no SLA alarm.",
+        "Marking as sent is a clear action on approved quotes.",
+        "Pérdidas and Tablero share one navigation entry."
+      ],
+      "tests": [
+        "Follow-up rule unit tests"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Remove the follow-up view and restore the previous navigation.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-LEADTIME",
+      "title": "Quote out-of-stock lines with a delivery time",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["UX-YELLOW", "UX-OUTPUT"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Zero-stock lines can only be unpriced or discarded, although the screen asks the rep to confirm a delivery time that cannot be entered.",
+      "decision": "The rep enters a delivery time (\"sobre pedido, 3-5 días\") that clears the stock block and reaches the PDF and WhatsApp text. VoltQuote never invents a delivery time.",
+      "acceptance": [
+        "A zero-stock line with a delivery time keeps its price and can be approved.",
+        "The delivery time appears in the preview, PDF, and WhatsApp text."
+      ],
+      "tests": [
+        "Zero-stock approval test with and without a delivery time"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Hide the field and restore the zero-stock block.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-EDIT",
+      "title": "Editable drafts and quote revisions",
+      "phase": "W2",
+      "track": "web",
+      "effort": "L",
+      "depends_on": ["UX-YELLOW", "UX-BUYER"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Reps cannot add a line, and an approved quote cannot be revised when a buyer asks for two more.",
+      "decision": "Drafts accept new lines. Revising an approved quote creates a new revision that repeats every gate; the approved revision stays immutable.",
+      "acceptance": [
+        "Lines can be added to a draft from catalog search or text.",
+        "A revision keeps the folio lineage, reprices lines, and requires fresh approval.",
+        "WON and LOST quotes cannot be revised."
+      ],
+      "tests": [
+        "Revision immutability and repricing tests",
+        "npm run test:db conflict-rollback test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Disable revisions and keep approved quotes locked.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-CLARITY",
+      "title": "One next step, plain Spanish, and phone layout",
+      "phase": "W2",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["UX-YELLOW", "UX-BUYER", "UX-FOLLOWUP"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Competing primary buttons, English and internal jargon, demo tools in the daily inbox, and repeated totals confuse a first-time rep. On a phone the line items are squeezed out of view.",
+      "decision": "Each state has one primary action. Golden RFQs and sandbox labels appear only in demo mode. Phones use line cards.",
+      "acceptance": [
+        "Each quote state shows one primary action.",
+        "Daily screens contain no RFQ, BOM, UoM, snapshot, tenant, or motor de precios wording.",
+        "Demo tools appear only in demo mode.",
+        "Line items are readable and editable at 390 px width."
+      ],
+      "tests": [
+        "Playwright spec at 390 px width",
+        "Fresh-Eyes walkthrough notes"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Revert the layout PR; keep copy corrections.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
       "id": "W2-SIGNOFF",
       "title": "Live Pilot E2E verification and Fresh-Eyes sign-off",
       "phase": "W2",
       "track": "web",
       "effort": "M",
-      "depends_on": ["UX-LIVE-02", "W2-AGENTS"],
+      "depends_on": ["UX-LIVE-02", "W2-AGENTS", "UX-GREEN", "UX-SKUIDS", "UX-CREDIT", "UX-FILES", "UX-CATALOG", "UX-LEADTIME", "UX-EDIT", "UX-CLARITY"],
       "gates": [],
       "status": "todo",
       "pr_url": "",
