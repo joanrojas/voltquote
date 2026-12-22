@@ -139,7 +139,12 @@ export function WorkbenchHeader({
             <ActionButton variant="secondary" disabled={!approved || pdfBusy} busy={pdfBusy} busyLabel="Generando PDF…" onClick={onPdf}>
               Descargar PDF
             </ActionButton>
-            <ActionButton variant="copper" disabled={!data.whatsapp_summary} onClick={onCopyWhatsApp}>
+            <ActionButton
+              variant="copper"
+              disabled={!approved || !data.whatsapp_summary}
+              title={approved ? undefined : "Aprueba la cotización para copiar el mensaje al comprador"}
+              onClick={onCopyWhatsApp}
+            >
               {copied ? "Copiado" : "Copiar para WhatsApp"}
             </ActionButton>
           </div>
