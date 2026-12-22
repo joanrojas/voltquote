@@ -40,6 +40,7 @@ import {
   recommendedValidUntil,
   runtimeNow,
 } from "./pricing-bridge";
+import { findCatalogSkus } from "./catalog-search";
 import { loadSandboxCatalog, type SandboxCatalog } from "./sandbox-data";
 import {
   assertPinAttemptsAllowed,
@@ -1907,45 +1908,10 @@ export async function approveQuote(
   return workspace;
 }
 
-const SEARCH_ALIASES: Record<string, string[]> = {
-  roj: ["rj", "rojo"],
-  rojo: ["rj", "roj"],
-  rj: ["rojo", "roj"],
-  ng: ["negro"],
-  negro: ["ng"],
-  bl: ["blanco"],
-  blanco: ["bl"],
-  thw: ["thwls", "thw-ls", "thw2ls"],
-  cable: ["cab"],
-  cab: ["cable"],
-};
-
-function searchTokens(q: string): string[] {
-  return q
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .split(/[^a-z0-9/]+/i)
-    .map((t) => t.trim())
-    .filter((t) => t.length > 0);
-}
-
-function tokenHits(blob: string, token: string): boolean {
-  if (blob.includes(token)) return true;
-  return (SEARCH_ALIASES[token] ?? []).some((alias) => blob.includes(alias));
-}
-
 export async function searchCatalog(tenant: TenantContext, q: string) {
   if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return [];
   const catalog = await loadSandboxCatalog();
-  const tokens = searchTokens(q);
-  const hits = catalog.skus
-    .filter((sku) => {
-      if (tokens.length === 0) return true;
-      const blob =
-        `${sku.erp_sku_id} ${sku.erp_code} ${sku.manufacturer_part_number} ${sku.raw_description} ${sku.canonical_brand} ${sku.brand_raw} ${sku.selling_uom} ${JSON.stringify(sku.structured_specs)}`.toLowerCase();
-      return tokens.every((token) => tokenHits(blob, token));
-    })
+  const hits = findCatalogSkus(catalog.skus, q)
     .slice(0, 20)
     .map((sku) => {
       const stock = catalog.stockBySku.get(sku.erp_sku_id) ?? [];

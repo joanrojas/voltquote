@@ -101,9 +101,12 @@ describe("guided catalog import", () => {
       name: "catalogo.csv",
       bytes: Buffer.from(IMPORT_CSV, "utf8"),
     });
-    expect(preview.column_mapping.find((col) => col.canonical === "erp_sku_id")?.detected).toBe(true);
-    expect(preview.column_mapping.find((col) => col.canonical === "raw_description")?.label).toBe("descripción");
-    expect(preview.column_mapping.find((col) => col.canonical === "price_updated_at")?.detected).toBe(true);
+    expect(preview.mapping_source).toBe("RECOGNIZED");
+    expect(preview.mapping.columns).toMatchObject({
+      erp_sku_id: "Clave",
+      raw_description: "Descripcion",
+      price_updated_at: "FechaPrecio",
+    });
     expect(preview.sample_rows[0]?.Clave).toBe("VQIMP20");
     expect(preview.valid_rows).toBeGreaterThan(0);
 
@@ -113,7 +116,7 @@ describe("guided catalog import", () => {
       "commit-unit-1",
     );
     expect(summary.skus_created).toBe(1);
-    const live = livePriceSnapshot(tenant, "VQIMP20");
+    const live = await livePriceSnapshot(tenant, "VQIMP20");
     expect(live?.price_updated_at.startsWith("2026-12-14")).toBe(true);
     expect(summary.prices_preserved[0]?.price_updated_at).toBe(live?.price_updated_at);
     expect(summary.prices_preserved[0]?.synced_at).not.toBe(live?.price_updated_at);
@@ -155,9 +158,9 @@ describe("guided catalog import", () => {
       ),
     );
     expect(preview.status).toBe(200);
-    const previewBody = (await preview.json()) as { valid_rows: number; preset: string };
+    const previewBody = (await preview.json()) as { valid_rows: number; mapping_source: string };
     expect(previewBody.valid_rows).toBeGreaterThan(0);
-    expect(previewBody.preset).toBe("generic_distributor_excel");
+    expect(previewBody.mapping_source).toBe("RECOGNIZED");
 
     const commit = await commitRoute(
       multipartRequest(
@@ -170,7 +173,7 @@ describe("guided catalog import", () => {
     expect(commit.status).toBe(200);
     const summary = (await commit.json()) as { skus_created: number; message: string };
     expect(summary.skus_created).toBeGreaterThan(0);
-    expect(summary.message).toMatch(/SKUs creados/);
+    expect(summary.message).toMatch(/Productos nuevos: \d+/);
 
     const replay = await commitRoute(
       multipartRequest(
@@ -209,7 +212,7 @@ describe("guided catalog import", () => {
       { name: "pulgadas.csv", bytes: Buffer.from(firstCsv, "utf8") },
       "commit-inch-ttl-1",
     );
-    const firstLive = livePriceSnapshot(tenant, "VQIMP12");
+    const firstLive = await livePriceSnapshot(tenant, "VQIMP12");
     expect(firstLive?.price_updated_at.startsWith("2026-12-14")).toBe(true);
 
     const secondCsv = [
@@ -222,7 +225,7 @@ describe("guided catalog import", () => {
       "commit-inch-ttl-2",
     );
     expect(summary.skus_updated).toBe(1);
-    const live = livePriceSnapshot(tenant, "VQIMP12");
+    const live = await livePriceSnapshot(tenant, "VQIMP12");
     expect(live?.price_updated_at).toBe(firstLive?.price_updated_at);
     expect(summary.prices_preserved.find((row) => row.erp_sku_id === "VQIMP12")?.price_updated_at).toBe(
       firstLive?.price_updated_at,
@@ -240,7 +243,7 @@ describe("guided catalog import", () => {
       { name: "fx.csv", bytes: Buffer.from(firstCsv, "utf8") },
       "commit-fx-1",
     );
-    const firstLive = livePriceSnapshot(tenant, "VQIMPFX");
+    const firstLive = await livePriceSnapshot(tenant, "VQIMPFX");
     expect(firstLive?.currency).toBe("MXN");
     expect(firstLive?.price_updated_at.startsWith("2026-12-14")).toBe(true);
 
@@ -253,7 +256,7 @@ describe("guided catalog import", () => {
       { name: "fx.csv", bytes: Buffer.from(secondCsv, "utf8") },
       "commit-fx-2",
     );
-    const live = livePriceSnapshot(tenant, "VQIMPFX");
+    const live = await livePriceSnapshot(tenant, "VQIMPFX");
     expect(live?.currency).toBe("USD");
     expect(live?.list_price).toBe(12.5);
     expect(live?.price_updated_at.startsWith("2026-12-20")).toBe(true);

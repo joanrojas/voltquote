@@ -6,8 +6,8 @@ export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   return withTenant(request, async (tenant) => {
-    const file = await readCatalogUpload(request);
-    const preview = await previewCatalogUpload(tenant, file);
+    const { file, mapping } = await readCatalogUpload(request);
+    const preview = await previewCatalogUpload(tenant, file, mapping);
     return json(preview);
   });
 }

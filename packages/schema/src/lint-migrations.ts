@@ -50,6 +50,8 @@ const rlsTables = [
   "channel_routes",
   "inbound_events",
   "rfq_source_file",
+  "catalog_import_state",
+  "catalog_import_sku",
 ];
 
 for (const table of rlsTables) {

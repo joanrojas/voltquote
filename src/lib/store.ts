@@ -310,6 +310,21 @@ function translateStoreError(error: unknown): never {
   throw new ApiError(503, "STORE_UNAVAILABLE", STORE_CONNECT_MESSAGE);
 }
 
+const clientAls = new AsyncLocalStorage<{ distributorId: string; client: PgPoolClient }>();
+
+/**
+ * Reuses the tenant transaction already open in this async context. A second
+ * connection taken while holding the first can exhaust the two-client pool.
+ */
+export async function withAmbientClient<T>(
+  distributorId: string,
+  fn: (client: PgPoolClient) => Promise<T>,
+): Promise<T> {
+  const open = clientAls.getStore();
+  if (open?.distributorId === distributorId) return fn(open.client);
+  return withAppClient(distributorId, fn);
+}
+
 export async function withAppClient<T>(
   distributorId: string,
   fn: (client: PgPoolClient) => Promise<T>,
@@ -317,12 +332,13 @@ export async function withAppClient<T>(
   const pool = await getPool();
   let client: PgPoolClient | undefined;
   try {
-    client = await pool.connect();
+    const opened = await pool.connect();
+    client = opened;
     await client.query("BEGIN");
     await client.query("SET LOCAL ROLE voltquote_app");
     await client.query("SET LOCAL statement_timeout = '15000'");
     await client.query("SELECT set_config('app.distributor_id', $1, true)", [distributorId]);
-    const result = await fn(client);
+    const result = await clientAls.run({ distributorId, client: opened }, () => fn(opened));
     await client.query("COMMIT");
     return result;
   } catch (error) {
@@ -602,6 +618,33 @@ export async function commitLostSaleStore(
     return;
   }
   writeFileStore(distributorId, nextStore);
+  replaceStore(distributorId, nextStore);
+}
+
+/**
+ * Commits `nextStore` (audit, idempotency) with extra tenant rows as one unit.
+ * Memory changes only after the commit. `file` returns how to undo its write.
+ */
+export async function commitStoreWith(
+  distributorId: string,
+  nextStore: MemoryStore,
+  extra: { postgres: (client: PgPoolClient) => Promise<void>; file: () => () => void },
+): Promise<void> {
+  nextStore.revision += 1;
+  if (postgresEnabled()) {
+    await withAppClient(distributorId, async (client) => {
+      await writeWorkspaceSnapshot(client, distributorId, nextStore);
+      await extra.postgres(client);
+    });
+  } else {
+    const undo = extra.file();
+    try {
+      writeFileStore(distributorId, nextStore);
+    } catch (error) {
+      undo();
+      throw error;
+    }
+  }
   replaceStore(distributorId, nextStore);
 }
 
