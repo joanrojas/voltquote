@@ -1,3 +1,4 @@
+import "./register-pdfkit-standard-fonts";
 import React from "react";
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { CanonicalCustomerRecord, Distributor, Quote } from "@voltquote/schema";

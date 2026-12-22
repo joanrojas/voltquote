@@ -20,7 +20,31 @@ const nextConfig: NextConfig = {
     "@voltquote/sandbox",
     "@voltquote/ai-matching",
   ],
-  serverExternalPackages: ["@react-pdf/renderer", "exceljs", "pg", "@voltquote/erp-connectors"],
+  // pdfkit 0.21 loads AFM metrics with createRequire("./standard-fonts/*.cjs").
+  // Next.js NFT does not follow those dynamic requires, so Vercel functions
+  // ship pdfkit.node.mjs without Helvetica.cjs and PDF export crashes.
+  serverExternalPackages: [
+    "@react-pdf/renderer",
+    "@react-pdf/font",
+    "pdfkit",
+    "exceljs",
+    "pg",
+    "@voltquote/erp-connectors",
+  ],
+  outputFileTracingIncludes: {
+    "/api/rfqs/[id]/export/pdf": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+      "../../node_modules/pdfkit/js/standard-fonts/**/*",
+      "../../node_modules/pdfkit/js/data/**/*",
+    ],
+    "/api/rfqs/**": [
+      "./node_modules/pdfkit/js/standard-fonts/**/*",
+      "./node_modules/pdfkit/js/data/**/*",
+      "../../node_modules/pdfkit/js/standard-fonts/**/*",
+      "../../node_modules/pdfkit/js/data/**/*",
+    ],
+  },
   eslint: { ignoreDuringBuilds: true },
   async headers() {
     return [
