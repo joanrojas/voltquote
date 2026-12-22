@@ -1,73 +1,99 @@
-import { D } from "@voltquote/pricing";
-import type { CanonicalPriceRecord, CanonicalSkuRecord, CanonicalStockRecord } from "@voltquote/schema";
-import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
+import type {
+  CanonicalPriceRecord,
+  CanonicalSkuRecord,
+  CanonicalStockRecord,
+  StructuredSpecs,
+} from "@voltquote/schema";
+import { CanonicalSkuRecordSchema, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { enrichCatalog, enrichSku, HybridSkuMatcher } from "@voltquote/ai-matching";
 import type { CatalogSku } from "@voltquote/sandbox";
+import type { SavedCatalogMapping } from "./catalog-mapping";
+import { readCatalogChanges, removeCatalogFiles } from "./catalog-store";
 import type { SandboxCatalog } from "./sandbox-data";
 
+/** Immutable view of a tenant's saved imports. A new object means new data. */
 export interface CatalogOverlay {
-  distributor_id: string;
-  skus: Map<string, CatalogSku>;
-  prices: Map<string, CanonicalPriceRecord>;
-  stock: Map<string, CanonicalStockRecord[]>;
+  readonly distributor_id: string;
+  readonly revision: number;
+  readonly token: string;
+  readonly column_mapping: SavedCatalogMapping | null;
+  readonly skus: ReadonlyMap<string, CatalogSku>;
+  readonly prices: ReadonlyMap<string, CanonicalPriceRecord>;
+  readonly stock: ReadonlyMap<string, CanonicalStockRecord[]>;
 }
 
 const overlays = new Map<string, CatalogOverlay>();
 
-export function getCatalogOverlay(distributorId: string): CatalogOverlay {
-  let overlay = overlays.get(distributorId);
-  if (!overlay) {
-    overlay = {
-      distributor_id: distributorId,
-      skus: new Map(),
-      prices: new Map(),
-      stock: new Map(),
-    };
-    overlays.set(distributorId, overlay);
+/**
+ * Checks the store on every call so an import made by another instance is
+ * visible at once. A failed read throws: the cached copy may hold old prices.
+ */
+export async function refreshCatalogOverlay(distributorId: string): Promise<CatalogOverlay> {
+  const known = overlays.get(distributorId);
+  const changes = await readCatalogChanges(distributorId, known ?? null);
+  if (known && known.token === changes.token) return known;
+
+  const base = changes.full ? undefined : known;
+  const skus = new Map(base?.skus);
+  const prices = new Map(base?.prices);
+  const stock = new Map(base?.stock);
+  for (const entry of changes.entries) {
+    skus.set(entry.erp_sku_id, entry.sku);
+    if (entry.price) prices.set(entry.erp_sku_id, entry.price);
+    if (entry.stock.length > 0) stock.set(entry.erp_sku_id, entry.stock);
   }
-  return overlay;
+  const next: CatalogOverlay = {
+    distributor_id: distributorId,
+    revision: changes.revision,
+    token: changes.token,
+    column_mapping: changes.column_mapping,
+    skus,
+    prices,
+    stock,
+  };
+  // A slower concurrent read must not replace a newer copy.
+  if (overlays.get(distributorId) === known) overlays.set(distributorId, next);
+  return next;
 }
 
-export function resetCatalogOverlay(): void {
+/** Forgets the in-memory copy, as a process restart does. */
+export function dropCatalogOverlayCache(): void {
   overlays.clear();
 }
 
-function keepText(next: string | null | undefined, prev: string | null | undefined): string {
-  const incoming = (next ?? "").trim();
-  if (incoming) return incoming;
-  return (prev ?? "").trim();
+/** Test helper: clears memory and the file store. */
+export function resetCatalogOverlay(): void {
+  overlays.clear();
+  removeCatalogFiles();
 }
 
-function mergeSkuFields(prev: CatalogSku | undefined, sku: CanonicalSkuRecord): CanonicalSkuRecord {
-  if (!prev) return sku;
+/** `previous` is the saved SKU that `sku` was merged onto. */
+export function catalogSkuFromCanonical(
+  sku: CanonicalSkuRecord & { structured_specs?: StructuredSpecs },
+  previous: CanonicalSkuRecord | undefined,
+  distributorId: string,
+): CatalogSku {
+  const canonical = CanonicalSkuRecordSchema.parse(sku);
+  // Specs read from an old description (series, mount) must not outlive it.
+  const sameProduct =
+    previous?.raw_description === canonical.raw_description &&
+    previous.manufacturer_part_number === canonical.manufacturer_part_number;
+  const source = sameProduct ? { ...canonical, structured_specs: sku.structured_specs } : canonical;
+  const enriched = enrichSku(source, distributorId);
   return {
-    ...prev,
-    ...sku,
-    erp_code: keepText(sku.erp_code, prev.erp_code),
-    manufacturer_part_number: keepText(sku.manufacturer_part_number, prev.manufacturer_part_number),
-    raw_description: keepText(sku.raw_description, prev.raw_description),
-    brand_raw: keepText(sku.brand_raw, prev.brand_raw),
-    category_raw: keepText(sku.category_raw, prev.category_raw),
-    selling_uom: keepText(sku.selling_uom, prev.selling_uom),
-    base_uom: keepText(sku.base_uom, prev.base_uom),
-    sat_clave_prod_serv: keepText(sku.sat_clave_prod_serv, prev.sat_clave_prod_serv),
-    sat_clave_unidad: sku.sat_clave_unidad ?? prev.sat_clave_unidad ?? null,
-  };
-}
-
-export function catalogSkuFromCanonical(sku: CanonicalSkuRecord, distributorId: string): CatalogSku {
-  const enriched = enrichSku(sku, distributorId);
-  return {
-    ...sku,
+    ...canonical,
     category: enriched.category,
     canonical_brand: enriched.canonical_brand,
     structured_specs: enriched.structured_specs,
   };
 }
 
-export function applyCatalogOverlay(base: SandboxCatalog, distributorId = SANDBOX_DISTRIBUTOR_ID): SandboxCatalog {
-  const overlay = overlays.get(distributorId);
-  if (!overlay || overlay.skus.size === 0) return base;
+export function applyCatalogOverlay(
+  base: SandboxCatalog,
+  overlay: CatalogOverlay,
+  distributorId = SANDBOX_DISTRIBUTOR_ID,
+): SandboxCatalog {
+  if (overlay.skus.size === 0) return base;
 
   const skuById = new Map(base.skuById);
   const priceBySku = new Map(base.priceBySku);
@@ -93,41 +119,4 @@ export function applyCatalogOverlay(base: SandboxCatalog, distributorId = SANDBO
     priceBySku,
     stockBySku,
   };
-}
-
-export function upsertOverlayRecords(args: {
-  distributorId: string;
-  skus: CanonicalSkuRecord[];
-  prices: Array<CanonicalPriceRecord & { synced_at?: string }>;
-  stock: CanonicalStockRecord[];
-}): void {
-  const overlay = getCatalogOverlay(args.distributorId);
-  for (const sku of args.skus) {
-    const prev = overlay.skus.get(sku.erp_sku_id);
-    overlay.skus.set(sku.erp_sku_id, catalogSkuFromCanonical(mergeSkuFields(prev, sku), args.distributorId));
-  }
-  for (const price of args.prices) {
-    const prev = overlay.prices.get(price.erp_sku_id);
-    const priceUnchanged =
-      prev &&
-      D(prev.list_price).eq(price.list_price) &&
-      D(prev.unit_cost).eq(price.unit_cost) &&
-      prev.currency === price.currency;
-    overlay.prices.set(price.erp_sku_id, {
-      erp_sku_id: price.erp_sku_id,
-      price_list_code: price.price_list_code || prev?.price_list_code || "LISTA_BASE",
-      currency: price.currency || prev?.currency || "MXN",
-      list_price: price.list_price,
-      unit_cost: price.unit_cost,
-      min_margin_pct: price.min_margin_pct ?? prev?.min_margin_pct ?? 0,
-      price_updated_at: priceUnchanged && prev ? prev.price_updated_at : price.price_updated_at,
-    });
-  }
-  const grouped = new Map<string, CanonicalStockRecord[]>();
-  for (const row of args.stock) {
-    const list = grouped.get(row.erp_sku_id) ?? [];
-    list.push(row);
-    grouped.set(row.erp_sku_id, list);
-  }
-  for (const [skuId, rows] of grouped) overlay.stock.set(skuId, rows);
 }

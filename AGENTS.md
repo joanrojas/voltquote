@@ -58,6 +58,7 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 - Wrap append-only event/audit inserts + `workspace_snapshot` optimistic-lock updates in a **single atomic Postgres transaction**, mutating in-memory state only after commit so `409 STALE_STORE_REVISION` rolls back cleanly without deadlocking retries.
 - Production (`NODE_ENV=production` or `VERCEL=1`) without `DATABASE_URL` fails closed: store reads and writes return 503 and `/api/health` is unhealthy. Only an explicit `VOLTQUOTE_STORE=file` opts into the temp-file store.
 - Hosted Postgres TLS always verifies certificates. Supabase hosts trust the bundled root in `src/lib/supabase-ca.ts`; `DATABASE_CA_CERT` or `PGSSLROOTCERT` override it. `sslmode` in a connection string overwrites the `ssl` option in `pg`, so build pool config with `poolConfigForUrl`.
+- Imported catalogs live in `catalog_import_sku` and `catalog_import_state` (`src/lib/catalog-store.ts`), never in `workspace_snapshot`. `loadSandboxCatalog` checks the saved revision on every call and fails closed; do not cache around it. Reads that may run inside an open tenant transaction use `withAmbientClient`, because the pool has two clients.
 - Add a `npm run test:db` conflict-rollback regression test for every new Postgres BFF write path.
 
 ### Hard Electrical Safety

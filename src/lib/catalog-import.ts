@@ -1,26 +1,35 @@
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import ExcelJS from "exceljs";
 import { D } from "@voltquote/pricing";
-import type { CanonicalPriceRecord, ColumnMappingProfileConfig } from "@voltquote/schema";
-import { DEFAULT_COPPER_TTL_HOURS, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import {
-  IngestService,
-  delimiterChar,
-  loadBuiltinPreset,
-  parseTier1File,
-  previewTier1,
-  sniffFile,
-  type LiveCatalog,
-} from "@voltquote/erp-connectors";
-import { getCatalogOverlay, upsertOverlayRecords } from "./catalog-overlay";
+  CanonicalPriceRecordSchema,
+  CanonicalSkuRecordSchema,
+  CanonicalStockRecordSchema,
+  SANDBOX_DISTRIBUTOR_ID,
+  type CanonicalPriceRecord,
+  type CanonicalSkuRecord,
+  type CanonicalStockRecord,
+} from "@voltquote/schema";
+import { IngestService, parseTier1File, type LiveCatalog } from "@voltquote/erp-connectors";
+import type {
+  CatalogImportPreview,
+  CatalogImportSummary,
+  CatalogIssue,
+  CatalogMapping,
+} from "./catalog-fields";
+import { catalogFieldLabel } from "./catalog-fields";
+import { explainIssue, resolveMapping, type ResolvedMapping } from "./catalog-mapping";
+import { catalogSkuFromCanonical, refreshCatalogOverlay, type CatalogOverlay } from "./catalog-overlay";
+import { commitCatalogEntries, type CatalogImportEntry } from "./catalog-store";
+import { readCatalogTable, type CatalogTable } from "./catalog-table";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
-import { inspectZipArchive } from "./inbound/limits";
-import { invalidateMergedCatalog, loadSandboxCatalog } from "./sandbox-data";
-import { appendAudit, getStore, idempotencyKey } from "./store";
+import { scanForMalware } from "./inbound/document-intake";
+import { loadSandboxCatalog } from "./sandbox-data";
+import { cloneStore, hydrateStore, idempotencyKey } from "./store";
 import type { TenantContext } from "./tenant";
-import { assertUploadSize, withTempDir } from "./upload-cap";
+import { assertUploadSize } from "./upload-cap";
+import { MAX_STORED_AUDIT_EVENTS } from "./upload-limits";
+
+export type { CatalogImportPreview, CatalogImportSummary } from "./catalog-fields";
 
 export const CATALOG_TEMPLATE_FILENAME = "plantilla-catalogo-voltquote.csv";
 export const CATALOG_TEMPLATE_CSV = [
@@ -29,62 +38,29 @@ export const CATALOG_TEMPLATE_CSV = [
   "VQ-DEMO-QO120,QO120,PASTILLA QO 20A 1P,SQUARE D,PZA,186.50,MXN,121.00,40,CEDIS_MTY,18/12/2026",
 ].join("\n") + "\n";
 
+const COMMIT_ROUTE = "POST /api/catalog/import/commit";
 const ALLOWED_EXT = /\.(xlsx|csv|txt)$/i;
-const INGEST_TOKEN_PREFIX = "web-catalog-";
+const MAX_SKU_CHARS = 200;
+const MAX_LISTED_ISSUES = 200;
+const SAMPLE_ROWS = 5;
+const SAMPLE_PRESERVED_PRICES = 50;
 
-export interface CatalogColumnMapping {
-  canonical: string;
-  label: string;
-  source: string | null;
-  detected: boolean;
+export interface CatalogFile {
+  name: string;
+  bytes: Buffer;
 }
 
-export interface CatalogImportPreview {
-  filename: string;
-  preset: string;
-  erp_type: string;
-  detected_encoding: string;
-  detected_delimiter: string;
-  detected_columns: string[];
-  column_mapping: CatalogColumnMapping[];
-  sample_rows: Array<Record<string, string>>;
-  total_rows: number;
-  valid_rows: number;
-  error_rows: number;
-  warning_rows: number;
-  errors: Array<{ row_number: number; column: string; error_code: string; message: string }>;
-  warnings: Array<{ row_number: number; column: string; error_code: string; message: string }>;
-  diff_summary: {
-    new_skus: number;
-    updated_skus: number;
-    unchanged_skus: number;
-  };
+interface LiveBefore {
+  overlay: CatalogOverlay;
+  live: LiveCatalog;
 }
 
-export interface CatalogImportSummary {
-  skus_created: number;
-  skus_updated: number;
-  skus_unchanged: number;
-  errors_omitted: number;
-  prices_preserved: Array<{ erp_sku_id: string; price_updated_at: string; synced_at: string }>;
-  message: string;
-}
-
-const COLUMN_LABELS: Array<{ canonical: string; label: string }> = [
-  { canonical: "erp_sku_id", label: "SKU" },
-  { canonical: "raw_description", label: "descripción" },
-  { canonical: "brand_raw", label: "marca" },
-  { canonical: "list_price", label: "precio lista" },
-  { canonical: "currency", label: "moneda MXN/USD" },
-  { canonical: "selling_uom", label: "UoM" },
-  { canonical: "qty_on_hand", label: "stock por sucursal" },
-  { canonical: "price_updated_at", label: "price_updated_at" },
-];
-
-const ingestByTenant = new Map<string, IngestService>();
-
-export function resetCatalogImportRuntime(): void {
-  ingestByTenant.clear();
+interface CheckedRows {
+  skus: CanonicalSkuRecord[];
+  prices: CanonicalPriceRecord[];
+  stock: CanonicalStockRecord[];
+  errors: CatalogIssue[];
+  warnings: CatalogIssue[];
 }
 
 export function catalogTemplateBytes(): Buffer {
@@ -93,166 +69,145 @@ export function catalogTemplateBytes(): Buffer {
 
 export async function previewCatalogUpload(
   tenant: TenantContext,
-  file: { name: string; bytes: Buffer },
+  file: CatalogFile,
+  requested: CatalogMapping | null = null,
 ): Promise<CatalogImportPreview> {
-  const prepared = await prepareUpload(tenant, file);
-  const preview = await previewTier1({
-    bytes: prepared.bytes,
-    filename: prepared.filename,
-    profile: prepared.profile,
-    live: prepared.live,
-    copper_ttl_hours: DEFAULT_COPPER_TTL_HOURS,
-    now: new Date(),
-  });
+  const { filename, table } = await readUpload(file);
+  const before = await liveCatalogFor(tenant);
+  const resolved = resolveMapping(table, requested, before.overlay.column_mapping);
+  const rows = resolved.profile ? await checkRows(file.bytes, filename, table, resolved, before.live) : emptyRows();
+
+  const diff = { new_skus: 0, updated_skus: 0, unchanged_skus: 0 };
+  for (const sku of rows.skus) {
+    const previous = before.live.skus.get(sku.erp_sku_id);
+    if (!previous) diff.new_skus += 1;
+    else if (previous.raw_description === sku.raw_description && previous.selling_uom === sku.selling_uom) {
+      diff.unchanged_skus += 1;
+    } else diff.updated_skus += 1;
+  }
+  const priceBySku = new Map(rows.prices.map((price) => [price.erp_sku_id, price]));
   return {
-    filename: prepared.filename,
-    preset: prepared.preset,
-    erp_type: String(prepared.profile.erp_type),
-    detected_encoding: preview.detected_encoding,
-    detected_delimiter: preview.detected_delimiter,
-    detected_columns: prepared.headers,
-    column_mapping: mapColumns(prepared.profile, prepared.headers),
-    sample_rows: prepared.sampleRows,
-    total_rows: preview.total_rows,
-    valid_rows: preview.valid_rows,
-    error_rows: preview.error_rows,
-    warning_rows: preview.warning_rows,
-    errors: preview.errors.map(simplifyIssue),
-    warnings: preview.warnings.map(simplifyIssue),
-    diff_summary: {
-      new_skus: preview.diff_summary.new_skus,
-      updated_skus: preview.diff_summary.updated_skus,
-      unchanged_skus: preview.diff_summary.unchanged_skus,
-    },
+    filename,
+    format_label: resolved.format_label,
+    mapping_source: resolved.source,
+    needs_mapping: resolved.profile === null,
+    missing_fields: resolved.missing,
+    mapping: resolved.mapping,
+    detected_columns: table.headers,
+    sample_rows: table.rows.slice(0, SAMPLE_ROWS).map((row) => row.cells),
+    interpreted_rows: rows.skus.slice(0, SAMPLE_ROWS).map((sku) => ({
+      erp_sku_id: sku.erp_sku_id,
+      raw_description: sku.raw_description,
+      brand_raw: sku.brand_raw,
+      list_price: priceBySku.get(sku.erp_sku_id)?.list_price ?? null,
+      currency: priceBySku.get(sku.erp_sku_id)?.currency ?? null,
+      selling_uom: sku.selling_uom,
+    })),
+    total_rows: table.rows.length,
+    valid_rows: rows.skus.length,
+    error_rows: rows.errors.length,
+    warning_rows: rows.warnings.length,
+    errors: rows.errors.slice(0, MAX_LISTED_ISSUES),
+    warnings: rows.warnings.slice(0, MAX_LISTED_ISSUES),
+    notices: resolved.profile ? noticesFor(resolved.mapping) : [],
+    diff_summary: diff,
   };
 }
 
 export async function commitCatalogUpload(
   tenant: TenantContext,
-  file: { name: string; bytes: Buffer },
+  file: CatalogFile,
   idempotency: string,
+  requested: CatalogMapping | null = null,
 ): Promise<CatalogImportSummary> {
-  const route = "POST /api/catalog/import/commit";
-  const cached = getStore(tenant.distributor_id).idempotency.get(idempotencyKey(tenant.distributor_id, route, idempotency));
+  const distributorId = tenant.distributor_id;
+  const store = await hydrateStore(distributorId);
+  const replayKey = idempotencyKey(distributorId, COMMIT_ROUTE, idempotency);
+  const cached = store.idempotency.get(replayKey);
   if (cached && Date.now() - cached.created_at <= 24 * 3_600_000) {
     return cached.body as CatalogImportSummary;
   }
+  // Cloned before the slow parse: any write in between makes the commit fail with 409.
+  const next = cloneStore(store);
 
-  const prepared = await prepareUpload(tenant, file);
-  const parsed = await parseTier1File({
-    bytes: prepared.bytes,
-    filename: prepared.filename,
-    profile: prepared.profile,
-  });
-  if (parsed.skus.length === 0) {
-    throw new ApiError(422, "CATALOG_EMPTY", "No se encontraron SKUs válidos para importar", {
-      errors: parsed.errors.slice(0, 50),
-    });
-  }
-
-  const service = ingestFor(tenant.distributor_id);
-  const principal = service.authenticate(`Bearer ${tokenFor(tenant.distributor_id)}`);
-  const liveBefore = await liveCatalogFromSandbox(tenant);
-  service.hydrateLiveCatalog(principal, liveBefore);
-  const previousPrices = new Map(
-    [...liveBefore.prices.entries()].map(([key, price]) => [key, price]),
-  );
-  const before = await existingSkuIds(tenant);
-  const run = service.openRun(principal, {
-    tier: 1,
-    erp_type: String(prepared.profile.erp_type),
-    sync_mode: "DELTA",
-    entity_types: ["SKU", "PRICE", "STOCK"],
-    source_metadata: { filename: prepared.filename, preset: prepared.preset, read_only: true },
-  });
-
-  service.stageChunk(principal, {
-    sync_run_id: run.id,
-    chunk_seq: 1,
-    entity_type: "SKU",
-    idempotency_key: `${run.id}:SKU:1`,
-    records: parsed.skus,
-  });
-  if (parsed.prices.length > 0) {
-    service.stageChunk(principal, {
-      sync_run_id: run.id,
-      chunk_seq: 1,
-      entity_type: "PRICE",
-      idempotency_key: `${run.id}:PRICE:1`,
-      records: parsed.prices,
-    });
-  }
-  if (parsed.stock.length > 0) {
-    service.stageChunk(principal, {
-      sync_run_id: run.id,
-      chunk_seq: 1,
-      entity_type: "STOCK",
-      idempotency_key: `${run.id}:STOCK:1`,
-      records: parsed.stock,
-    });
-  }
-
-  const committed = service.commit(principal, run.id);
-  const live = service.liveCatalog(principal);
-  const importedIds = new Set(parsed.skus.map((sku) => sku.erp_sku_id));
-  const liveSkus = [...live.skus.values()].filter((sku) => importedIds.has(sku.erp_sku_id));
-  const livePrices = [...live.prices.values()].filter((price) => importedIds.has(price.erp_sku_id));
-  const liveStock = [...live.stock.values()].filter((row) => importedIds.has(row.erp_sku_id));
-
-  upsertOverlayRecords({
-    distributorId: tenant.distributor_id,
-    skus: liveSkus,
-    prices: livePrices,
-    stock: liveStock,
-  });
-  invalidateMergedCatalog();
-
-  let created = 0;
-  let updated = 0;
-  for (const sku of parsed.skus) {
-    if (before.has(sku.erp_sku_id)) updated++;
-    else created++;
-  }
-
-  const pricesPreserved = livePrices.map((price) => ({
-    erp_sku_id: price.erp_sku_id,
-    price_updated_at: price.price_updated_at,
-    synced_at: price.synced_at,
-  }));
-  for (const parsedPrice of parsed.prices) {
-    const priceKey = `${parsedPrice.erp_sku_id}::${parsedPrice.price_list_code}`;
-    const livePrice = livePrices.find(
-      (row) => `${row.erp_sku_id}::${row.price_list_code}` === priceKey,
+  const { filename, table } = await readUpload(file);
+  const { overlay, live: liveBefore } = await liveCatalogFor(tenant);
+  const resolved = resolveMapping(table, requested, overlay.column_mapping);
+  if (!resolved.profile) {
+    throw new ApiError(
+      422,
+      "CATALOG_MAPPING_REQUIRED",
+      resolved.missing.length > 0
+        ? `Elige qué columna de tu archivo corresponde a: ${resolved.missing.map(catalogFieldLabel).join(", ")}.`
+        : "Confirma qué columna de tu archivo corresponde a cada dato.",
+      { missing_fields: resolved.missing },
     );
-    if (!livePrice) continue;
-    const previousPrice = previousPrices.get(priceKey);
-    const priceUnchanged =
-      previousPrice &&
-      D(previousPrice.list_price).eq(parsedPrice.list_price) &&
-      D(previousPrice.unit_cost).eq(parsedPrice.unit_cost) &&
-      previousPrice.currency === parsedPrice.currency;
-    if (priceUnchanged && previousPrice && livePrice.price_updated_at !== previousPrice.price_updated_at) {
-      throw new ApiError(500, "PRICE_TTL_CORRUPT", "price_updated_at debe conservarse si el precio no cambió");
-    }
-    if (!priceUnchanged && livePrice.price_updated_at !== parsedPrice.price_updated_at) {
-      throw new ApiError(500, "PRICE_TTL_CORRUPT", "price_updated_at del ERP debe conservarse");
-    }
+  }
+  const rows = await checkRows(file.bytes, filename, table, resolved, liveBefore);
+  if (rows.skus.length === 0) {
+    throw new ApiError(422, "CATALOG_EMPTY", "No hay productos válidos para importar. Revisa las filas con error.", {
+      errors: rows.errors.slice(0, 50),
+    });
   }
 
-  appendAudit({
+  const { run, live } = ingest(distributorId, liveBefore, rows, {
+    erp_type: String(resolved.profile.erp_type),
+    filename,
+    preset: resolved.preset,
+  });
+  const imported = new Set(rows.skus.map((sku) => sku.erp_sku_id));
+  const prices = new Map(
+    [...live.prices.values()].filter((row) => imported.has(row.erp_sku_id)).map((row) => [priceKey(row), row]),
+  );
+  assertPriceDatesKept(rows.prices, liveBefore, prices);
+
+  const entries = new Map<string, CatalogImportEntry>();
+  for (const id of imported) {
+    entries.set(id, {
+      erp_sku_id: id,
+      sku: catalogSkuFromCanonical(live.skus.get(id)!, liveBefore.skus.get(id), distributorId),
+      price: null,
+      stock: [],
+    });
+  }
+  // synced_at stays out of the saved price: only price_updated_at drives the copper TTL.
+  for (const price of rows.prices) {
+    entries.get(price.erp_sku_id)!.price = CanonicalPriceRecordSchema.parse(prices.get(priceKey(price)));
+  }
+  for (const row of live.stock.values()) {
+    entries.get(row.erp_sku_id)?.stock.push(CanonicalStockRecordSchema.parse(row));
+  }
+
+  const created = [...imported].filter((id) => !liveBefore.skus.has(id)).length;
+  const updated = imported.size - created;
+  const summary: CatalogImportSummary = {
+    skus_created: created,
+    skus_updated: updated,
+    skus_unchanged: Math.max(0, run.unchanged),
+    errors_omitted: rows.errors.length,
+    prices_preserved: [...prices.values()].slice(0, SAMPLE_PRESERVED_PRICES).map((price) => ({
+      erp_sku_id: price.erp_sku_id,
+      price_updated_at: price.price_updated_at,
+      synced_at: price.synced_at,
+    })),
+    message: `Catálogo importado. Productos nuevos: ${created}. Actualizados: ${updated}. Filas no importadas: ${rows.errors.length}.`,
+  };
+
+  next.audit.push({
     id: newId(),
-    distributor_id: tenant.distributor_id,
+    distributor_id: distributorId,
     user_id: tenant.user.id,
     actor_id: tenant.actor_id,
     entity_type: "ErpSyncRun",
-    entity_id: committed.run.id,
+    entity_id: run.id,
     action: "SYNC_CATALOG",
     payload: {
-      filename: prepared.filename,
-      preset: prepared.preset,
+      filename,
+      preset: resolved.preset,
+      mapping_source: resolved.source,
       skus_created: created,
       skus_updated: updated,
-      errors_omitted: parsed.errors.length,
+      errors_omitted: rows.errors.length,
       read_only: true,
       actor_id: tenant.actor_id,
       actor_name: tenant.user.full_name,
@@ -261,92 +216,290 @@ export async function commitCatalogUpload(
     },
     created_at: new Date().toISOString(),
   });
-
-  const summary: CatalogImportSummary = {
-    skus_created: created,
-    skus_updated: updated,
-    skus_unchanged: Math.max(0, committed.run.unchanged),
-    errors_omitted: parsed.errors.length,
-    prices_preserved: pricesPreserved,
-    message: `Catálogo importado: ${created} SKUs creados, ${updated} actualizados, ${parsed.errors.length} errores omitidos.`,
-  };
-  getStore(tenant.distributor_id).idempotency.set(idempotencyKey(tenant.distributor_id, route, idempotency), {
+  if (next.audit.length > MAX_STORED_AUDIT_EVENTS) {
+    next.audit.splice(0, next.audit.length - MAX_STORED_AUDIT_EVENTS);
+  }
+  next.idempotency.set(replayKey, {
     key: idempotency,
-    distributor_id: tenant.distributor_id,
-    route,
+    distributor_id: distributorId,
+    route: COMMIT_ROUTE,
     status: 200,
     body: summary,
     created_at: Date.now(),
   });
+  await commitCatalogEntries(distributorId, next, {
+    expectedRevision: overlay.revision,
+    entries: [...entries.values()],
+    column_mapping:
+      resolved.source === "MANUAL" ? { headers: table.headers, mapping: resolved.mapping } : undefined,
+  });
   return summary;
 }
 
-async function existingSkuIds(tenant: TenantContext): Promise<Set<string>> {
-  const ids = new Set(getCatalogOverlay(tenant.distributor_id).skus.keys());
-  if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return ids;
-  const catalog = await loadSandboxCatalog();
-  for (const skuId of catalog.skuById.keys()) ids.add(skuId);
-  return ids;
-}
-
-export function livePriceSnapshot(tenant: TenantContext, erpSkuId: string): CanonicalPriceRecord | null {
-  const service = ingestByTenant.get(tenant.distributor_id);
-  if (!service) return null;
-  const principal = service.authenticate(`Bearer ${tokenFor(tenant.distributor_id)}`);
-  const price = [...service.liveCatalog(principal).prices.values()].find((row) => row.erp_sku_id === erpSkuId);
-  if (!price) return null;
-  return {
-    erp_sku_id: price.erp_sku_id,
-    price_list_code: price.price_list_code,
-    currency: price.currency,
-    list_price: price.list_price,
-    unit_cost: price.unit_cost,
-    min_margin_pct: price.min_margin_pct,
-    price_updated_at: price.price_updated_at,
-  };
-}
-
-async function prepareUpload(
+export async function livePriceSnapshot(
   tenant: TenantContext,
-  file: { name: string; bytes: Buffer },
-): Promise<{
-  filename: string;
-  bytes: Buffer;
-  preset: string;
-  profile: ColumnMappingProfileConfig;
-  headers: string[];
-  sampleRows: Array<Record<string, string>>;
-  live: LiveCatalog;
-}> {
+  erpSkuId: string,
+): Promise<CanonicalPriceRecord | null> {
+  return (await refreshCatalogOverlay(tenant.distributor_id)).prices.get(erpSkuId) ?? null;
+}
+
+async function readUpload(file: CatalogFile): Promise<{ filename: string; table: CatalogTable }> {
   const filename = safeCatalogName(file.name);
+  if (/\.xls$/i.test(filename)) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Convierte el archivo .xls a .xlsx");
+  }
   if (!ALLOWED_EXT.test(filename)) {
     throw new ApiError(400, "VALIDATION_ERROR", "Usa un archivo .xlsx, .csv o Microsip .txt");
-  }
-  if (/\.xls$/i.test(filename) && !/\.xlsx$/i.test(filename)) {
-    throw new ApiError(400, "VALIDATION_ERROR", "Convierte el archivo .xls a .xlsx");
   }
   assertUploadSize(file.bytes.byteLength);
   if (file.bytes.byteLength === 0) {
     throw new ApiError(400, "VALIDATION_ERROR", "El archivo está vacío");
   }
-  if (filename.toLowerCase().endsWith(".xlsx") || isZipMagic(file.bytes)) {
-    inspectZipArchive(file.bytes);
+  try {
+    await scanForMalware(file.bytes);
+  } catch (error) {
+    if (error instanceof ApiError && error.code === "FILE_REJECTED") {
+      throw new ApiError(422, "FILE_REJECTED", "El antivirus rechazó el archivo. No se importó nada.");
+    }
+    throw error;
   }
-
-  return withTempDir(async (dir) => {
-    const tempPath = join(dir, filename);
-    writeFileSync(tempPath, file.bytes);
-    const headers = await detectHeaders(file.bytes, filename);
-    const preset = detectPreset(filename, headers);
-    const profile = loadBuiltinPreset(preset);
-    const sampleRows = await sampleRawRows(file.bytes, filename, headers);
-    const live = await liveCatalogFromSandbox(tenant);
-    return { filename, bytes: file.bytes, preset, profile, headers, sampleRows, live };
-  });
+  return { filename, table: await readCatalogTable(file.bytes, filename) };
 }
 
-async function liveCatalogFromSandbox(tenant: TenantContext): Promise<LiveCatalog> {
-  const catalog = await loadSandboxCatalog();
+function emptyRows(): CheckedRows {
+  return { skus: [], prices: [], stock: [], errors: [], warnings: [] };
+}
+
+/** Preview and commit share this, so the preview shows exactly what is saved. */
+async function checkRows(
+  bytes: Buffer,
+  filename: string,
+  table: CatalogTable,
+  resolved: ResolvedMapping,
+  live: LiveCatalog,
+): Promise<CheckedRows> {
+  const parsed = await parseTier1File({ bytes, filename, profile: resolved.profile! });
+  const { columns } = resolved.mapping;
+  const cell = (cells: Record<string, string>, column: string | undefined) =>
+    column ? (cells[column] ?? "").trim() : "";
+  const skuAt = (idx: number) => cell(table.rows[idx]?.cells ?? {}, columns.erp_sku_id) || null;
+
+  const errors: CatalogIssue[] = [];
+  const rejected = new Set<string>();
+  const failedRows = new Set<number>();
+  const reject = (row_number: number | null, erp_sku_id: string | null, error_code: string, message: string) => {
+    errors.push({ row_number, erp_sku_id, error_code, message });
+    if (erp_sku_id) rejected.add(erp_sku_id);
+  };
+  for (const issue of parsed.errors) {
+    const idx = issue.row_number - 1;
+    const sku = skuAt(idx);
+    failedRows.add(idx);
+    reject(table.rows[idx]?.line ?? null, sku, issue.error_code, explainIssue(issue.error_code, issue.message, sku));
+  }
+  const warnings: CatalogIssue[] = parsed.warnings.map((issue) => {
+    const sku = skuAt(issue.row_number - 1);
+    return {
+      row_number: table.rows[issue.row_number - 1]?.line ?? null,
+      erp_sku_id: sku,
+      error_code: issue.error_code,
+      message: explainIssue(issue.error_code, issue.message, sku),
+    };
+  });
+
+  const priceBySku = new Map(parsed.prices.map((price) => [price.erp_sku_id, price]));
+  const seenPrices = new Map<string, string>();
+  const costInFile = new Set<string>();
+  // With no SKUs at all the parser refused the whole file; its errors already say why.
+  const checkable = parsed.skus.length > 0 ? table.rows : [];
+  checkable.forEach(({ line, cells }, idx) => {
+    const sku = skuAt(idx);
+    if (!sku || failedRows.has(idx)) return;
+    if (cell(cells, columns.unit_cost)) costInFile.add(sku);
+    const price = priceBySku.get(sku);
+    if (!price) {
+      reject(line, sku, "PRICE_MISSING", "Falta el dato: Precio de lista.");
+      return;
+    }
+    for (const key of ["list_price", "unit_cost", "qty_on_hand"] as const) {
+      const raw = cell(cells, columns[key]);
+      if (!hasAmbiguousComma(raw)) continue;
+      reject(
+        line,
+        sku,
+        "DECIMAL_COMMA",
+        `${catalogFieldLabel(key)}: no sabemos si "${raw}" usa coma decimal. Escribe los decimales con punto, por ejemplo 1,250.50.`,
+      );
+      return;
+    }
+    const rawPrice = cell(cells, columns.list_price);
+    const written = currencyWrittenIn(rawPrice);
+    if (written && written !== price.currency) {
+      reject(line, sku, "CURRENCY_CONFLICT", `El precio "${rawPrice}" dice ${written}, pero la moneda es ${price.currency}.`);
+      return;
+    }
+    if (rawPrice && D(price.list_price).lte(0)) {
+      reject(line, sku, "PRICE_NOT_POSITIVE", "El precio debe ser mayor que cero.");
+      return;
+    }
+    const earlier = seenPrices.get(sku);
+    if (rawPrice && earlier && earlier !== rawPrice) {
+      warnings.push({
+        row_number: line,
+        erp_sku_id: sku,
+        error_code: "PRICE_REPEATED",
+        message: `El SKU ${sku} trae precios distintos (${earlier} y ${rawPrice}). Se guarda el último.`,
+      });
+    }
+    if (rawPrice) seenPrices.set(sku, rawPrice);
+  });
+
+  const skus: CanonicalSkuRecord[] = [];
+  for (const sku of parsed.skus) {
+    if (rejected.has(sku.erp_sku_id)) continue;
+    // A cell with mixed formatting reaches the parser as an object, not as its text.
+    const readable =
+      CanonicalSkuRecordSchema.safeParse(sku).success &&
+      sku.erp_sku_id.length <= MAX_SKU_CHARS &&
+      !`${sku.erp_sku_id}${sku.raw_description}${sku.brand_raw}`.includes("[object Object]") &&
+      CanonicalPriceRecordSchema.safeParse(priceBySku.get(sku.erp_sku_id)).success;
+    if (readable) skus.push(keepKnownText(sku, live.skus.get(sku.erp_sku_id), Boolean(columns.manufacturer_part_number)));
+    else reject(null, sku.erp_sku_id.slice(0, MAX_SKU_CHARS), "ROW_INVALID", explainIssue("ROW_INVALID", "", null));
+  }
+  const kept = new Set(skus.map((sku) => sku.erp_sku_id));
+  return {
+    skus,
+    prices: parsed.prices
+      .filter((price) => kept.has(price.erp_sku_id))
+      .map((price) => keepKnownMargin(price, live.prices.get(priceKey(price)), costInFile.has(price.erp_sku_id))),
+    stock: parsed.stock.filter((row) => kept.has(row.erp_sku_id)),
+    errors,
+    warnings: warnings.filter((issue) => !issue.erp_sku_id || !rejected.has(issue.erp_sku_id)),
+  };
+}
+
+/** The parser drops commas, so "12,50" would silently become 1250. */
+function hasAmbiguousComma(raw: string): boolean {
+  const digits = raw.replace(/[^\d.,]/g, "");
+  return digits.includes(",") && !/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(digits);
+}
+
+function currencyWrittenIn(raw: string): "MXN" | "USD" | null {
+  if (/USD|DLLS|DLS|US\$/i.test(raw)) return "USD";
+  return /MXN|M\.?N\.?/i.test(raw) ? "MXN" : null;
+}
+
+/** The parser fills absent columns with placeholders. They must not erase saved data. */
+function keepKnownText(
+  sku: CanonicalSkuRecord,
+  previous: CanonicalSkuRecord | undefined,
+  hasPartNumber: boolean,
+): CanonicalSkuRecord {
+  if (!previous) return sku;
+  return {
+    ...sku,
+    brand_raw: sku.brand_raw === "SIN MARCA" ? previous.brand_raw : sku.brand_raw,
+    category_raw: sku.category_raw === "SIN CATEGORIA" ? previous.category_raw : sku.category_raw,
+    sat_clave_prod_serv:
+      sku.sat_clave_prod_serv === "00000000" ? previous.sat_clave_prod_serv : sku.sat_clave_prod_serv,
+    manufacturer_part_number: hasPartNumber ? sku.manufacturer_part_number : previous.manufacturer_part_number,
+  };
+}
+
+/** A file without cost must not reset cost and margin floor to zero. */
+function keepKnownMargin(
+  price: CanonicalPriceRecord,
+  previous: CanonicalPriceRecord | undefined,
+  hasCost: boolean,
+): CanonicalPriceRecord {
+  if (!previous) return price;
+  return {
+    ...price,
+    unit_cost: hasCost || previous.currency !== price.currency ? price.unit_cost : previous.unit_cost,
+    min_margin_pct: price.min_margin_pct || previous.min_margin_pct,
+  };
+}
+
+function noticesFor(mapping: CatalogMapping): string[] {
+  const notices: string[] = [];
+  if (!mapping.columns.unit_cost) {
+    notices.push(
+      "No elegiste columna de costo. En los productos sin costo no podemos avisarte si vendes por debajo de tu margen.",
+    );
+  }
+  if (!mapping.columns.price_updated_at) {
+    notices.push(
+      "No elegiste columna de fecha del precio. Usaremos la fecha de hoy en los precios nuevos o que cambiaron.",
+    );
+  }
+  return notices;
+}
+
+function priceKey(price: { erp_sku_id: string; price_list_code: string }): string {
+  return `${price.erp_sku_id}::${price.price_list_code}`;
+}
+
+/** Runs the canonical ingest on a private service, so a rejected commit leaves nothing behind. */
+function ingest(
+  distributorId: string,
+  liveBefore: LiveCatalog,
+  rows: CheckedRows,
+  source: { erp_type: string; filename: string; preset: string },
+) {
+  const service = new IngestService();
+  const token = `web-catalog-${distributorId}`;
+  service.registerToken({ token, distributor_id: distributorId, scopes: ["ingest"] });
+  const principal = service.authenticate(`Bearer ${token}`);
+  service.hydrateLiveCatalog(principal, liveBefore);
+  const run = service.openRun(principal, {
+    tier: 1,
+    erp_type: source.erp_type,
+    sync_mode: "DELTA",
+    entity_types: ["SKU", "PRICE", "STOCK"],
+    source_metadata: { filename: source.filename, preset: source.preset, read_only: true },
+  });
+  for (const [entity_type, records] of [
+    ["SKU", rows.skus],
+    ["PRICE", rows.prices],
+    ["STOCK", rows.stock],
+  ] as const) {
+    if (records.length === 0) continue;
+    const receipt = service.stageChunk(principal, {
+      sync_run_id: run.id,
+      chunk_seq: 1,
+      entity_type,
+      idempotency_key: `${run.id}:${entity_type}:1`,
+      records,
+    });
+    if (receipt.rejected > 0) {
+      throw new ApiError(422, "CATALOG_INVALID", "Algunas filas tienen datos que no pudimos leer. No se importó nada.");
+    }
+  }
+  return { run: service.commit(principal, run.id).run, live: service.liveCatalog(principal) };
+}
+
+function assertPriceDatesKept(
+  incoming: CanonicalPriceRecord[],
+  liveBefore: LiveCatalog,
+  saved: Map<string, CanonicalPriceRecord>,
+): void {
+  for (const price of incoming) {
+    const previous = liveBefore.prices.get(priceKey(price));
+    const sameValue =
+      previous &&
+      D(previous.list_price).eq(price.list_price) &&
+      D(previous.unit_cost).eq(price.unit_cost) &&
+      previous.currency === price.currency;
+    const expected = sameValue ? previous.price_updated_at : price.price_updated_at;
+    if (saved.get(priceKey(price))?.price_updated_at !== expected) {
+      throw new ApiError(500, "PRICE_TTL_CORRUPT", "No pudimos conservar la fecha de los precios. No se importó nada.");
+    }
+  }
+}
+
+async function liveCatalogFor(tenant: TenantContext): Promise<LiveBefore> {
+  // Read first: if another import lands in between, the commit sees an old revision and fails.
+  const overlay = await refreshCatalogOverlay(tenant.distributor_id);
   const live: LiveCatalog = {
     skus: new Map(),
     prices: new Map(),
@@ -354,141 +507,27 @@ async function liveCatalogFromSandbox(tenant: TenantContext): Promise<LiveCatalo
     customers: new Map(),
     stock_by_branch: new Map(),
   };
-  if (tenant.distributor_id === SANDBOX_DISTRIBUTOR_ID) {
-    for (const sku of catalog.skus) live.skus.set(sku.erp_sku_id, sku);
-    for (const price of catalog.prices) {
-      live.prices.set(`${price.erp_sku_id}::${price.price_list_code}`, {
+  const add = (
+    skus: Iterable<CanonicalSkuRecord>,
+    prices: Iterable<CanonicalPriceRecord>,
+    stock: Iterable<CanonicalStockRecord[]>,
+  ) => {
+    for (const sku of skus) live.skus.set(sku.erp_sku_id, sku);
+    for (const price of prices) {
+      live.prices.set(priceKey(price), {
         ...price,
         last_price_value_changed_at: price.price_updated_at,
         synced_at: price.price_updated_at,
       });
     }
-    for (const row of catalog.stock) live.stock.set(`${row.erp_sku_id}::${row.branch_code}`, row);
+    for (const rows of stock) for (const row of rows) live.stock.set(`${row.erp_sku_id}::${row.branch_code}`, row);
+  };
+  if (tenant.distributor_id === SANDBOX_DISTRIBUTOR_ID) {
+    const catalog = await loadSandboxCatalog();
+    add(catalog.skus, catalog.prices, catalog.stockBySku.values());
   }
-  const overlay = getCatalogOverlay(tenant.distributor_id);
-  for (const sku of overlay.skus.values()) live.skus.set(sku.erp_sku_id, sku);
-  for (const price of overlay.prices.values()) {
-    live.prices.set(`${price.erp_sku_id}::${price.price_list_code}`, {
-      ...price,
-      last_price_value_changed_at: price.price_updated_at,
-      synced_at: price.price_updated_at,
-    });
-  }
-  for (const rows of overlay.stock.values()) {
-    for (const row of rows) live.stock.set(`${row.erp_sku_id}::${row.branch_code}`, row);
-  }
-  return live;
-}
-
-function isZipMagic(bytes: Buffer): boolean {
-  return bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
-}
-
-function ingestFor(distributorId: string): IngestService {
-  let service = ingestByTenant.get(distributorId);
-  if (!service) {
-    service = new IngestService();
-    service.registerToken({
-      token: tokenFor(distributorId),
-      distributor_id: distributorId,
-      scopes: ["ingest"],
-    });
-    ingestByTenant.set(distributorId, service);
-  }
-  return service;
-}
-
-function tokenFor(distributorId: string): string {
-  return `${INGEST_TOKEN_PREFIX}${distributorId}`;
-}
-
-function detectPreset(filename: string, headers: string[]): string {
-  const upper = headers.map((h) => h.trim().toUpperCase());
-  if (filename.toLowerCase().endsWith(".txt") || upper.includes("ARTICULO_ID") || upper.includes("CLAVE_ARTICULO")) {
-    return "microsip_articulos_txt";
-  }
-  if (upper.includes("CCODIGOPRODUCTO") || upper.includes("CNOMBREPRODUCTO")) {
-    return "contpaqi_productos_xlsx";
-  }
-  if (upper.includes("CVE_ART") || upper.includes("UNI_MED")) {
-    return "aspel_sae_inve_xlsx";
-  }
-  return "generic_distributor_excel";
-}
-
-async function detectHeaders(bytes: Buffer, filename: string): Promise<string[]> {
-  const sniff = sniffFile(bytes);
-  if (sniff.format === "XLS") {
-    throw new ApiError(400, "VALIDATION_ERROR", "Convierte el archivo .xls a .xlsx");
-  }
-  if (sniff.format === "XLSX" || filename.toLowerCase().endsWith(".xlsx")) {
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(bytes as unknown as ArrayBuffer);
-    const sheet = wb.worksheets[0];
-    if (!sheet) return [];
-    const headers: string[] = [];
-    sheet.getRow(1).eachCell((cell) => {
-      const text = String(cell.value ?? "").trim();
-      if (text) headers.push(text);
-    });
-    return headers;
-  }
-  const text = sniff.text ?? "";
-  const delim = delimiterChar(sniff.delimiter === "FIXED_WIDTH" ? "TAB" : sniff.delimiter);
-  const lines = text.split(/\r?\n/).filter((line) => line.trim() && !/^\s*\[.+\]\s*$/.test(line));
-  const headerLine =
-    lines.find((line) => {
-      const cols = line.split(delim).map((c) => c.trim().toUpperCase());
-      return cols.includes("CLAVE") || cols.includes("ARTICULO_ID") || cols.includes("CVE_ART") || cols.includes("CCODIGOPRODUCTO") || cols.includes("DESCRIPCION") || cols.includes("NOMBRE");
-    }) ?? lines[0] ?? "";
-  return headerLine.split(delim).map((c) => c.trim()).filter(Boolean);
-}
-
-async function sampleRawRows(
-  bytes: Buffer,
-  filename: string,
-  headers: string[],
-): Promise<Array<Record<string, string>>> {
-  const sniff = sniffFile(bytes);
-  if (sniff.format === "XLSX" || filename.toLowerCase().endsWith(".xlsx")) {
-    const wb = new ExcelJS.Workbook();
-    await wb.xlsx.load(bytes as unknown as ArrayBuffer);
-    const sheet = wb.worksheets[0];
-    if (!sheet) return [];
-    const rows: Array<Record<string, string>> = [];
-    sheet.eachRow((row, rowNumber) => {
-      if (rowNumber === 1 || rows.length >= 5) return;
-      const rec: Record<string, string> = {};
-      headers.forEach((header, idx) => {
-        rec[header] = String(row.getCell(idx + 1).value ?? "");
-      });
-      rows.push(rec);
-    });
-    return rows;
-  }
-  const text = sniff.text ?? "";
-  const delim = delimiterChar(sniff.delimiter === "FIXED_WIDTH" ? "TAB" : sniff.delimiter);
-  const lines = text.split(/\r?\n/).filter((line) => line.trim());
-  const headerIdx = lines.findIndex((line) => headers.every((h) => line.includes(h)) || line.split(delim).length >= 3);
-  const body = lines.slice(Math.max(headerIdx, 0) + 1, Math.max(headerIdx, 0) + 6);
-  return body.map((line) => {
-    const cells = line.split(delim);
-    const rec: Record<string, string> = {};
-    headers.forEach((header, idx) => {
-      rec[header] = (cells[idx] ?? "").trim();
-    });
-    return rec;
-  });
-}
-
-function mapColumns(profile: ColumnMappingProfileConfig, headers: string[]): CatalogColumnMapping[] {
-  const headerSet = new Set(headers.map((h) => h.trim().toUpperCase()));
-  return COLUMN_LABELS.map(({ canonical, label }) => {
-    const source = profile.column_map[canonical]?.source;
-    const sourceName = source === undefined ? null : String(source);
-    const detected = sourceName ? headerSet.has(sourceName.toUpperCase()) : false;
-    return { canonical, label, source: sourceName, detected };
-  });
+  add(overlay.skus.values(), overlay.prices.values(), overlay.stock.values());
+  return { overlay, live };
 }
 
 function safeCatalogName(name: string): string {
@@ -496,13 +535,4 @@ function safeCatalogName(name: string): string {
   const cleaned = base.replace(/[^\w.\- ()[\]]+/g, "_").slice(0, 120);
   if (!cleaned) throw new ApiError(400, "VALIDATION_ERROR", "Nombre de archivo inválido");
   return cleaned;
-}
-
-function simplifyIssue(issue: { row_number: number; column: string; error_code: string; message: string }) {
-  return {
-    row_number: issue.row_number,
-    column: issue.column,
-    error_code: issue.error_code,
-    message: issue.message,
-  };
 }
