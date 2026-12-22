@@ -4,8 +4,8 @@ import {
   oldestCopperAgeHours,
   seriesMountCue,
   workbenchEnterAction,
-} from "../src/components/rfq/workbench-utils";
-import type { WorkspaceQuoteLine } from "../src/lib/types";
+} from "../../../src/components/rfq/workbench-utils";
+import type { WorkspaceQuoteLine } from "../../../src/lib/types";
 
 function line(partial: Partial<WorkspaceQuoteLine>): WorkspaceQuoteLine {
   return {

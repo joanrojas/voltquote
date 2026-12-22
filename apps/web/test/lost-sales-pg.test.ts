@@ -4,10 +4,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { approveQuote, createRfq, getWorkspace, patchQuoteLine } from "../src/lib/quote-service";
-import { getLostSalesSummary, markQuoteSent, recordLostSale, snapshotPesosToCentavos } from "../src/lib/lost-sales";
-import { cloneStore, commitLostSaleStore, getStore, hydrateStore, resetStore } from "../src/lib/store";
-import { TENANT_B_ID } from "../src/lib/types";
+import { approveQuote, createRfq, getWorkspace, patchQuoteLine } from "../../../src/lib/quote-service";
+import { getLostSalesSummary, markQuoteSent, recordLostSale, snapshotPesosToCentavos } from "../../../src/lib/lost-sales";
+import { cloneStore, commitLostSaleStore, getStore, hydrateStore, resetStore } from "../../../src/lib/store";
+import { TENANT_B_ID } from "../../../src/lib/types";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
 
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "packages", "schema", "migrations");

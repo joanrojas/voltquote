@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { GET as getHealth } from "../../app/api/health/route";
-import { GET as getRfqs } from "../../app/api/rfqs/route";
-import { GET as getCustomers } from "../../app/api/customers/route";
+import { GET as getHealth } from "../../../app/api/health/route";
+import { GET as getRfqs } from "../../../app/api/rfqs/route";
+import { GET as getCustomers } from "../../../app/api/customers/route";
 import nextConfig from "../../next.config";
-import { resetPostgresPool } from "../src/lib/store";
-import { isHostedViewerProtectedApiPath, isPublicHealthPath } from "../src/lib/viewer-identity";
+import { resetPostgresPool } from "../../../src/lib/store";
+import { isHostedViewerProtectedApiPath, isPublicHealthPath } from "../../../src/lib/viewer-identity";
 
 const ORIGINAL_ENV = {
   VERCEL: process.env.VERCEL,

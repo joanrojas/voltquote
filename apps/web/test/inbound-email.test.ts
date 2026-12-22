@@ -1,19 +1,19 @@
 import { createHmac } from "node:crypto";
 import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { POST as emailPost } from "../../app/api/webhooks/email/inbound/route";
+import { POST as emailPost } from "../../../app/api/webhooks/email/inbound/route";
 import {
   handleResendReceivedEmail,
   normalizeInboundEmailRfq,
   stripQuotedEmailReply,
-} from "../src/lib/inbound/email-intake";
+} from "../../../src/lib/inbound/email-intake";
 import {
   HttpResendReceivingClient,
   readResponseBytesWithinCap,
   resetResendReceivingClient,
   setResendReceivingClient,
-} from "../src/lib/inbound/resend-client";
-import { MAX_UPLOAD_BYTES } from "../src/lib/upload-limits";
+} from "../../../src/lib/inbound/resend-client";
+import { MAX_UPLOAD_BYTES } from "../../../src/lib/upload-limits";
 import { resetAll } from "./helpers";
 
 const RESEND_SECRET_BYTES = Buffer.from("resend-test-secret-bytes");

@@ -1,16 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { GET as getSession } from "../../app/api/session/route";
-import { DELETE as deleteDemo, POST as postDemo } from "../../app/api/auth/demo/route";
-import { GET as getRfqs } from "../../app/api/rfqs/route";
+import { GET as getSession } from "../../../app/api/session/route";
+import { DELETE as deleteDemo, POST as postDemo } from "../../../app/api/auth/demo/route";
+import { GET as getRfqs } from "../../../app/api/rfqs/route";
 import {
   DEMO_LOGIN_MAX_FAILURES,
   DEMO_SESSION_COOKIE,
   resetDemoLoginRateLimit,
   signDemoSession,
   verifyDemoSessionCookie,
-} from "../src/lib/demo-session";
-import { json, withTenant } from "../src/lib/http";
-import { SANDBOX_REP_ID } from "../src/lib/types";
+} from "../../../src/lib/demo-session";
+import { json, withTenant } from "../../../src/lib/http";
+import { SANDBOX_REP_ID } from "../../../src/lib/types";
 
 const ACCESS_CODE = "hosted-test-access-code";
 const SESSION_SECRET = "hosted-test-session-secret";

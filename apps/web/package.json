@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "cd ../.. && next dev --port 3000",
+    "dev": "cd ../.. && next dev",
     "build": "cd ../.. && next build",
-    "start": "cd ../.. && next start --hostname 0.0.0.0 --port ${PORT:-3000}",
+    "start": "cd ../.. && next start --hostname 0.0.0.0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:fast": "vitest run --exclude test/lost-sales-pg.test.ts --exclude test/workspace-seed-pg.test.ts --exclude test/em-03-email-threading-pg.test.ts",

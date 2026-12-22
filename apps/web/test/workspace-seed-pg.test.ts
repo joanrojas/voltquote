@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { ensureSeededInbox, listRfqs } from "../src/lib/quote-service";
+import { ensureSeededInbox, listRfqs } from "../../../src/lib/quote-service";
 import {
   cloneStore,
   getStore,
@@ -12,7 +12,7 @@ import {
   persistStore,
   resetPostgresPool,
   resetStore,
-} from "../src/lib/store";
+} from "../../../src/lib/store";
 import { resetAll, sandboxTenant } from "./helpers";
 
 const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "packages", "schema", "migrations");

@@ -1,23 +1,23 @@
 import { readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { beforeEach, describe, expect, it } from "vitest";
-import { createRfq, getAuditTrail, getWorkspace, patchQuoteLine } from "../src/lib/quote-service";
-import { ApiError } from "../src/lib/errors";
-import { toErrorResponse } from "../src/lib/http";
+import { createRfq, getAuditTrail, getWorkspace, patchQuoteLine } from "../../../src/lib/quote-service";
+import { ApiError } from "../../../src/lib/errors";
+import { toErrorResponse } from "../../../src/lib/http";
 import {
   PIN_MAX_FAILURES,
   pinAttemptKey,
   resetPinRateLimit,
-} from "../src/lib/pin-rate-limit";
-import { resolveTenant } from "../src/lib/tenant";
+} from "../../../src/lib/pin-rate-limit";
+import { resolveTenant } from "../../../src/lib/tenant";
 import {
   MAX_STORED_SANDBOX_RFQS,
   MAX_UPLOAD_BYTES,
   readRequestBytesWithinCap,
-} from "../src/lib/upload-limits";
-import { SANDBOX_REP_ID } from "../src/lib/types";
-import { actorFromIdentity, LOCAL_DEV_DISPLAY_NAME, resolveViewerActor } from "../src/lib/viewer-identity";
-import { boundStoredQuotes, getStore } from "../src/lib/store";
+} from "../../../src/lib/upload-limits";
+import { SANDBOX_REP_ID } from "../../../src/lib/types";
+import { actorFromIdentity, LOCAL_DEV_DISPLAY_NAME, resolveViewerActor } from "../../../src/lib/viewer-identity";
+import { boundStoredQuotes, getStore } from "../../../src/lib/store";
 import { resetAll, sandboxTenant } from "./helpers";
 
 const TEST_SUPERVISOR_PIN = `pin-${crypto.randomUUID()}`;

@@ -1,8 +1,8 @@
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { POST as emailPost } from "../../app/api/webhooks/email/inbound/route";
-import { ApiError, errorEnvelope } from "../src/lib/errors";
+import { POST as emailPost } from "../../../app/api/webhooks/email/inbound/route";
+import { ApiError, errorEnvelope } from "../../../src/lib/errors";
 import {
   DEMO_RESEND_CATCH_ALL_ALIAS,
   DEMO_RESEND_RECEIVING_DOMAIN,
@@ -16,10 +16,10 @@ import {
   setChannelRouteTable,
   setKnownChannelRouteTenants,
   type ChannelRouteRecord,
-} from "../src/lib/inbound/channel-routes";
-import { lookupInboundMessage } from "../src/lib/inbound/idempotency";
-import { resetResendReceivingClient } from "../src/lib/inbound/resend-client";
-import { TENANT_B_ID } from "../src/lib/types";
+} from "../../../src/lib/inbound/channel-routes";
+import { lookupInboundMessage } from "../../../src/lib/inbound/idempotency";
+import { resetResendReceivingClient } from "../../../src/lib/inbound/resend-client";
+import { TENANT_B_ID } from "../../../src/lib/types";
 import { resetAll } from "./helpers";
 
 const CUSTOM_DOMAIN_ALIAS = "cotizaciones@voltquote.mx";

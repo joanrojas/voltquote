@@ -5,10 +5,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { POST as emailPost } from "../../app/api/webhooks/email/inbound/route";
-import { recordInboundMessage } from "../src/lib/inbound/idempotency";
-import { getStore, hydrateStore, resetPostgresPool, resetStore } from "../src/lib/store";
-import { TENANT_B_ID } from "../src/lib/types";
+import { POST as emailPost } from "../../../app/api/webhooks/email/inbound/route";
+import { recordInboundMessage } from "../../../src/lib/inbound/idempotency";
+import { getStore, hydrateStore, resetPostgresPool, resetStore } from "../../../src/lib/store";
+import { TENANT_B_ID } from "../../../src/lib/types";
 import { resetAll } from "./helpers";
 
 const POSTMARK_SECRET = "postmark-em03-pg-secret";

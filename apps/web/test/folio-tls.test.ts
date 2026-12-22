@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatQuoteFolio, mexicoCityYear, nextFolio, sslConfigForUrl } from "../src/lib/store";
+import { formatQuoteFolio, mexicoCityYear, nextFolio, sslConfigForUrl } from "../../../src/lib/store";
 import { resetAll } from "./helpers";
 
 describe("dynamic quote folio year and Postgres TLS", () => {

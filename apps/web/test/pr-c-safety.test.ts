@@ -7,14 +7,14 @@ import {
   getWorkspace,
   patchQuoteLine,
   searchCatalog,
-} from "../src/lib/quote-service";
-import { NOM_EQUIVALENT_DISCLAIMER } from "../src/lib/approval-gates";
-import { ApiError } from "../src/lib/errors";
-import { pinAttemptKey, pinFailureCount, resetPinRateLimit } from "../src/lib/pin-rate-limit";
-import { recommendedValidUntil } from "../src/lib/pricing-bridge";
-import { partitionExceptionReview } from "../src/lib/exception-review";
+} from "../../../src/lib/quote-service";
+import { NOM_EQUIVALENT_DISCLAIMER } from "../../../src/lib/approval-gates";
+import { ApiError } from "../../../src/lib/errors";
+import { pinAttemptKey, pinFailureCount, resetPinRateLimit } from "../../../src/lib/pin-rate-limit";
+import { recommendedValidUntil } from "../../../src/lib/pricing-bridge";
+import { partitionExceptionReview } from "../../../src/lib/exception-review";
 import { inflateSync } from "node:zlib";
-import { renderApprovedQuotePdf } from "../src/lib/pdf/render-quote-pdf";
+import { renderApprovedQuotePdf } from "../../../src/lib/pdf/render-quote-pdf";
 
 function inflatedPdfText(buffer: Buffer): string {
   const raw = buffer.toString("latin1");
@@ -361,7 +361,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
       }
     }
     const ready = await getWorkspace(tenant, created.rfq.id);
-    const { approveQuote } = await import("../src/lib/quote-service");
+    const { approveQuote } = await import("../../../src/lib/quote-service");
     const approved = await approveQuote(tenant, created.rfq.id, ready.quote.version, "idem-clock-approve");
     const pdf = await renderApprovedQuotePdf(tenant, created.rfq.id, "idem-clock-pdf");
     expect(pdf.buffer.subarray(0, 4).toString()).toBe("%PDF");

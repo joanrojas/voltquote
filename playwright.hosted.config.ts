@@ -1,4 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 process.env.VOLTQUOTE_HOSTED_E2E = "1";
 process.env.VERCEL = process.env.VERCEL?.trim() || "1";
@@ -11,6 +14,20 @@ const e2ePin = process.env.VOLTQUOTE_SUPERVISOR_PIN?.trim() || `hosted-e2e-${Dat
 
 process.env.VOLTQUOTE_DEMO_ACCESS_CODE = accessCode;
 process.env.VOLTQUOTE_SESSION_SECRET = sessionSecret;
+
+// The runner creates one store folder; workers inherit it through the environment.
+if (!process.env.VOLTQUOTE_HOSTED_E2E_STORE_DIR) {
+  const dir = mkdtempSync(join(tmpdir(), "voltquote-e2e-"));
+  process.env.VOLTQUOTE_HOSTED_E2E_STORE_DIR = dir;
+  process.on("exit", () => {
+    try {
+      rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // Windows can still hold a file while the server shuts down.
+    }
+  });
+}
+const storeDir = process.env.VOLTQUOTE_HOSTED_E2E_STORE_DIR;
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -31,11 +48,10 @@ export default defineConfig({
   webServer: process.env.VOLTQUOTE_HOSTED_E2E_URL
     ? undefined
     : {
-        command:
-          "rm -rf /tmp/voltquote-hosted-e2e-store && mkdir -p /tmp/voltquote-hosted-e2e-store && npm run seed && npm run build && npm start",
+        command: "npm run seed && npm run build && npm start",
         url: baseURL,
-        reuseExistingServer: !process.env.CI,
-        timeout: 240_000,
+        reuseExistingServer: false,
+        timeout: 420_000,
         env: {
           ...process.env,
           PORT: port,
@@ -45,7 +61,7 @@ export default defineConfig({
           VOLTQUOTE_SESSION_SECRET: sessionSecret,
           VOLTQUOTE_SUPERVISOR_PIN: e2ePin,
           VOLTQUOTE_STORE: "file",
-          VOLTQUOTE_STORE_DIR: "/tmp/voltquote-hosted-e2e-store",
+          VOLTQUOTE_STORE_DIR: storeDir,
         },
       },
 });

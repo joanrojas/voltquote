@@ -1,14 +1,14 @@
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { resetCatalogImportRuntime } from "../src/lib/catalog-import";
-import { resetCatalogOverlay } from "../src/lib/catalog-overlay";
-import { resetWhatsAppExtractors } from "../src/lib/inbound/whatsapp-parser";
-import { resetPinRateLimit } from "../src/lib/pin-rate-limit";
-import { invalidateMergedCatalog, loadSandboxCatalog } from "../src/lib/sandbox-data";
-import { resetPostgresPool, resetStore } from "../src/lib/store";
-import { resetSandboxCatalogCache } from "../src/lib/sandbox-data";
-import { publicActor } from "../src/lib/tenant";
-import { SANDBOX_REP_ID, TENANT_B_ID, type AppUser } from "../src/lib/types";
-import type { TenantContext } from "../src/lib/tenant";
+import { resetCatalogImportRuntime } from "../../../src/lib/catalog-import";
+import { resetCatalogOverlay } from "../../../src/lib/catalog-overlay";
+import { resetWhatsAppExtractors } from "../../../src/lib/inbound/whatsapp-parser";
+import { resetPinRateLimit } from "../../../src/lib/pin-rate-limit";
+import { invalidateMergedCatalog, loadSandboxCatalog } from "../../../src/lib/sandbox-data";
+import { resetPostgresPool, resetStore } from "../../../src/lib/store";
+import { resetSandboxCatalogCache } from "../../../src/lib/sandbox-data";
+import { publicActor } from "../../../src/lib/tenant";
+import { SANDBOX_REP_ID, TENANT_B_ID, type AppUser } from "../../../src/lib/types";
+import type { TenantContext } from "../../../src/lib/tenant";
 
 export async function sandboxTenant(): Promise<TenantContext> {
   const catalog = await loadSandboxCatalog();

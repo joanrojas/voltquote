@@ -4,21 +4,21 @@ import ExcelJS from "exceljs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { priceLine } from "@voltquote/pricing";
-import { POST as emailPost } from "../../app/api/webhooks/email/inbound/route";
-import { GET as whatsappGet, POST as whatsappPost } from "../../app/api/webhooks/whatsapp/route";
-import { parseInboundEmailPayload, extractInboundBom } from "../src/lib/inbound/email-parser";
-import { extractPdfTextLayer, inspectZipArchive } from "../src/lib/inbound/limits";
-import { resolveInboundDistributor } from "../src/lib/inbound/idempotency";
+import { POST as emailPost } from "../../../app/api/webhooks/email/inbound/route";
+import { GET as whatsappGet, POST as whatsappPost } from "../../../app/api/webhooks/whatsapp/route";
+import { parseInboundEmailPayload, extractInboundBom } from "../../../src/lib/inbound/email-parser";
+import { extractPdfTextLayer, inspectZipArchive } from "../../../src/lib/inbound/limits";
+import { resolveInboundDistributor } from "../../../src/lib/inbound/idempotency";
 import {
   GraphMediaFetcher,
   assertAllowedMetaMediaUrl,
   setWhatsAppExtractors,
-} from "../src/lib/inbound/whatsapp-parser";
-import { getWorkspace, listRfqs } from "../src/lib/quote-service";
-import { loadSandboxCatalog } from "../src/lib/sandbox-data";
-import { sandboxNow } from "../src/lib/pricing-bridge";
-import { MAX_UPLOAD_BYTES } from "../src/lib/upload-limits";
-import { TENANT_B_ID } from "../src/lib/types";
+} from "../../../src/lib/inbound/whatsapp-parser";
+import { getWorkspace, listRfqs } from "../../../src/lib/quote-service";
+import { loadSandboxCatalog } from "../../../src/lib/sandbox-data";
+import { sandboxNow } from "../../../src/lib/pricing-bridge";
+import { MAX_UPLOAD_BYTES } from "../../../src/lib/upload-limits";
+import { TENANT_B_ID } from "../../../src/lib/types";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
 
 const POSTMARK_SECRET = "postmark-test-secret";

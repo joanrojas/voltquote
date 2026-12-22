@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import CustomersPage from "../../app/clientes/page";
-import CustomerDetailPage from "../../app/clientes/[id]/page";
-import PerdidasPage from "../../app/perdidas/page";
+import CustomersPage from "../../../app/clientes/page";
+import CustomerDetailPage from "../../../app/clientes/[id]/page";
+import PerdidasPage from "../../../app/perdidas/page";
 
 vi.mock("next/headers", () => ({
   headers: async () => new Headers(),

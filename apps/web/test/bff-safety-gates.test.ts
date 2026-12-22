@@ -8,19 +8,19 @@ import {
   patchQuoteLine,
   repriceQuote,
   searchCatalog,
-} from "../src/lib/quote-service";
-import { markQuoteSent } from "../src/lib/lost-sales";
-import { effectiveTrafficLight } from "../src/lib/exception-review";
+} from "../../../src/lib/quote-service";
+import { markQuoteSent } from "../../../src/lib/lost-sales";
+import { effectiveTrafficLight } from "../../../src/lib/exception-review";
 import {
   clientIpFromHeaders,
   pinAttemptKey,
   pinFailureCount,
   PIN_MAX_FAILURES,
   resetPinRateLimit,
-} from "../src/lib/pin-rate-limit";
+} from "../../../src/lib/pin-rate-limit";
 import { PATCH as patchLineRoute } from "../../../app/api/rfqs/[id]/lines/[lineId]/route";
-import { loadSandboxCatalog } from "../src/lib/sandbox-data";
-import { getStore, persistStore } from "../src/lib/store";
+import { loadSandboxCatalog } from "../../../src/lib/sandbox-data";
+import { getStore, persistStore } from "../../../src/lib/store";
 import { resetAll, sandboxTenant } from "./helpers";
 
 const TEST_SUPERVISOR_PIN = `pin-${crypto.randomUUID()}`;

@@ -5,7 +5,7 @@ import {
   formatMxnFromCentavos,
   importeConLetra,
   pesosToCentavos,
-} from "../src/lib/money";
+} from "../../../src/lib/money";
 
 describe("display helpers", () => {
   it("formats Mexican importe con letra from server totals", () => {

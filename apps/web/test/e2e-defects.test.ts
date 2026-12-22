@@ -8,12 +8,12 @@ import {
   listRfqs,
   patchQuoteLine,
   searchCatalog,
-} from "../src/lib/quote-service";
-import { renderApprovedQuotePdf } from "../src/lib/pdf/render-quote-pdf";
-import { goldenRfqId } from "../src/lib/ids";
-import { getStore, hydrateStore, resetStore } from "../src/lib/store";
+} from "../../../src/lib/quote-service";
+import { renderApprovedQuotePdf } from "../../../src/lib/pdf/render-quote-pdf";
+import { goldenRfqId } from "../../../src/lib/ids";
+import { getStore, hydrateStore, resetStore } from "../../../src/lib/store";
 import { resetAll, sandboxTenant } from "./helpers";
-import { ApiError } from "../src/lib/errors";
+import { ApiError } from "../../../src/lib/errors";
 
 async function clearReadyLines(
   tenant: Awaited<ReturnType<typeof sandboxTenant>>,

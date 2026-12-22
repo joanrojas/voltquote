@@ -3,7 +3,7 @@ dist/
 coverage/
 *.tsbuildinfo
 .DS_Store
-data/sandbox/
+**/data/sandbox/
 .env
 .env.*
 !.env.example

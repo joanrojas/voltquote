@@ -2,18 +2,18 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { POST as lostRoute } from "../../../app/api/rfqs/[id]/lost/route";
 import { POST as sendRoute } from "../../../app/api/rfqs/[id]/send/route";
 import { GET as summaryRoute } from "../../../app/api/lost-sales/summary/route";
-import { createCustomer } from "../src/lib/customer-service";
-import { approveQuote, createRfq, getWorkspace, patchQuoteLine } from "../src/lib/quote-service";
-import { markQuoteWon } from "../src/lib/erp-order-export";
+import { createCustomer } from "../../../src/lib/customer-service";
+import { approveQuote, createRfq, getWorkspace, patchQuoteLine } from "../../../src/lib/quote-service";
+import { markQuoteWon } from "../../../src/lib/erp-order-export";
 import {
   aggregateLostSales,
   getLostSalesSummary,
   markQuoteSent,
   recordLostSale,
   snapshotPesosToCentavos,
-} from "../src/lib/lost-sales";
-import { getStore } from "../src/lib/store";
-import { TENANT_B_ID } from "../src/lib/types";
+} from "../../../src/lib/lost-sales";
+import { getStore } from "../../../src/lib/store";
+import { TENANT_B_ID } from "../../../src/lib/types";
 import type { LostSaleEvent } from "@voltquote/schema";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
 

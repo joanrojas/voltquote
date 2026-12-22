@@ -1,10 +1,10 @@
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { POST as emailPost } from "../../app/api/webhooks/email/inbound/route";
-import { resetResendReceivingClient, setResendReceivingClient } from "../src/lib/inbound/resend-client";
-import { lookupInboundByMessageId, lookupInboundMessage } from "../src/lib/inbound/idempotency";
-import { getWorkspace, listRfqs } from "../src/lib/quote-service";
+import { POST as emailPost } from "../../../app/api/webhooks/email/inbound/route";
+import { resetResendReceivingClient, setResendReceivingClient } from "../../../src/lib/inbound/resend-client";
+import { lookupInboundByMessageId, lookupInboundMessage } from "../../../src/lib/inbound/idempotency";
+import { getWorkspace, listRfqs } from "../../../src/lib/quote-service";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
 
 const POSTMARK_SECRET = "postmark-em03-secret";

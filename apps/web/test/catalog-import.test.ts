@@ -9,11 +9,11 @@ import {
   commitCatalogUpload,
   livePriceSnapshot,
   previewCatalogUpload,
-} from "../src/lib/catalog-import";
-import { createRfq, getAuditTrail, searchCatalog } from "../src/lib/quote-service";
-import { loadSandboxCatalog } from "../src/lib/sandbox-data";
-import { MAX_CATALOG_UPLOAD_BYTES, withTempDir } from "../src/lib/upload-cap";
-import { TENANT_B_ID } from "../src/lib/types";
+} from "../../../src/lib/catalog-import";
+import { createRfq, getAuditTrail, searchCatalog } from "../../../src/lib/quote-service";
+import { loadSandboxCatalog } from "../../../src/lib/sandbox-data";
+import { MAX_CATALOG_UPLOAD_BYTES, withTempDir } from "../../../src/lib/upload-cap";
+import { TENANT_B_ID } from "../../../src/lib/types";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
 
 const IMPORT_CSV = [

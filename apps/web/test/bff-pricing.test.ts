@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { priceLine, priceQuote } from "@voltquote/pricing";
 import { DEFAULT_FX_USD_MXN } from "@voltquote/schema";
-import { approveQuote, createRfq, getWorkspace, listRfqs, patchQuoteLine } from "../src/lib/quote-service";
-import { loadSandboxCatalog } from "../src/lib/sandbox-data";
-import { getAuditTrail } from "../src/lib/quote-service";
-import { ApiError } from "../src/lib/errors";
-import { renderApprovedQuotePdf } from "../src/lib/pdf/render-quote-pdf";
-import { sandboxNow } from "../src/lib/pricing-bridge";
-import { getStore, persistStore } from "../src/lib/store";
-import { TENANT_B_ID } from "../src/lib/types";
+import { approveQuote, createRfq, getWorkspace, listRfqs, patchQuoteLine } from "../../../src/lib/quote-service";
+import { loadSandboxCatalog } from "../../../src/lib/sandbox-data";
+import { getAuditTrail } from "../../../src/lib/quote-service";
+import { ApiError } from "../../../src/lib/errors";
+import { renderApprovedQuotePdf } from "../../../src/lib/pdf/render-quote-pdf";
+import { sandboxNow } from "../../../src/lib/pricing-bridge";
+import { getStore, persistStore } from "../../../src/lib/store";
+import { TENANT_B_ID } from "../../../src/lib/types";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
 const TEST_SUPERVISOR_PIN = `pin-${crypto.randomUUID()}`;
 

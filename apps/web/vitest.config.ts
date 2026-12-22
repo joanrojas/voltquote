@@ -1,5 +1,11 @@
 import { defineConfig } from "vitest/config";
-import { resolve } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+// One folder per run, so parallel worktrees never share test data.
+const storeDir = mkdtempSync(join(tmpdir(), "voltquote-web-test-"));
+process.on("exit", () => rmSync(storeDir, { recursive: true, force: true }));
 
 export default defineConfig({
   esbuild: {
@@ -13,12 +19,12 @@ export default defineConfig({
     fileParallelism: false,
     env: {
       VOLTQUOTE_STORE: "file",
-      VOLTQUOTE_STORE_DIR: "/tmp/voltquote-web-test-store",
+      VOLTQUOTE_STORE_DIR: storeDir,
     },
   },
   resolve: {
     alias: {
-      "@": resolve(__dirname, "src"),
+      "@": resolve(__dirname, "../../src"),
       "@cursor/identity": resolve(__dirname, "../../cursor/identity.js"),
     },
   },

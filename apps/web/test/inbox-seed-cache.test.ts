@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { createRfq, listRfqs } from "../src/lib/quote-service";
+import { createRfq, listRfqs } from "../../../src/lib/quote-service";
 import { resetAll, sandboxTenant } from "./helpers";
 
 describe("sandbox inbox seed snapshot", () => {

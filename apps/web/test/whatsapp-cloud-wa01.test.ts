@@ -2,14 +2,14 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GET as whatsappGet, POST as whatsappPost } from "../../app/api/webhooks/whatsapp/route";
+import { GET as whatsappGet, POST as whatsappPost } from "../../../app/api/webhooks/whatsapp/route";
 import {
   inspectWhatsAppCloudReadiness,
   isWhatsAppLiveSmokeEnabled,
   readinessOmitsSecretValues,
   WHATSAPP_CLOUD_ENV_KEYS,
-} from "../src/lib/inbound/whatsapp-config";
-import { MAX_UPLOAD_BYTES } from "../src/lib/upload-limits";
+} from "../../../src/lib/inbound/whatsapp-config";
+import { MAX_UPLOAD_BYTES } from "../../../src/lib/upload-limits";
 import { resetAll } from "./helpers";
 
 const WA_SECRET = "wa01-app-secret-value";

@@ -4,22 +4,22 @@ import { resolve } from "node:path";
 import { NextRequest } from "next/server";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST as emailPost } from "../../app/api/webhooks/email/inbound/route";
-import { GET as whatsappGet, POST as whatsappPost } from "../../app/api/webhooks/whatsapp/route";
-import { GET as getRfqs } from "../../app/api/rfqs/route";
-import { GET as getSession } from "../../app/api/session/route";
-import PerdidasPage from "../../app/perdidas/page";
-import { ActorIdentity } from "../src/components/actor-identity";
-import { DEMO_SESSION_COOKIE, signDemoSession } from "../src/lib/demo-session";
-import { json, withTenant } from "../src/lib/http";
+import { POST as emailPost } from "../../../app/api/webhooks/email/inbound/route";
+import { GET as whatsappGet, POST as whatsappPost } from "../../../app/api/webhooks/whatsapp/route";
+import { GET as getRfqs } from "../../../app/api/rfqs/route";
+import { GET as getSession } from "../../../app/api/session/route";
+import PerdidasPage from "../../../app/perdidas/page";
+import { ActorIdentity } from "../../../src/components/actor-identity";
+import { DEMO_SESSION_COOKIE, signDemoSession } from "../../../src/lib/demo-session";
+import { json, withTenant } from "../../../src/lib/http";
 import {
   isHostedViewerProtectedApiPath,
   isPublicWebhookIngressPath,
   resolveViewerActor,
-} from "../src/lib/viewer-identity";
+} from "../../../src/lib/viewer-identity";
 import { middleware } from "../../middleware";
 import { resetAll, sandboxTenant } from "./helpers";
-import { getWorkspace } from "../src/lib/quote-service";
+import { getWorkspace } from "../../../src/lib/quote-service";
 
 vi.mock("next/headers", () => ({
   headers: async () => new Headers(),
@@ -465,10 +465,10 @@ describe("IN-01 public signed webhook ingress on hosted Vercel", () => {
 
   it("keeps webhook route handlers free of hosted viewer auth imports", () => {
     const emailRoute = readFileSync(
-      resolve(__dirname, "../app/api/webhooks/email/inbound/route.ts"),
+      resolve(__dirname, "../../../app/api/webhooks/email/inbound/route.ts"),
       "utf8",
     );
-    const waRoute = readFileSync(resolve(__dirname, "../app/api/webhooks/whatsapp/route.ts"), "utf8");
+    const waRoute = readFileSync(resolve(__dirname, "../../../app/api/webhooks/whatsapp/route.ts"), "utf8");
     for (const source of [emailRoute, waRoute]) {
       expect(source).not.toMatch(/withTenant|requireIdentity|resolveViewerActor|resolveDemoSessionActor/);
       expect(source).toMatch(/readSignedWebhookBytes/);

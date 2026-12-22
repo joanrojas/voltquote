@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as createCustomerRoute } from "../../../app/api/customers/route";
-import { createCustomer, getCustomerDetail, listCustomers } from "../src/lib/customer-service";
-import { partitionExceptionReview } from "../src/lib/exception-review";
-import { createRfq, getWorkspace, listRfqs, patchQuoteLine } from "../src/lib/quote-service";
-import { buildWhatsAppSummary } from "../src/lib/whatsapp-summary";
+import { createCustomer, getCustomerDetail, listCustomers } from "../../../src/lib/customer-service";
+import { partitionExceptionReview } from "../../../src/lib/exception-review";
+import { createRfq, getWorkspace, listRfqs, patchQuoteLine } from "../../../src/lib/quote-service";
+import { buildWhatsAppSummary } from "../../../src/lib/whatsapp-summary";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
-import { ApiError } from "../src/lib/errors";
+import { ApiError } from "../../../src/lib/errors";
 
 describe("multi-buyer directory and parallel RFQs", () => {
   beforeEach(() => {

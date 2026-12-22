@@ -16,7 +16,7 @@ Live app: https://voltquote-hazel.vercel.app
 | `agents/windows-sync-agent` | Tier 2 Go Windows sync agent: read-only ERP views, HTTPS push. Currently a scaffold: its ERP views are not yet verified against a pilot ERP database (see its README). Run Go tests and the `windows/amd64` build when this tree changes. |
 | `app/` | Next.js App Router pages and route handlers (`app/api/**`, `app/rfqs/**`, `app/clientes/**`, `app/perdidas/**`, `app/catalog/import/**`, `app/api/webhooks/**`). SSR pages must render; they must never return HTTP 401. |
 | `src/` | Shared web libraries and UI (`src/lib/**`, `src/components/**`): tenant/viewer identity, PIN lockout, upload caps, BFF quote service, PDF, money display helpers, signed inbound email & WhatsApp Cloud API intake (`src/lib/inbound/**`), customer directory (`customer-service.ts`), lost-sale tracking (`lost-sales.ts`), ERP order export (`erp-order-export.ts`), and catalog import (`catalog-import.ts`). |
-| `apps/web` | Workspace wrapper. `apps/web/app` and `apps/web/src` symlink to the root `app/` and `src/` trees. Vitest lives in `apps/web/test/`. |
+| `apps/web` | Workspace wrapper for the root `app/` and `src/` trees (import them by relative path; do not add symlinks, which break Windows checkouts). Vitest lives in `apps/web/test/`. |
 | `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`, `ci-path-filter.mjs`, `roadmap.mjs`, `dev-board.mjs`). Prefer scripts over prose-only checks. |
 | `roadmap/` | Structured backlog source of truth (`BACKLOG.json`, `BACKLOG.schema.json`) and the offline viewer `Mapa_VoltQuote.html`. |
 | `tests/` | Playwright E2E (`tests/e2e/`), roadmap unit tests (`tests/roadmap.test.mjs`), and `tests/dev-board.test.ts`. Production-parity runs use `npm run build` + `next start`, not `next dev`. |
@@ -84,6 +84,8 @@ On Cloud Agents and T3 worktrees, run only `npm run typecheck`, `npm run test:fa
 - Only for UI or E2E changes, run one relevant Playwright spec against production mode.
 - Only for `services/ai-matching` or `packages/sandbox`, run `npm run eval`.
 - Only for `agents/windows-sync-agent`, run `go test ./...` and `GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/voltquote-sync` there.
+
+Agents run in parallel Windows worktrees, so package scripts must work in `cmd.exe` as well as `sh` (no `mkdir -p`, `cp`, `rm -rf` or `${VAR:-default}`), and tests must not share ports or fixed temp folders. `scripts/portability.test.mjs` lints this. Playwright refuses to reuse a running server; set `VOLTQUOTE_E2E_PORT` when 3000 is taken.
 
 Push a Draft PR and let GitHub Actions run the Linux matrix in parallel under `CI Gate`. Do not run or repeat the full local gate after a rebase. Leave `npm test`, standalone `next build`, full `npm run test:e2e` and checks for untouched layers to CI.
 

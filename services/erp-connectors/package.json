@@ -12,7 +12,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && mkdir -p dist/tier1/presets && cp src/tier1/presets/*.json dist/tier1/presets/",
+    "build": "tsc -p tsconfig.json && node -e \"require('node:fs').cpSync('src/tier1/presets', 'dist/tier1/presets', { recursive: true })\"",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:fast": "vitest run"

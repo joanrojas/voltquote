@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Distributor, Quote } from "@voltquote/schema";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { evaluateApprovalGates, gatesAreClear } from "../src/lib/approval-gates";
-import type { AppUser, WorkspaceQuoteLine } from "../src/lib/types";
+import { evaluateApprovalGates, gatesAreClear } from "../../../src/lib/approval-gates";
+import type { AppUser, WorkspaceQuoteLine } from "../../../src/lib/types";
 
 const distributor: Distributor = {
   id: SANDBOX_DISTRIBUTOR_ID,

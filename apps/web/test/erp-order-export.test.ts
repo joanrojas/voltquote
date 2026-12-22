@@ -1,12 +1,12 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as wonRoute } from "../../../app/api/rfqs/[id]/won/route";
 import { POST as exportRoute } from "../../../app/api/rfqs/[id]/export/erp/route";
-import { approveQuote, createRfq, getWorkspace, patchQuoteLine } from "../src/lib/quote-service";
-import { exportTrafficLight, exportWonOrder, markQuoteWon } from "../src/lib/erp-order-export";
-import { getAuditTrail } from "../src/lib/quote-service";
-import { createCustomer } from "../src/lib/customer-service";
-import { getStore, idempotencyKey, persistStore, resetStore } from "../src/lib/store";
-import { TENANT_B_ID, type StoredRfq } from "../src/lib/types";
+import { approveQuote, createRfq, getWorkspace, patchQuoteLine } from "../../../src/lib/quote-service";
+import { exportTrafficLight, exportWonOrder, markQuoteWon } from "../../../src/lib/erp-order-export";
+import { getAuditTrail } from "../../../src/lib/quote-service";
+import { createCustomer } from "../../../src/lib/customer-service";
+import { getStore, idempotencyKey, persistStore, resetStore } from "../../../src/lib/store";
+import { TENANT_B_ID, type StoredRfq } from "../../../src/lib/types";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
 
 const TEST_SUPERVISOR_PIN = `pin-${crypto.randomUUID()}`;
