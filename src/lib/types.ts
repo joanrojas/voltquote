@@ -286,6 +286,8 @@ export interface StoredRfq {
   project_name: string | null;
   golden_rfq_id: string | null;
   source_preview: SourcePreview;
+  /** When the rep marked the quote as sent. Missing on quotes sent before this field existed. */
+  sent_at?: string;
 }
 
 /** Original upload of a photo/PDF RFQ. Stored outside the workspace snapshot. */

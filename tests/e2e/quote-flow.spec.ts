@@ -217,7 +217,8 @@ test.describe("VoltQuote E2E quote flow", () => {
     expect(approved.body.whatsapp_summary).toBeTruthy();
     expect(approved.body.whatsapp_summary).toContain("Vigencia:");
     expect(approved.body.whatsapp_summary).toContain("IVA (16%):");
-    expect(approved.body.whatsapp_summary).toContain("PDF pendiente");
+    expect(approved.body.whatsapp_summary).toContain("Subtotal:");
+    expect(approved.body.whatsapp_summary).not.toContain("PDF pendiente");
 
     await page.goto(`/rfqs/${created.body.rfq.id}/preview`);
     await expect(
@@ -228,7 +229,7 @@ test.describe("VoltQuote E2E quote flow", () => {
     await expect(page.getByText(/IVA \(16%\)/).first()).toBeVisible();
     await expect(page.locator("textarea").filter({ hasText: "IVA (16%):" })).toBeVisible();
     await expect(page.locator("textarea").filter({ hasText: "Vigencia:" })).toBeVisible();
-    await expect(page.locator("textarea").filter({ hasText: "PDF pendiente" })).toBeVisible();
+    await expect(page.getByText(/VoltQuote no lo envía automáticamente/)).toBeVisible();
     await page.getByRole("button", { name: "Copiar resumen para WhatsApp" }).click();
     await expect(page.getByRole("button", { name: "Copiado" })).toBeVisible();
 

@@ -1,7 +1,7 @@
-import { resolve } from "node:path";
 import { generateSandbox } from "./generate.js";
+import { sandboxOutDir } from "./out-dir.js";
 
-const outDir = resolve(process.cwd().includes("packages/sandbox") ? "../../data/sandbox" : "data/sandbox");
+const outDir = sandboxOutDir(process.cwd());
 
 const result = await generateSandbox({ outDir });
 console.log(

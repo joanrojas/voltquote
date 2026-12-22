@@ -162,7 +162,7 @@ describe("exception-only review and WhatsApp summary", () => {
     expect(created.whatsapp_summary).toContain("Obra / Proyecto: Nave Apodaca");
     expect(created.whatsapp_summary).toContain("IVA (16%)");
     expect(created.whatsapp_summary).toContain("vigencia cobre 24–48h");
-    expect(created.whatsapp_summary).toContain("no se envía automáticamente");
+    expect(created.whatsapp_summary).not.toContain("no se envía automáticamente");
     expect(created.whatsapp_summary).toContain("BORRADOR");
     expect(created.whatsapp_summary).not.toContain("Adjuntamos PDF");
     expect(created.totals.iva_rate).toBe("0.16");

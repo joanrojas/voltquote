@@ -1,4 +1,6 @@
 import { stripAccents } from "./normalize.js";
+import { productNoun } from "./products.js";
+import { normalizeFractionQuantities, normalizeGroupedNumbers } from "./quantity.js";
 
 export const NOM_001_SEDE_SUBSTITUTE_DISCLAIMER =
   "Equivalente comercial — no garantiza NOM-001-SEDE / UVIE ni compatibilidad física de montaje.";
@@ -68,7 +70,7 @@ const SPOKEN_HUNDREDS: Record<string, number> = {
 };
 
 const NUMBER_FOLLOWERS =
-  /^(?:rollos?|rllos?|rll|carretes?|car|metros?|mts?|m|pastillas?|piezas?|pzas?|pzs|pz|tramos?|contactos?|codos?|coples?|conector(?:es)?|abrazaderas?|fusibles?|tubos?|amperes?|amps?|polos?|polo|espacios?|awg|watts?|w|centros?|gabinetes?|luminarias?|reflector(?:es)?|contactor(?:es)?|apagador(?:es)?|interruptor(?:es)?|tableros?|canaletas?|chalupas?|cajas?|breakers?|cintas?)$/i;
+  /^(?:rollos?|rllos?|rll|carretes?|car|metros?|mts?|m|pastillas?|piezas?|pzas?|pzs|pz|tramos?|contactos?|codos?|coples?|conector(?:es)?|abrazaderas?|fusibles?|tubos?|amperes?|amps?|polos?|polo|espacios?|awg|watts?|w|centros?|gabinetes?|luminarias?|reflector(?:es)?|contactor(?:es)?|apagador(?:es)?|interruptor(?:es)?|tableros?|canaletas?|chalupas?|cajas?|breakers?|cintas?|paquetes?|bolsas?)$/i;
 
 const QTY_OR_ITEM_FOLLOWER =
   /^(?:metros?|mts?|m|rollos?|rllos?|rll|carretes?|car|pzas?|pzs|pz|piezas?|pastillas?|tramos?|contactos?|codos?|coples?|conector(?:es)?|abrazaderas?|fusibles?|tubos?|luminarias?|reflector(?:es)?|gabinetes?|centros?|apagador(?:es)?|contactor(?:es)?|interruptor(?:es)?|tableros?|canaletas?|chalupas?|cajas?|breakers?|cintas?)\b/i;
@@ -77,6 +79,8 @@ const CURRENCY_PRICE_MARKER = /(?:\$|mxn|usd|pesos|c\/u|cada uno|\/\s*m\b|\/\s*p
 
 const HEADER_LINE =
   /^(?:obra|lista(?:\s+de)?\s+material(?:es)?|bom|pedido|solicitud|material(?:es)?\s+obra)\b|\bing\.?\s+[a-záéíóúñ]+|\b\d{1,2}\s*[\/\-]\s*(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)\b/i;
+
+const DATE_LIKE = /\b(?:ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)\b/;
 
 const FOOTER_LINE =
   /^(?:total|subtotal|suma|iva|firma|entregar|notas?|obs(?:ervaciones)?)\b/i;
@@ -114,6 +118,8 @@ export function looksLikeHeaderOrFooter(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return true;
   const folded = stripAccents(trimmed).toLowerCase();
+  // "Pedido: 3 transformadores" and "entregar 5 cintas" ask for material.
+  if (/(?:^|[\s:])\d+(?:[.,]\d+)?\s*[a-z]/.test(folded) && productNoun(folded) && !DATE_LIKE.test(folded)) return false;
   if (FOOTER_LINE.test(folded)) return true;
   if (HEADER_LINE.test(folded) && !/\b(?:cable|pastilla|rollo|poliducto|conduit|contacto|fusible|gabinete|luminaria|qo|thw)\b/i.test(folded)) {
     return true;
@@ -198,11 +204,11 @@ export function replaceSpokenNumbers(text: string): string {
 }
 
 export function prepareElectricalQuery(raw: string): string {
-  let text = stripPriceAnnotations(raw);
+  let text = normalizeGroupedNumbers(stripPriceAnnotations(raw));
   text = normalizeOcrArtifacts(text);
   text = text.replace(/\btres\s+cuartos\b/gi, "3/4");
   text = text.replace(/\bun\s+medio\b/gi, "1/2");
-  text = replaceSpokenNumbers(text);
+  text = normalizeFractionQuantities(replaceSpokenNumbers(text));
   text = normalizeAsrSlips(text);
   text = stripVoiceFillers(text);
   return text.replace(/\s+/g, " ").trim();

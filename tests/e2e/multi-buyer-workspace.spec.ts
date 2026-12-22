@@ -66,7 +66,7 @@ test.describe("Multi-buyer parallel RFQ workspace", () => {
     await expect(page.getByText(/RFQs:/)).toBeVisible();
   });
 
-  test("defaults to exception-only review and copies an honest WhatsApp summary", async ({ page, request }) => {
+  test("defaults to exception-only review and blocks copying a draft WhatsApp summary", async ({ page, request }) => {
     const created = await apiJson<{
       rfq: { id: string };
       quote: { version: number };
@@ -99,13 +99,16 @@ test.describe("Multi-buyer parallel RFQ workspace", () => {
       expect(await greenSku.count()).toBeGreaterThanOrEqual(before);
     }
 
-    await page.getByRole("button", { name: "Copiar para WhatsApp" }).click();
-    await expect(page.getByRole("button", { name: "Copiado" })).toBeVisible();
-    const clipboard = await page.evaluate(() => navigator.clipboard.readText());
-    expect(clipboard).toContain("Obra / Proyecto: Obra Exception E2E");
-    expect(clipboard).toContain("IVA (16%)");
-    expect(clipboard).toContain("Total:");
-    expect(clipboard).toContain("no se envía automáticamente");
-    expect(clipboard).not.toMatch(/Cloud API/i);
+    const summary = created.body.whatsapp_summary ?? "";
+    expect(summary).toContain("BORRADOR");
+    expect(summary).toContain("Obra / Proyecto: Obra Exception E2E");
+    expect(summary).toContain("IVA (16%)");
+    expect(summary).toContain("Total:");
+    expect(summary).not.toMatch(/Cloud API|VoltQuote|autom[aá]ticamente/i);
+
+    await expect(page.getByRole("button", { name: "Copiar para WhatsApp" })).toBeDisabled();
+    await page.goto(`/rfqs/${created.body.rfq.id}/preview`);
+    await expect(page.getByRole("button", { name: "Copiar resumen para WhatsApp" })).toBeDisabled();
+    await expect(page.getByText(/apruébala para poder copiar el mensaje/)).toBeVisible();
   });
 });

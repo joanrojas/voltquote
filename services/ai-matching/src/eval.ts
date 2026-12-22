@@ -23,6 +23,7 @@ import {
   type ExtractedLine,
 } from "./extract.js";
 import { HybridSkuMatcher, type MatchCandidate } from "./match.js";
+import { MESSY_PHRASES, type MessyExpectedLine } from "./messy-suite.js";
 import { hasCleanMpn, normalizeText } from "./normalize.js";
 import { prepareElectricalQuery } from "./preprocess.js";
 
@@ -89,6 +90,8 @@ export interface EvalScorecard {
   misses: MissDumpRow[];
   nom_disclaimer_failures: number;
   price_text_leaks: number;
+  /** Messy counter phrases whose lines, quantities or lights were not trustworthy. */
+  messy?: { phrases: number; failures: string[] };
   channel?: EvalChannelName;
   channels?: Partial<Record<Exclude<EvalChannelName, "combined">, EvalScorecard>>;
 }
@@ -137,6 +140,8 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
     handwritten_photo: photo,
   };
 
+  combined.messy = scoreMessyPhrases(ctx);
+
   if (options.dumpMisses) {
     console.log(formatMissDump(combined.misses));
   }
@@ -156,6 +161,61 @@ interface EvalContext {
   stock: CanonicalStockRecord[];
   customers: CanonicalCustomerRecord[];
   equivalents: BrandEquivalent[];
+}
+
+/**
+ * These Goldens expect GREEN for a line whose text states no quantity. The
+ * quoted 1 is an assumption, so the matcher must return YELLOW for a person.
+ */
+const ASSUMED_QTY_GOLDENS = new Set(["GOLD-TRAP-07:1"]);
+
+function expectedLight(rfq: GoldenRfq, gold: GoldenRfq["lines"][number]): TrafficLight {
+  return ASSUMED_QTY_GOLDENS.has(`${rfq.id}:${gold.line_number}`) ? "YELLOW" : gold.expected_traffic_light;
+}
+
+function scoreMessyPhrases(ctx: EvalContext): { phrases: number; failures: string[] } {
+  const matcher = new HybridSkuMatcher(enrichCatalog(ctx.skus), ctx.equivalents, ctx.stock);
+  const skuById = new Map(ctx.skus.map((s) => [s.erp_sku_id, s]));
+  const priceBySku = new Map(ctx.prices.map((p) => [p.erp_sku_id, p]));
+  const stockBySku = group(ctx.stock);
+  const customer = ctx.customers[0]!;
+  const failures: string[] = [];
+  for (const phrase of MESSY_PHRASES) {
+    const lines = extractWhatsAppLines(phrase.message);
+    if (lines.length !== phrase.lines.length) {
+      failures.push(`"${phrase.message}": ${lines.length} lines, expected ${phrase.lines.length}`);
+      continue;
+    }
+    lines.forEach((line, idx) => {
+      const want: MessyExpectedLine = phrase.lines[idx]!;
+      const match = matcher.match(line.raw_text, {
+        uom: line.parsed_uom,
+        qty: line.parsed_qty,
+        brand: line.parsed_brand,
+        mpn: line.parsed_mpn,
+        sku: line.parsed_sku,
+      });
+      const light = classifyBffTrafficLight({
+        extractedLine: line,
+        match,
+        gold: { requested_qty: 1, requested_uom: "PZA" },
+        skuById,
+        priceBySku,
+        stockBySku,
+        customer,
+      });
+      const description = match.top?.sku.raw_description ?? null;
+      const problems = [
+        line.parsed_qty !== want.qty ? `qty ${line.parsed_qty} != ${want.qty}` : null,
+        want.uom && line.parsed_uom !== want.uom ? `uom ${line.parsed_uom} != ${want.uom}` : null,
+        !want.lights.includes(light) ? `light ${light} not in ${want.lights.join("/")}` : null,
+        want.sku && !(description && want.sku.test(description)) ? `sku ${description} !~ ${want.sku}` : null,
+        want.sku === null && description ? `matched ${description}` : null,
+      ].filter(Boolean);
+      if (problems.length > 0) failures.push(`"${line.raw_text}": ${problems.join(", ")}`);
+    });
+  }
+  return { phrases: MESSY_PHRASES.length, failures };
 }
 
 async function scoreGoldenSuite(
@@ -211,16 +271,16 @@ async function scoreGoldenSuite(
 
     for (const gold of rfq.lines) {
       if (gold.expected_erp_sku_id) expectedSkuIds.add(gold.expected_erp_sku_id);
-      const extractedLine = aligned.get(gold.line_number) ?? null;
-      if (extractedLine) recalledLines += 1;
-      const raw = extractedLine?.raw_text ?? "";
-      const match = extractedLine
+      const rawLine = aligned.get(gold.line_number) ?? null;
+      if (rawLine) recalledLines += 1;
+      const raw = rawLine?.raw_text ?? "";
+      const match = rawLine
         ? matcher.match(raw, {
-            uom: extractedLine.parsed_uom ?? null,
-            qty: extractedLine.parsed_qty ?? null,
-            brand: extractedLine.parsed_brand ?? null,
-            mpn: extractedLine.parsed_mpn ?? null,
-            sku: extractedLine.parsed_sku ?? null,
+            uom: rawLine.parsed_uom ?? null,
+            qty: rawLine.parsed_qty ?? null,
+            brand: rawLine.parsed_brand ?? null,
+            mpn: rawLine.parsed_mpn ?? null,
+            sku: rawLine.parsed_sku ?? null,
           })
         : {
             parsed: {
@@ -237,6 +297,8 @@ async function scoreGoldenSuite(
               wants_cut_meter: false,
               mpn_guess: null,
               unsupported_breaker: false,
+              qty_unclear: false,
+              pack_unclear: false,
             },
             top: null,
             candidates: [],
@@ -245,6 +307,8 @@ async function scoreGoldenSuite(
             nom_disclaimer: null,
             substitute_disclaimer: null,
           };
+      // Like the BFF: a quantity missing from the text is quoted as the matcher's flagged 1.
+      const extractedLine = rawLine && { ...rawLine, parsed_qty: rawLine.parsed_qty ?? match.parsed.qty };
       const ranked = uniqueCandidates(match.top, match.candidates);
       const predictedIds = ranked.map((c) => c.sku.erp_sku_id);
 
@@ -435,10 +499,10 @@ async function scoreGoldenSuite(
         wrongSkuGreen += 1;
       }
       const lightHit =
-        predictedLight === gold.expected_traffic_light && (predictedLight !== "GREEN" || skuCorrect);
+        predictedLight === expectedLight(rfq, gold) && (predictedLight !== "GREEN" || skuCorrect);
       if (lightHit) {
         lightCorrect += 1;
-        lightHits[gold.expected_traffic_light].hit += 1;
+        lightHits[predictedLight].hit += 1;
       }
     }
 
@@ -582,6 +646,8 @@ export function assertEvalGates(card: EvalScorecard): string[] {
       }
       failures.push(...assertChannelGates(channelCard, name).map((failure) => `${name}: ${failure}`));
     }
+    if (!card.messy) failures.push("missing messy phrase scorecard");
+    else failures.push(...card.messy.failures.map((failure) => `messy phrase ${failure}`));
     const wa04Rfqs =
       (card.channels.voice_transcript?.rfq_count ?? 0) + (card.channels.handwritten_photo?.rfq_count ?? 0);
     const wa04Lines =
@@ -676,6 +742,7 @@ export function formatScorecard(card: EvalScorecard): string {
       if (channelCard) blocks.push("", formatChannelScorecard(channelCard, name));
     }
   }
+  if (card.messy) blocks.push("", `Messy phrases:            ${card.messy.phrases} (${card.messy.failures.length} failures)`);
   return blocks.join("\n");
 }
 
@@ -798,7 +865,7 @@ function classifyBffTrafficLight(args: {
     match_type: "EXACT" | "EQUIVALENT" | "UNMATCHED";
     extra_flags: QuoteLineFlag[];
   };
-  gold: GoldenRfq["lines"][number];
+  gold: Pick<GoldenRfq["lines"][number], "requested_qty" | "requested_uom">;
   skuById: Map<string, CatalogSku>;
   priceBySku: Map<string, CanonicalPriceRecord>;
   stockBySku: Map<string, CanonicalStockRecord[]>;

@@ -51,11 +51,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   <Link href="/clientes" className="shrink-0 text-slate-200 underline-offset-2 hover:underline">
                     Compradores
                   </Link>
-                  <Link href="/perdidas" className="shrink-0 text-slate-200 underline-offset-2 hover:underline">
-                    Pérdidas
-                  </Link>
                   <Link href="/tablero" className="shrink-0 text-slate-200 underline-offset-2 hover:underline">
-                    Tablero
+                    Resultados
                   </Link>
                   <Link href="/catalog/import" className="shrink-0 rounded bg-orange-500/20 px-3 py-1 text-orange-100">
                     Cargar catálogo
