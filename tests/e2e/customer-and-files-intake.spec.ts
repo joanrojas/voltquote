@@ -12,6 +12,12 @@ test("combines files and text without a buyer, then assigns one and reprices", a
   const intake = page.getByTestId("intake-panel");
   const paste = intake.getByPlaceholder("Pega aquí el BOM o el mensaje del cliente…");
   const buyer = intake.getByLabel("Comprador de la nueva RFQ");
+  await intake
+    .locator('input[type="file"]')
+    .setInputFiles({ name: "lista.xls", mimeType: "application/vnd.ms-excel", buffer: Buffer.from("x") });
+  await expect(intake.getByRole("alert")).toContainText("Elige el cliente");
+  await expect(intake.getByText(/^Aceptamos fotos JPG/)).toBeVisible();
+
   await paste.fill("2 contactos duplex Leviton");
 
   await intake.getByRole("button", { name: "Crear desde texto" }).click();

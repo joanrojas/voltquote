@@ -8,9 +8,14 @@ export async function waitForInbox(page: Page) {
   await page.locator("table tbody tr").first().waitFor({ timeout: 60_000 });
 }
 
+/** The intake never defaults the buyer, so every UI upload chooses one first. */
+export async function chooseDemoCustomer(page: Page) {
+  await page.getByLabel("Comprador de la nueva RFQ").selectOption("cust-CLI-0482");
+}
+
 export async function createTextRfq(page: Page, text: string) {
   await page.goto("/");
-  await page.getByLabel("Comprador de la nueva RFQ").selectOption("cust-CLI-0482");
+  await chooseDemoCustomer(page);
   await page.getByPlaceholder("Pega aquí el BOM o el mensaje del cliente…").fill(text);
   await page.getByRole("button", { name: "Crear desde texto" }).click();
   await page.waitForURL(/\/rfqs\/[0-9a-f-]+/i, { timeout: 60_000 });

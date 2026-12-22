@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api-client";
 import type { CustomerView } from "@/lib/types";
+import { isSupportedRfqUploadName, UNSUPPORTED_RFQ_UPLOAD_MESSAGE } from "@/lib/upload-limits";
 import { ActionButton } from "@/components/ui/action-button";
 import { AlertBanner, InlineNotice } from "@/components/ui/feedback";
 
@@ -91,6 +92,9 @@ export function IntakePanel({
   function submit(files?: File[]) {
     if (!customerId) {
       setChoiceMissing(true);
+      if (files && !files.some((file) => isSupportedRfqUploadName(file.name))) {
+        onNotice(UNSUPPORTED_RFQ_UPLOAD_MESSAGE);
+      }
       return;
     }
     onCreate({ files, pasted_text: paste.trim() ? paste : undefined, ...buyerFields() });
