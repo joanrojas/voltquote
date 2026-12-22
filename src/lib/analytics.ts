@@ -8,7 +8,13 @@ import { D, marginPct, type Decimal } from "@voltquote/pricing";
 import { analyticsWindow, type AnalyticsDetail, type AnalyticsQuery } from "./analytics-schemas";
 import { resolveStoredCustomer, UNASSIGNED_CUSTOMER_LABEL } from "./customer-service";
 import { ApiError } from "./errors";
-import { aggregateLostSales, countedLostSaleEvents, snapshotPesosToCentavos } from "./lost-sales";
+import {
+  aggregateLostSales,
+  countedLostSaleEvents,
+  currentLostSaleEvents,
+  snapshotPesosToCentavos,
+} from "./lost-sales";
+import { quoteLabel } from "./quote-revision-view";
 import { ensureSeededInbox } from "./quote-service";
 import { getStore } from "./store";
 import type { TenantContext } from "./tenant";
@@ -142,10 +148,14 @@ function moneyGroup(quotes: StoredRfq[]): MoneyGroup {
   };
 }
 
-/** Seconds from RFQ reception to quote approval, or null when either timestamp is absent or invalid. */
+/**
+ * Seconds from RFQ reception to the first approval, or null when either timestamp is absent
+ * or invalid. A later revision answers a new request, so it does not change response time.
+ */
 function quoteSeconds(stored: StoredRfq): number | null {
-  if (!stored.quote.approved_at) return null;
-  const elapsed = Date.parse(stored.quote.approved_at) - Date.parse(stored.rfq.received_at);
+  const approvedAt = stored.revisions?.[0]?.quote.approved_at ?? stored.quote.approved_at;
+  if (!approvedAt) return null;
+  const elapsed = Date.parse(approvedAt) - Date.parse(stored.rfq.received_at);
   if (!Number.isFinite(elapsed) || elapsed < 0) return null;
   return D(elapsed).div(1000).toDecimalPlaces(0).toNumber();
 }
@@ -226,13 +236,14 @@ function lostDetailRows(
     byRfq.set(event.rfq_id, [...(byRfq.get(event.rfq_id) ?? []), event]);
   }
   return [...byRfq.entries()].map(([rfqId, group]) => {
-    const quote = byId.get(rfqId)?.stored.quote;
+    const stored = byId.get(rfqId)?.stored;
+    const quote = stored?.quote;
     // Reloading a demo RFQ reuses its ids for a new draft. That draft is not the quote that was lost.
     const replaced = group.some((event) => event.scope === "QUOTE") && quote?.status !== "LOST";
     const current = replaced ? undefined : quote;
     return {
       rfq_id: rfqId,
-      folio: current?.folio ?? null,
+      folio: current ? quoteLabel(current.folio, stored?.revision) : null,
       customer_name: group[0]!.buyer_name,
       status: current?.status ?? null,
       date: group.map((event) => event.recorded_at).sort().at(-1)!,
@@ -253,7 +264,7 @@ function buildDetail(args: {
   if (!detail) return null;
   const toRow = ({ stored, customer_name }: AnalyticsQuoteInput, amount: number): AnalyticsDetailRow => ({
     rfq_id: stored.rfq.id,
-    folio: stored.quote.folio,
+    folio: quoteLabel(stored.quote.folio, stored.revision),
     customer_name,
     status: stored.quote.status,
     date: stored.rfq.received_at,
@@ -377,7 +388,7 @@ export async function loadOwnerDashboard(
     if (customer && buyer?.id !== customer.id) continue;
     quotes.push({ stored, customer_name: buyer?.commercial_name ?? stored.rfq.customer_id ?? UNASSIGNED_CUSTOMER_LABEL });
   }
-  const events = store.lostSaleEvents.filter(
+  const events = currentLostSaleEvents(store.lostSaleEvents, store.rfqs.values()).filter(
     (event) =>
       event.distributor_id === tenant.distributor_id &&
       (!customer || event.buyer_key === customer.erp_customer_id),

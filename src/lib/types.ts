@@ -273,7 +273,52 @@ export interface RfqWorkspaceResponse {
   credit_hold: CreditHoldView | null;
   /** Highest discount the server accepts for this buyer and user. */
   max_discount_pct: number | null;
+  /** 1 for the first version. Not the edit counter, which is `quote.version`. */
+  revision: number;
+  /** Superseded versions, oldest first. */
+  revisions: QuoteRevisionSummary[];
 }
+
+export type QuoteRevisionReason = "REP_REVISION" | "EXPIRED_COPPER_TTL";
+
+/** An approved version replaced by a later one. Never edited after it is stored. */
+export interface QuoteRevisionSnapshot {
+  revision: number;
+  reason: QuoteRevisionReason;
+  quote: Quote;
+  quote_lines: WorkspaceQuoteLine[];
+  totals: QuoteTotalsView;
+  customer_id: string | null;
+  customer_name: string | null;
+  project_name: string | null;
+  approved_by_name: string | null;
+  sent_at: string | null;
+  credit_hold_ack: StoredRfq["credit_hold_ack"];
+  superseded_at: string;
+  superseded_by_actor_id: string;
+}
+
+export interface QuoteRevisionSummary {
+  revision: number;
+  label: string;
+  status: Quote["status"];
+  grand_total: number;
+  currency: Currency;
+  approved_by_name: string | null;
+  approved_at: string | null;
+  sent_at: string | null;
+  superseded_at: string;
+}
+
+export type ReviseQuoteResult = RfqWorkspaceResponse & {
+  /** Lines whose negotiated discount the revision could not keep. */
+  dropped_discount_line_numbers: number[];
+};
+
+export type QuoteRevisionView = Omit<QuoteRevisionSnapshot, "credit_hold_ack" | "superseded_by_actor_id"> & {
+  label: string;
+  current_label: string;
+};
 
 export interface PatchQuoteLineRequest {
   expected_quote_version: number;
@@ -317,6 +362,10 @@ export interface StoredRfq {
     actor_id: string;
     acknowledged_at: string;
   } | null;
+  /** Missing on quotes that were never revised. */
+  revision?: number;
+  /** Superseded approved versions, oldest first. `quote` is always the current one. */
+  revisions?: QuoteRevisionSnapshot[];
 }
 
 /** Original upload of a photo/PDF RFQ. Stored outside the workspace snapshot. */

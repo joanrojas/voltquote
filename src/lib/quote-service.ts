@@ -87,6 +87,7 @@ import type {
   StoredRfq,
   WorkspaceQuoteLine,
 } from "./types";
+import { quoteLabel } from "./quote-revision-view";
 import { buildWhatsAppSummary } from "./whatsapp-summary";
 import {
   assertCustomerAssigned,
@@ -119,7 +120,7 @@ function isLiveLine(line: WorkspaceQuoteLine): boolean {
   return line.status_override !== "POR_COTIZAR" && line.status_override !== "DISCARDED";
 }
 
-function allowedUomsForSku(sku: { selling_uom: string; base_uom?: string } | null): string[] {
+export function allowedUomsForSku(sku: { selling_uom: string; base_uom?: string } | null): string[] {
   if (!sku) return ["PZA", "M", "RLL100", "CAR1000", "CJA10", "TRM3M"];
   const set = new Set<string>([sku.selling_uom]);
   if (sku.base_uom) set.add(sku.base_uom);
@@ -219,7 +220,7 @@ function resolvePatchedMatchType(
   return current.match_type === "UNMATCHED" ? "MANUAL" : current.match_type;
 }
 
-function enrichCandidates(
+export function enrichCandidates(
   catalog: SandboxCatalog,
   customer: CanonicalCustomerRecord,
   candidates: Array<{ erp_sku_id: string; score: number; reason: string }>,
@@ -278,7 +279,7 @@ async function resolveCustomer(
   return resolveCustomerRecord(tenant, catalog, customerId);
 }
 
-async function pricingCustomer(
+export async function pricingCustomer(
   tenant: TenantContext,
   catalog: SandboxCatalog,
   stored: StoredRfq,
@@ -409,7 +410,7 @@ function unmatchedLine(args: {
   };
 }
 
-function priceRfqLine(args: {
+export function priceRfqLine(args: {
   catalog: SandboxCatalog;
   customer: CanonicalCustomerRecord;
   quoteId: string;
@@ -557,7 +558,7 @@ function priceRfqLine(args: {
 }
 
 /** Pricing cannot derive these from the catalog, so repricing the same SKU must carry them over. */
-function matcherFlags(line: WorkspaceQuoteLine): QuoteLineFlag[] {
+export function matcherFlags(line: WorkspaceQuoteLine): QuoteLineFlag[] {
   return line.flags.filter(
     (flag) => flag === "POLES_UNCONFIRMED" || flag === "MISSING_SPEC" || flag === "AMBIGUOUS_MATCH",
   );
@@ -643,7 +644,7 @@ export function revalidateCopperTtl(stored: StoredRfq, catalog: SandboxCatalog, 
   }
 }
 
-function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
+export function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
   const ctx = pricingContext(catalog.distributor.fx_usd_mxn, catalog.distributor.copper_ttl_hours);
   const active = stored.quote_lines.filter((line) => isLiveLine(line) && line.matched_sku_id);
   const pricedLike = active.map((line) => ({
@@ -686,7 +687,7 @@ function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void {
   };
 }
 
-function totalsView(stored: StoredRfq): QuoteTotalsView {
+export function totalsView(stored: StoredRfq): QuoteTotalsView {
   const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "DISCARDED");
   const hasEq = stored.quote_lines.some((l) => requiresNomDisclaimer(l) && isLiveLine(l));
   return {
@@ -716,14 +717,14 @@ function trafficCounts(lines: WorkspaceQuoteLine[]) {
   };
 }
 
-function assertTenant(stored: StoredRfq | undefined, distributorId: string): StoredRfq {
+export function assertTenant(stored: StoredRfq | undefined, distributorId: string): StoredRfq {
   if (!stored || stored.rfq.distributor_id !== distributorId) {
     throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
   }
   return stored;
 }
 
-function assertVersion(stored: StoredRfq, expected: number) {
+export function assertVersion(stored: StoredRfq, expected: number) {
   if (stored.quote.version !== expected) {
     throw new ApiError(409, "STALE_QUOTE_VERSION", "La cotización cambió; recarga el workspace", {
       current_version: stored.quote.version,
@@ -735,7 +736,7 @@ function bumpVersion(stored: StoredRfq) {
   stored.quote = { ...stored.quote, version: stored.quote.version + 1 };
 }
 
-function requireDraft(stored: StoredRfq) {
+export function requireDraft(stored: StoredRfq) {
   if (stored.quote.status !== "DRAFT") {
     throw new ApiError(422, "QUOTE_LOCKED", "La cotización ya fue aprobada y no admite ediciones");
   }
@@ -772,7 +773,7 @@ async function sourcePreviewFromGolden(catalog: SandboxCatalog, golden: GoldenRf
   };
 }
 
-function matchAndPriceLines(args: {
+export function matchAndPriceLines(args: {
   catalog: SandboxCatalog;
   customer: CanonicalCustomerRecord;
   rfqId: string;
@@ -1123,13 +1124,13 @@ export async function listRfqs(
     const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
     const projectName = stored.project_name ?? stored.title;
     const haystack =
-      `${stored.quote.folio} ${customer?.legal_name ?? ""} ${stored.title ?? ""} ${projectName ?? ""}`.toLowerCase();
+      `${quoteLabel(stored.quote.folio, stored.revision)} ${customer?.legal_name ?? ""} ${stored.title ?? ""} ${projectName ?? ""}`.toLowerCase();
     if (query.q && !haystack.includes(query.q.toLowerCase())) continue;
     if (query.project && !(projectName ?? "").toLowerCase().includes(query.project.toLowerCase())) continue;
     const assignee = catalog.users.find((u) => u.id === stored.rfq.assigned_user_id);
     items.push({
       rfq: stored.rfq,
-      folio: stored.quote.folio,
+      folio: quoteLabel(stored.quote.folio, stored.revision),
       customer_id: stored.rfq.customer_id,
       customer_name: customer?.legal_name ?? null,
       project_name: projectName,
@@ -1166,7 +1167,7 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
   // The rep pastes this summary to the buyer, so it also waits for a customer.
   const summary = stored.rfq.customer_id
     ? buildWhatsAppSummary({
-        folio: stored.quote.folio,
+        folio: quoteLabel(stored.quote.folio, stored.revision),
         distributorName: catalog.distributor.legal_name,
         customerName: customer?.legal_name ?? "Cliente",
         projectName: stored.project_name,
@@ -1200,6 +1201,18 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
           extra_override_pct: tenant.user.max_discount_override_pct,
         }).max_discount_pct
       : null,
+    revision: stored.revision ?? 1,
+    revisions: (stored.revisions ?? []).map((entry) => ({
+      revision: entry.revision,
+      label: quoteLabel(entry.quote.folio, entry.revision),
+      status: entry.quote.status,
+      grand_total: entry.totals.grand_total,
+      currency: entry.totals.currency,
+      approved_by_name: entry.approved_by_name,
+      approved_at: entry.quote.approved_at,
+      sent_at: entry.sent_at,
+      superseded_at: entry.superseded_at,
+    })),
   };
 }
 
@@ -1445,7 +1458,7 @@ export async function createInboundRfq(
   });
 }
 
-function readIdempotent(distributorId: string, route: string, key: string): unknown | null {
+export function readIdempotent(distributorId: string, route: string, key: string): unknown | null {
   const rec = getStore(distributorId).idempotency.get(idempotencyKey(distributorId, route, key));
   if (!rec) return null;
   if (Date.now() - rec.created_at > 24 * 3_600_000) return null;
@@ -2004,6 +2017,7 @@ export async function searchCatalog(tenant: TenantContext, q: string) {
         stock,
         price,
         qty_available_total: stock.reduce((acc, row) => acc + row.qty_available, 0),
+        allowed_uoms: allowedUomsForSku(sku),
         list_price: price?.list_price ?? null,
         currency: price?.currency ?? "MXN",
       };

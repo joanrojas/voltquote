@@ -8,7 +8,10 @@ import { StatusBadge, quoteStatusTone } from "@/components/ui/status-badge";
 import { quoteSla } from "@/components/inbox/quote-queue";
 import { copperTtlLabel, formatPct } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
+import { quoteLabel } from "@/lib/quote-revision-view";
+import { AddLinesControl } from "./add-lines-control";
 import { CustomerControl } from "./customer-control";
+import { ProjectControl } from "./project-control";
 import { QUOTE_STATUS_LABEL, bulkGreenShortcut, channelLabel, oldestCopperAgeHours } from "./workbench-utils";
 
 export function WorkbenchHeader({
@@ -23,6 +26,7 @@ export function WorkbenchHeader({
   onCopyWhatsApp,
   onBulkGreen,
   onApprove,
+  onLinesAdded,
 }: {
   data: RfqWorkspaceResponse;
   copied: boolean;
@@ -35,6 +39,7 @@ export function WorkbenchHeader({
   onCopyWhatsApp: () => void;
   onBulkGreen: () => void;
   onApprove: () => void;
+  onLinesAdded: (firstLineId: string | null) => void;
 }) {
   const [shortcut, setShortcut] = useState("Ctrl+Enter");
   useEffect(() => setShortcut(bulkGreenShortcut(navigator.userAgent)), []);
@@ -59,12 +64,12 @@ export function WorkbenchHeader({
             <Link href="/" className="text-copper-700 underline">
               Bandeja
             </Link>
-            <span className="font-mono text-sm font-semibold text-ink-950">{data.quote.folio}</span>
+            <span className="font-mono text-sm font-semibold text-ink-950">{quoteLabel(data.quote.folio, data.revision)}</span>
             <StatusBadge tone={quoteStatusTone(data.quote.status)}>
               {QUOTE_STATUS_LABEL[data.quote.status] ?? data.quote.status}
             </StatusBadge>
             <StatusBadge tone="neutral">{channelLabel(data.rfq.channel)}</StatusBadge>
-            <StatusBadge tone="neutral">Rev. {data.quote.version}</StatusBadge>
+            <StatusBadge tone="neutral">Rev. {data.revision ?? 1}</StatusBadge>
             {sla ? (
               <StatusBadge tone={sla.tone} title="SLA de primera respuesta: 3 minutos">
                 {sla.label}
@@ -78,9 +83,7 @@ export function WorkbenchHeader({
             <CustomerControl data={data} />
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
-            {data.project_name ? (
-              <span className="rounded bg-slate-100 px-2 py-0.5">Obra: {data.project_name}</span>
-            ) : null}
+            <ProjectControl data={data} />
             {data.customer?.segment ? (
               <span className="rounded bg-slate-100 px-2 py-0.5">{data.customer.segment}</span>
             ) : null}
@@ -116,6 +119,7 @@ export function WorkbenchHeader({
             <p className="mt-1 text-xs text-slate-500">Margen {formatPct(data.totals.overall_margin_pct)}</p>
           </div>
           <div className="flex flex-wrap justify-end gap-2">
+            <AddLinesControl data={data} onAdded={onLinesAdded} />
             <ActionButton
               variant="secondary"
               busy={bulkBusy}

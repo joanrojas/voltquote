@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { requireIdentity } from "@cursor/identity";
 import { resolveDemoSessionActor } from "./demo-session";
 import { ApiError, errorEnvelope } from "./errors";
@@ -88,4 +89,21 @@ export function requireIdempotencyKey(request: Request): string {
     throw new ApiError(400, "VALIDATION_ERROR", "Idempotency-Key es obligatorio");
   }
   return key;
+}
+
+const ExpectedRevisionSchema = z.object({ expected_revision: z.number().int().positive().optional() }).strict();
+
+/** Optional body of the send, won and PDF routes: the quote revision the user is looking at. */
+export async function readExpectedRevision(request: Request): Promise<number | undefined> {
+  const text = await request.text();
+  if (!text.trim()) return undefined;
+  let body: unknown = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Rejected below with the same message as any other invalid body.
+  }
+  const parsed = ExpectedRevisionSchema.safeParse(body);
+  if (!parsed.success) throw new ApiError(400, "VALIDATION_ERROR", "Número de revisión inválido");
+  return parsed.data.expected_revision;
 }

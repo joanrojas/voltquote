@@ -14,6 +14,7 @@ import { AlertBanner } from "@/components/ui/feedback";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { partitionExceptionReview } from "@/lib/exception-review";
+import { quoteFileName } from "@/lib/quote-revision-view";
 import { workbenchEnterAction } from "@/components/rfq/workbench-utils";
 import type { ApprovalGateResult, RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
@@ -125,6 +126,9 @@ export function QuoteWorkbench() {
     onError: (error: Error) =>
       setToast({ kind: "error", text: error.message || "No se pudieron aprobar las líneas verdes. Reintenta." }),
   });
+
+  // The server drops the acknowledgement with every new revision, so the checkbox must follow.
+  useEffect(() => setCreditAck(null), [data?.revision]);
 
   const approve = useMutation({
     mutationFn: async () => {
@@ -243,6 +247,7 @@ export function QuoteWorkbench() {
       const response = await fetch(`/api/rfqs/${rfqId}/export/pdf`, {
         method: "POST",
         headers: { "Idempotency-Key": newIdempotencyKey() },
+        body: JSON.stringify({ expected_revision: data.revision }),
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
@@ -253,7 +258,7 @@ export function QuoteWorkbench() {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `${data.quote.folio ?? "cotizacion"}.pdf`;
+      anchor.download = quoteFileName(data.quote.folio, data.revision);
       anchor.click();
       URL.revokeObjectURL(url);
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
@@ -314,6 +319,11 @@ export function QuoteWorkbench() {
         onCopyWhatsApp={() => void copyWhatsApp()}
         onBulkGreen={() => bulkGreen.mutate()}
         onApprove={() => approve.mutate()}
+        onLinesAdded={(firstLineId) => {
+          setToast({ kind: "ok", text: "Partidas agregadas. Revisa las que tengan avisos antes de aprobar." });
+          setLane("ALL");
+          if (firstLineId) setActiveId(firstLineId);
+        }}
       />
 
       {data.credit_hold ? (

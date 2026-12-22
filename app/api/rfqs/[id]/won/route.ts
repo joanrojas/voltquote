@@ -1,5 +1,5 @@
 import { markQuoteWon } from "@/lib/erp-order-export";
-import { json, requireIdempotencyKey, withTenant } from "@/lib/http";
+import { json, readExpectedRevision, requireIdempotencyKey, withTenant } from "@/lib/http";
 
 export const runtime = "nodejs";
 
@@ -7,7 +7,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   return withTenant(request, async (tenant) => {
     const { id } = await context.params;
     const idempotency = requireIdempotencyKey(request);
-    const payload = await markQuoteWon(tenant, id, idempotency);
+    const payload = await markQuoteWon(tenant, id, idempotency, await readExpectedRevision(request));
     return json(payload);
   });
 }

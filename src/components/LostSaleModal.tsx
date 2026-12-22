@@ -200,6 +200,7 @@ export function LostSaleCapture({
       const response = await fetch(`/api/rfqs/${rfqId}/send`, {
         method: "POST",
         headers: { "Idempotency-Key": newIdempotencyKey() },
+        body: JSON.stringify({ expected_revision: workspace.revision }),
       });
       const payload = (await response.json().catch(() => null)) as
         | { message?: string; error?: { message?: string } }

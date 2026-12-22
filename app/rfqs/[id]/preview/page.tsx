@@ -15,7 +15,9 @@ import { api, newIdempotencyKey } from "@/lib/api-client";
 import { requiresNomDisclaimer } from "@/lib/exception-review";
 import { importeConLetra } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
+import { quoteFileName, quoteLabel } from "@/lib/quote-revision-view";
 import { CreditHoldNotice } from "@/components/rfq/credit-hold-notice";
+import { QuoteRevisionPanel } from "@/components/rfq/quote-revision-panel";
 import { QUOTE_STATUS_LABEL } from "@/components/rfq/workbench-utils";
 
 export default function QuotePreviewPage() {
@@ -54,6 +56,7 @@ export default function QuotePreviewPage() {
     );
   }
 
+  const label = quoteLabel(data.quote.folio, data.revision);
   const approved =
     data.quote.status === "APPROVED" || data.quote.status === "SENT" || data.quote.status === "WON";
 
@@ -64,6 +67,7 @@ export default function QuotePreviewPage() {
       const response = await fetch(`/api/rfqs/${rfqId}/export/pdf`, {
         method: "POST",
         headers: { "Idempotency-Key": newIdempotencyKey() },
+        body: JSON.stringify({ expected_revision: data?.revision }),
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
@@ -80,7 +84,7 @@ export default function QuotePreviewPage() {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `${data?.quote.folio ?? "cotizacion"}.pdf`;
+      anchor.download = data ? quoteFileName(data.quote.folio, data.revision) : "cotizacion.pdf";
       anchor.click();
       URL.revokeObjectURL(url);
       setPdfOk(true);
@@ -106,7 +110,7 @@ export default function QuotePreviewPage() {
             </Link>
           </div>
           <h2 className="mt-2 text-2xl font-semibold text-ink-950">
-            {data.quote.folio} · {QUOTE_STATUS_LABEL[data.quote.status] ?? data.quote.status}
+            {label} · {QUOTE_STATUS_LABEL[data.quote.status] ?? data.quote.status}
           </h2>
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <StatusBadge tone={quoteStatusTone(data.quote.status)}>
@@ -139,9 +143,11 @@ export default function QuotePreviewPage() {
 
       <LostSaleCapture rfqId={rfqId} workspace={data} onChanged={() => workspace.refetch()} />
 
+      <QuoteRevisionPanel data={data} />
+
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-panel">
         <p className="text-xs uppercase tracking-wide text-slate-500">{data.distributor.legal_name}</p>
-        <h3 className="text-xl font-semibold">Cotización {data.quote.folio}</h3>
+        <h3 className="text-xl font-semibold">Cotización {label}</h3>
         <p className="text-sm text-slate-600">
           {data.customer?.legal_name ?? "Cliente sin asignar"}
           {data.customer?.rfc ? ` · RFC ${data.customer.rfc}` : ""} · Vigencia {data.quote.valid_until}

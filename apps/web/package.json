@@ -9,8 +9,8 @@
     "start": "cd ../.. && next start --hostname 0.0.0.0 --port ${PORT:-3000}",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:fast": "vitest run --exclude test/lost-sales-pg.test.ts --exclude test/workspace-seed-pg.test.ts --exclude test/em-03-email-threading-pg.test.ts --exclude test/rfq-source-file-pg.test.ts --exclude test/catalog-import-pg.test.ts",
-    "test:db": "vitest run test/lost-sales-pg.test.ts test/workspace-seed-pg.test.ts test/em-03-email-threading-pg.test.ts test/rfq-source-file-pg.test.ts test/catalog-import-pg.test.ts"
+    "test:fast": "vitest run --exclude test/lost-sales-pg.test.ts --exclude test/workspace-seed-pg.test.ts --exclude test/em-03-email-threading-pg.test.ts --exclude test/rfq-source-file-pg.test.ts --exclude test/catalog-import-pg.test.ts --exclude test/quote-revisions-pg.test.ts",
+    "test:db": "vitest run test/lost-sales-pg.test.ts test/workspace-seed-pg.test.ts test/em-03-email-threading-pg.test.ts test/rfq-source-file-pg.test.ts test/catalog-import-pg.test.ts test/quote-revisions-pg.test.ts"
   },
   "dependencies": {
     "@react-pdf/renderer": "^4.3.0",
