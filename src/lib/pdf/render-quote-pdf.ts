@@ -10,12 +10,15 @@ import { renderSimpleQuotePdf } from "./simple-pdf";
 import { ApiError } from "../errors";
 import { appendAudit, getStore, hydrateStore, persistStore, idempotencyKey } from "../store";
 import { newId } from "../ids";
+import { assertCurrentRevision } from "../quote-revisions";
+import { quoteFileName, quoteLabel } from "../quote-revision-view";
 import { buildWhatsAppSummary } from "../whatsapp-summary";
 
 export async function renderApprovedQuotePdf(
   tenant: TenantContext,
   rfqId: string,
   idempotency: string,
+  expectedRevision?: number,
 ): Promise<{ buffer: Buffer; filename: string; whatsapp_summary: string }> {
   await hydrateStore(tenant.distributor_id);
   const cacheKey = idempotencyKey(tenant.distributor_id, `POST /api/rfqs/${rfqId}/export/pdf`, idempotency);
@@ -29,7 +32,7 @@ export async function renderApprovedQuotePdf(
     };
   }
 
-  await requireApprovedQuote(tenant, rfqId);
+  assertCurrentRevision(await requireApprovedQuote(tenant, rfqId), expectedRevision);
   const workspace = await getWorkspace(tenant, rfqId);
   const stored = getStore(tenant.distributor_id).rfqs.get(rfqId);
   if (!stored) {
@@ -43,7 +46,7 @@ export async function renderApprovedQuotePdf(
     salesperson: salespersonFor(profile, tenant.user.email),
     customer: workspace.customer,
     projectName: stored.project_name?.trim() || null,
-    quote: stored.quote,
+    quote: { ...stored.quote, folio: quoteLabel(stored.quote.folio, stored.revision) },
     totals: workspace.totals,
     lines: workspace.quote_lines.filter((line) => line.status_override !== "DISCARDED"),
     issuedAt: new Date().toLocaleDateString("es-MX", {
@@ -70,7 +73,7 @@ export async function renderApprovedQuotePdf(
     throw new ApiError(500, "PDF_RENDER_FAILED", "No se pudo generar el PDF");
   }
 
-  const filename = `${stored.quote.folio}.pdf`;
+  const filename = quoteFileName(stored.quote.folio, stored.revision);
   stored.quote = { ...stored.quote, pdf_url: `memory://${filename}` };
   appendAudit({
     id: newId(),
@@ -82,6 +85,7 @@ export async function renderApprovedQuotePdf(
     action: "EXPORT_PDF",
     payload: {
       folio: stored.quote.folio,
+      revision: stored.revision ?? 1,
       bytes: buffer.byteLength,
       actor_id: tenant.actor_id,
       actor_name: tenant.user.full_name,
@@ -95,7 +99,7 @@ export async function renderApprovedQuotePdf(
   const whatsapp_summary =
     refreshed.whatsapp_summary ??
     buildWhatsAppSummary({
-      folio: stored.quote.folio,
+      folio: quoteLabel(stored.quote.folio, stored.revision),
       distributorName: catalog.distributor.legal_name,
       customerName: refreshed.customer?.legal_name ?? "Cliente",
       projectName: stored.project_name,

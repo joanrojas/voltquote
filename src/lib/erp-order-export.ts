@@ -8,6 +8,8 @@ import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { resolveCustomerRecord } from "./customer-service";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
+import { assertCurrentRevision } from "./quote-revisions";
+import { quoteLabel } from "./quote-revision-view";
 import { loadSandboxCatalog } from "./sandbox-data";
 import { appendAudit, getStore, hydrateStore, idempotencyKey, persistStore } from "./store";
 import type { TenantContext } from "./tenant";
@@ -57,13 +59,19 @@ export function isPricedExportLine(line: WorkspaceQuoteLine): boolean {
   return true;
 }
 
-export async function markQuoteWon(tenant: TenantContext, rfqId: string, idempotency: string) {
+export async function markQuoteWon(
+  tenant: TenantContext,
+  rfqId: string,
+  idempotency: string,
+  expectedRevision?: number,
+) {
   await hydrateStore(tenant.distributor_id);
   const route = `POST /api/rfqs/${rfqId}/won`;
   const cached = readIdempotent(tenant.distributor_id, route, idempotency);
   if (cached) return cached;
 
   const stored = requireTenantQuote(tenant, rfqId);
+  assertCurrentRevision(stored, expectedRevision);
   if (stored.quote.status === "WON") {
     const payload = wonPayload(stored);
     writeIdempotent(tenant.distributor_id, route, idempotency, 200, payload);
@@ -86,6 +94,7 @@ export async function markQuoteWon(tenant: TenantContext, rfqId: string, idempot
     action: "MARK_WON",
     payload: {
       folio: stored.quote.folio,
+      revision: stored.revision ?? 1,
       previous_status: previousStatus,
       status: "WON",
       actor_id: tenant.actor_id,
@@ -182,6 +191,7 @@ export async function exportWonOrder(
       format: spec.exportFormat,
       quote_id: stored.quote.id,
       folio: stored.quote.folio,
+      revision: stored.revision ?? 1,
       filename,
       file_sha256: artifact.sha256,
       excluded_unpriced_lines: stored.quote_lines.length - priced.length,
@@ -287,7 +297,7 @@ function wonPayload(stored: StoredRfq) {
     status: stored.quote.status,
     rfq_status: stored.rfq.status,
     version: stored.quote.version,
-    message: `Cotización ${stored.quote.folio} marcada como Ganada.`,
+    message: `Cotización ${quoteLabel(stored.quote.folio, stored.revision)} marcada como Ganada.`,
   };
 }
 

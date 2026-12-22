@@ -16,6 +16,7 @@ import {
   requiresNomDisclaimer,
 } from "@/lib/exception-review";
 import { copperTtlLabel, formatConfidence, formatPct } from "@/lib/money";
+import { isRepAddedLine } from "@/lib/quote-revision-view";
 import type { RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
 type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR" | "DISCARDED";
@@ -71,6 +72,7 @@ export function BomReviewTable({
 }) {
   const draft = data.quote.status === "DRAFT";
   const lines = data.quote_lines;
+  const repAdded = new Set(data.rfq_lines.filter(isRepAddedLine).map((line) => line.id));
   const lanes: Array<[Lane, string]> = [
     ["EXCEPTION", `Excepciones (${exceptionCount})`],
     ["ALL", `Todas (${lines.filter((line) => line.status_override !== "DISCARDED").length})`],
@@ -162,6 +164,9 @@ export function BomReviewTable({
                   </td>
                   <td className="max-w-[220px] px-2 py-2 align-top">
                     <div>{line.raw_text}</div>
+                    {repAdded.has(line.rfq_line_id) ? (
+                      <div className="text-[10px] text-slate-500">Agregada por ventas</div>
+                    ) : null}
                     <div className="vq-tabular text-slate-500">
                       {line.requested_qty} {line.requested_uom}
                     </div>

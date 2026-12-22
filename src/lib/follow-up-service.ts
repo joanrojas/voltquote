@@ -1,4 +1,5 @@
 import { buildFollowUp, copperExpiresAt, type FollowUpResponse, type FollowUpSource } from "./follow-up";
+import { quoteLabel } from "./quote-revision-view";
 import { listRfqs } from "./quote-service";
 import { loadSandboxCatalog } from "./sandbox-data";
 import { getStore } from "./store";
@@ -36,7 +37,7 @@ export async function loadFollowUp(
     );
     sources.push({
       rfq_id: stored.rfq.id,
-      folio: stored.quote.folio,
+      folio: quoteLabel(stored.quote.folio, stored.revision),
       customer_name: item.customer_name,
       project_name: item.project_name,
       total: stored.quote.grand_total,

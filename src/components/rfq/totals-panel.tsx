@@ -6,6 +6,7 @@ import { MoneyCell } from "@/components/ui/money-cell";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { copperTtlLabel, formatPct } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
+import { QuoteRevisionPanel } from "./quote-revision-panel";
 import { oldestCopperAgeHours } from "./workbench-utils";
 
 export function TotalsPanel({
@@ -62,6 +63,7 @@ export function TotalsPanel({
         ) : null}
       </section>
       <LostSaleCapture rfqId={rfqId} workspace={data} onChanged={onChanged} />
+      <QuoteRevisionPanel data={data} />
       <ErpOrderPanel rfqId={rfqId} workspace={data} onChanged={onChanged} />
     </aside>
   );
