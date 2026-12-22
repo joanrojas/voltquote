@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import type { AuditEvent, LostSaleEvent } from "@voltquote/schema";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { ApiError } from "./errors";
+import { SUPABASE_ROOT_2021_CA } from "./supabase-ca";
 import { MAX_STORED_AUDIT_EVENTS, MAX_STORED_IDEMPOTENCY_KEYS } from "./upload-limits";
 import type { IdempotencyRecord, StoredCustomer, StoredRfq } from "./types";
 
@@ -161,8 +162,25 @@ function writeFileStore(distributorId: string, store: MemoryStore): void {
   renameSync(tmp, path);
 }
 
+function fileStoreAllowed(): boolean {
+  if (process.env.VOLTQUOTE_STORE === "file") return true;
+  return process.env.NODE_ENV !== "production" && process.env.VERCEL !== "1";
+}
+
+/**
+ * True for the Postgres store, false for the file store. Production without
+ * DATABASE_URL throws: a per-instance temp file loses quotes across
+ * serverless instances.
+ */
 export function postgresStoreEnabled(): boolean {
-  return Boolean(process.env.DATABASE_URL?.trim()) && process.env.VOLTQUOTE_STORE !== "file";
+  if (process.env.VOLTQUOTE_STORE === "file") return false;
+  if (process.env.DATABASE_URL?.trim()) return true;
+  if (fileStoreAllowed()) return false;
+  throw new ApiError(
+    503,
+    "STORE_UNAVAILABLE",
+    "El almacenamiento no está disponible por un problema de configuración; contacta a soporte",
+  );
 }
 
 function postgresEnabled(): boolean {
@@ -180,28 +198,66 @@ const globalPg = globalThis as typeof globalThis & {
   __voltquotePgPoolUrl?: string;
 };
 
-export function sslConfigForUrl(url: string): { rejectUnauthorized: boolean } | undefined {
+const SUPABASE_HOST = /(^|\.)supabase\.(co|com)\.?$/i;
+// URL parameters that make node-postgres replace an explicit `ssl` option.
+const URL_SSL_PARAMS = ["sslmode", "ssl", "sslrootcert", "uselibpqcompat"];
+
+type PgSslConfig = { rejectUnauthorized: true; ca?: string };
+
+function urlParams(url: string): URLSearchParams {
+  const start = url.indexOf("?");
+  return new URLSearchParams(start < 0 ? "" : url.slice(start + 1));
+}
+
+function explicitCa(params: URLSearchParams): string | undefined {
+  const inline = process.env.DATABASE_CA_CERT?.trim();
+  if (inline) return inline.replace(/\\n/g, "\n");
+  const path = process.env.PGSSLROOTCERT?.trim() || params.get("sslrootcert");
+  if (!path) return undefined;
   try {
-    const parsed = new URL(url);
-    const sslmode = (parsed.searchParams.get("sslmode") ?? process.env.PGSSLMODE ?? "").toLowerCase();
-    if (sslmode === "disable") return undefined;
-    const hosted =
-      /supabase\.co|neon\.tech|amazonaws\.com|pooler\.supabase\.com/i.test(parsed.hostname) ||
-      sslmode === "require" ||
-      sslmode === "verify-ca" ||
-      sslmode === "verify-full" ||
-      sslmode === "prefer";
-    if (!hosted) return undefined;
-    // Production TLS must verify the server certificate. sslmode=require used to
-    // disable verification, which allowed MITM on hosted Postgres.
-    return { rejectUnauthorized: true };
+    return readFileSync(path, "utf8");
   } catch {
-    const sslmode = (process.env.PGSSLMODE ?? "").toLowerCase();
-    if (sslmode === "require" || sslmode === "verify-ca" || sslmode === "verify-full" || sslmode === "prefer") {
-      return { rejectUnauthorized: true };
-    }
-    return undefined;
+    throw new ApiError(503, "STORE_UNAVAILABLE", STORE_CONNECT_MESSAGE);
   }
+}
+
+/** TLS for hosted Postgres always verifies the server certificate. */
+export function sslConfigForUrl(url: string): PgSslConfig | undefined {
+  const params = urlParams(url);
+  let host = params.get("host") ?? "";
+  if (!host) {
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      // Unparseable URL: decide from sslmode alone.
+    }
+  }
+  const sslmode = (params.get("sslmode") ?? process.env.PGSSLMODE ?? "").toLowerCase();
+  const supabase = SUPABASE_HOST.test(host);
+  // Supabase is always verified TLS, whatever the URL or PGSSLMODE asks for.
+  if (sslmode === "disable" && !supabase) return undefined;
+  const hosted =
+    supabase ||
+    /neon\.tech|amazonaws\.com/i.test(host) ||
+    ["require", "verify-ca", "verify-full", "prefer"].includes(sslmode);
+  if (!hosted) return undefined;
+  // Node's default trust store does not include Supabase's private root.
+  const ca = explicitCa(params) ?? (supabase ? SUPABASE_ROOT_2021_CA : undefined);
+  return ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: true };
+}
+
+/**
+ * node-postgres lets `sslmode` in the connection string overwrite `ssl`, which
+ * would drop our CA. Strip the SSL parameters whenever we set `ssl` ourselves.
+ */
+export function poolConfigForUrl(url: string): { connectionString: string; ssl?: PgSslConfig } {
+  const ssl = sslConfigForUrl(url);
+  if (!ssl) return { connectionString: url };
+  const params = urlParams(url);
+  for (const name of URL_SSL_PARAMS) params.delete(name);
+  const base = url.split("?")[0]!;
+  const query = params.toString();
+  return { connectionString: query ? `${base}?${query}` : base, ssl };
 }
 
 async function getPool(): Promise<PgPool> {
@@ -217,11 +273,10 @@ async function getPool(): Promise<PgPool> {
   }
   const { default: pg } = await import("pg");
   const pool = new pg.Pool({
-    connectionString: url,
+    ...poolConfigForUrl(url),
     max: 2,
     connectionTimeoutMillis: 8_000,
     idleTimeoutMillis: 10_000,
-    ssl: sslConfigForUrl(url),
   });
   pool.on("error", () => {
     // Idle client errors must not crash the process or leak connection details.
@@ -240,7 +295,7 @@ export async function resetPostgresPool(): Promise<void> {
 
 /** Lightweight connectivity probe for `/api/health`. Never returns connection strings or errors. */
 export async function pingPostgres(): Promise<boolean> {
-  if (!process.env.DATABASE_URL?.trim()) return true;
+  if (!process.env.DATABASE_URL?.trim()) return fileStoreAllowed();
   try {
     const pool = await getPool();
     await pool.query("SELECT 1");

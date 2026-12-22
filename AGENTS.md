@@ -48,6 +48,8 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 
 - Every new Postgres BFF table must align tenant keying with `006_workspace_snapshot.sql` (never add `REFERENCES distributor(id)` unless `db:migrate` + `seed` guarantees Postgres `distributor` rows).
 - Wrap append-only event/audit inserts + `workspace_snapshot` optimistic-lock updates in a **single atomic Postgres transaction**, mutating in-memory state only after commit so `409 STALE_STORE_REVISION` rolls back cleanly without deadlocking retries.
+- Production (`NODE_ENV=production` or `VERCEL=1`) without `DATABASE_URL` fails closed: store reads and writes return 503 and `/api/health` is unhealthy. Only an explicit `VOLTQUOTE_STORE=file` opts into the temp-file store.
+- Hosted Postgres TLS always verifies certificates. Supabase hosts trust the bundled root in `src/lib/supabase-ca.ts`; `DATABASE_CA_CERT` or `PGSSLROOTCERT` override it. `sslmode` in a connection string overwrites the `ssl` option in `pg`, so build pool config with `poolConfigForUrl`.
 - Add a `npm run test:db` conflict-rollback regression test for every new Postgres BFF write path.
 
 ### Hard Electrical Safety

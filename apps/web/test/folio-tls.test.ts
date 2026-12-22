@@ -27,7 +27,7 @@ describe("dynamic quote folio year and Postgres TLS", () => {
     ).toEqual({ rejectUnauthorized: true });
     expect(
       sslConfigForUrl("postgresql://app:secret@db.supabase.co:5432/postgres?sslmode=require"),
-    ).toEqual({ rejectUnauthorized: true });
+    ).toEqual({ rejectUnauthorized: true, ca: expect.stringContaining("BEGIN CERTIFICATE") });
     expect(
       sslConfigForUrl("postgresql://app:secret@voltquote.postgres.database.azure.com/voltquote?sslmode=verify-full"),
     ).toEqual({ rejectUnauthorized: true });
