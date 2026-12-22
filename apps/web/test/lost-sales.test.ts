@@ -1,3 +1,4 @@
+import { pendingReviewFlags } from "../src/lib/exception-review";
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as lostRoute } from "../../../app/api/rfqs/[id]/lost/route";
 import { POST as sendRoute } from "../../../app/api/rfqs/[id]/send/route";
@@ -38,10 +39,12 @@ async function clearLineGates(
     confirm_stale_copper?: boolean;
     status_override?: "POR_COTIZAR";
     margin_override?: { reason_code: "STRATEGIC_ACCOUNT"; supervisor_pin: string };
+    confirm_review?: boolean;
   } = { expected_quote_version: version };
   if (line.flags.includes("UOM_CONVERTED")) patch.confirm_uom = true;
   if (line.match_type === "EQUIVALENT") patch.confirm_equivalent_nom_disclaimer = true;
   if (line.flags.includes("STALE_COPPER")) patch.confirm_stale_copper = true;
+  if (pendingReviewFlags(line).length > 0) patch.confirm_review = true;
   if ((!line.matched_sku_id || line.traffic_light === "RED") && !line.flags.includes("BELOW_MARGIN_FLOOR")) {
     patch.status_override = "POR_COTIZAR";
   }
@@ -52,6 +55,7 @@ async function clearLineGates(
     patch.confirm_uom ||
     patch.confirm_equivalent_nom_disclaimer ||
     patch.confirm_stale_copper ||
+    patch.confirm_review ||
     patch.status_override ||
     patch.margin_override
   ) {

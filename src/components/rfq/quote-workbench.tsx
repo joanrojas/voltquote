@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BomReviewTable } from "@/components/rfq/bom-review-table";
+import { CreditHoldNotice } from "@/components/rfq/credit-hold-notice";
 import { MatchDrawer, type CatalogHit } from "@/components/rfq/match-drawer";
 import { SourcePane } from "@/components/rfq/source-pane";
 import { TotalsPanel } from "@/components/rfq/totals-panel";
@@ -16,7 +17,7 @@ import { partitionExceptionReview } from "@/lib/exception-review";
 import { workbenchEnterAction } from "@/components/rfq/workbench-utils";
 import type { ApprovalGateResult, RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
-type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR";
+type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR" | "DISCARDED";
 
 export function QuoteWorkbench() {
   const params = useParams<{ id: string }>();
@@ -37,6 +38,7 @@ export function QuoteWorkbench() {
   const [toast, setToast] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [debouncedQ, setDebouncedQ] = useState("");
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [creditAck, setCreditAck] = useState<string | null>(null);
 
   const session = useQuery({
     queryKey: ["session"],
@@ -57,6 +59,7 @@ export function QuoteWorkbench() {
       return showGreens ? [...partitioned.exceptions, ...partitioned.greens] : partitioned.exceptions;
     }
     if (lane === "ALL") return visibleLines;
+    if (lane === "DISCARDED") return lines.filter((line) => line.status_override === "DISCARDED");
     if (lane === "POR_COTIZAR") return visibleLines.filter((line) => line.status_override === "POR_COTIZAR");
     return visibleLines.filter((line) => line.traffic_light === lane && line.status_override !== "POR_COTIZAR");
   }, [lane, lines, partitioned.exceptions, partitioned.greens, showGreens]);
@@ -82,8 +85,13 @@ export function QuoteWorkbench() {
         body: JSON.stringify({ expected_quote_version: data.quote.version, ...body }),
       });
     },
-    onSuccess: async () => {
-      setToast({ kind: "ok", text: "Línea actualizada" });
+    onSuccess: async (_result, payload) => {
+      setToast({
+        kind: "ok",
+        text: payload.discard_line
+          ? "Línea descartada. Puedes restaurarla en el filtro Descartadas."
+          : "Línea actualizada",
+      });
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
       setBusyLine(null);
     },
@@ -124,7 +132,10 @@ export function QuoteWorkbench() {
       return api<RfqWorkspaceResponse>(`/api/rfqs/${rfqId}/approve`, {
         method: "POST",
         headers: { "Idempotency-Key": newIdempotencyKey() },
-        body: JSON.stringify({ expected_quote_version: data.quote.version }),
+        body: JSON.stringify({
+          expected_quote_version: data.quote.version,
+          ...(creditAck ? { acknowledged_credit_status: creditAck } : {}),
+        }),
       });
     },
     onSuccess: async () => {
@@ -132,8 +143,10 @@ export function QuoteWorkbench() {
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
       router.push(`/rfqs/${rfqId}/preview`);
     },
-    onError: (error: Error) =>
-      setToast({ kind: "error", text: error.message || "No se pudo aprobar la cotización. Revisa los bloqueos." }),
+    onError: async (error: Error) => {
+      setToast({ kind: "error", text: error.message || "No se pudo aprobar la cotización. Revisa los bloqueos." });
+      await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
+    },
   });
 
   useEffect(() => {
@@ -279,8 +292,13 @@ export function QuoteWorkbench() {
   const isDocument = data.source_preview.kind === "DOCUMENT";
   // A photo or PDF opens with its original visible: the rep has to compare it.
   const sourceOpen = sourceToggle ?? isDocument;
-  const blocked = data.approval_gates.filter((gate) => gate.blocked);
-  const canApprove = blocked.length === 0 && data.quote.status === "DRAFT" && !patch.isPending;
+  const draft = data.quote.status === "DRAFT";
+  const creditAcknowledged = Boolean(data.credit_hold && data.credit_hold.status === creditAck);
+  // The server checks the acknowledgement again when the quote is approved.
+  const blocked = draft
+    ? data.approval_gates.filter((gate) => gate.blocked && !(gate.code === "CREDIT_HOLD" && creditAcknowledged))
+    : [];
+  const canApprove = draft && blocked.length === 0 && !patch.isPending;
 
   return (
     <main className="flex h-[calc(100vh-56px)] flex-col" data-testid="quote-workbench">
@@ -298,6 +316,15 @@ export function QuoteWorkbench() {
         onApprove={() => approve.mutate()}
       />
 
+      {data.credit_hold ? (
+        <div className="border-b px-4 py-2">
+          <CreditHoldNotice
+            hold={data.credit_hold}
+            checked={creditAcknowledged}
+            onCheck={draft ? (checked) => setCreditAck(checked ? data.credit_hold!.status : null) : undefined}
+          />
+        </div>
+      ) : null}
       {blocked.length > 0 ? (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-950">
           Bloqueos: {blocked.map((gate) => gate.message).join(" · ")}

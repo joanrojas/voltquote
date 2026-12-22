@@ -1,6 +1,28 @@
-import type { Distributor, Quote } from "@voltquote/schema";
-import { needsReadingReview, requiresNomDisclaimer } from "./exception-review";
-import type { AppUser, ApprovalGateResult, WorkspaceQuoteLine } from "./types";
+import type { CanonicalCustomerRecord, Distributor, Quote } from "@voltquote/schema";
+import { flagReason, needsReadingReview, pendingReviewFlags, requiresNomDisclaimer } from "./exception-review";
+import type { AppUser, ApprovalGateResult, CreditHoldView, StoredRfq, WorkspaceQuoteLine } from "./types";
+
+const CREDIT_HOLD_LABEL: Record<string, string> = {
+  HOLD: "Crédito en revisión",
+  OVERDUE: "Crédito con pagos vencidos",
+  INACTIVE: "Cliente inactivo",
+};
+
+/** An acknowledgement covers one buyer and one credit status. */
+export function creditHoldView(
+  stored: Pick<StoredRfq, "rfq" | "credit_hold_ack">,
+  customer: CanonicalCustomerRecord | null,
+): CreditHoldView | null {
+  const status = String(customer?.credit_status ?? "").toUpperCase();
+  const label = CREDIT_HOLD_LABEL[status];
+  if (!label) return null;
+  const ack = stored.credit_hold_ack;
+  return {
+    status,
+    label,
+    acknowledged: ack?.credit_status === status && ack.customer_id === stored.rfq.customer_id,
+  };
+}
 
 function activeLines(lines: WorkspaceQuoteLine[]): WorkspaceQuoteLine[] {
   return lines.filter((line) => line.status_override !== "POR_COTIZAR" && line.status_override !== "DISCARDED");
@@ -42,6 +64,7 @@ export function evaluateApprovalGates(
   lines: WorkspaceQuoteLine[],
   distributor: Distributor,
   _user: AppUser,
+  creditHold: CreditHoldView | null = null,
 ): ApprovalGateResult[] {
   const live = activeLines(lines);
 
@@ -53,6 +76,13 @@ export function evaluateApprovalGates(
         !confirmationHolds(line, Boolean(line.uom_confirmed_by_user_id)),
     )
     .map((line) => line.id);
+  const reviewLines = live.filter((line) => pendingReviewFlags(line).length > 0);
+  const reviewReasons = [
+    ...new Set(
+      reviewLines.flatMap((line) => pendingReviewFlags(line).map((flag) => flagReason(flag).reason)),
+    ),
+  ];
+  const creditBlocked = creditHold !== null && !creditHold.acknowledged;
   const readingIds = live.filter(needsReadingReview).map((line) => line.id);
   const eqIds = live
     .filter((line) => requiresNomDisclaimer(line) && !line.equivalent_confirmed_by_user_id)
@@ -111,6 +141,23 @@ export function evaluateApprovalGates(
           ? `${readingIds.length} línea(s) de foto o PDF con lectura sin confirmar`
           : "Lecturas de foto o PDF confirmadas",
       line_ids: readingIds,
+    },
+    {
+      code: "UNCONFIRMED_LINE_REVIEW",
+      blocked: reviewLines.length > 0,
+      message:
+        reviewLines.length > 0
+          ? `${reviewLines.length} línea(s) por confirmar o cambiar: ${reviewReasons.join(" ")}`
+          : "Líneas dudosas confirmadas",
+      line_ids: reviewLines.map((line) => line.id),
+    },
+    {
+      code: "CREDIT_HOLD",
+      blocked: creditBlocked,
+      message: creditBlocked
+        ? `${creditHold.label}: reconoce el aviso de crédito para aprobar`
+        : "Sin avisos de crédito pendientes",
+      line_ids: [],
     },
     {
       code: "UNCONFIRMED_EQUIVALENT",

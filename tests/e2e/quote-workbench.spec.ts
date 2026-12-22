@@ -28,6 +28,62 @@ test.describe("Quote workbench redesign", () => {
     await expect(page.getByText(/Serie \/ montaje/).first()).toBeVisible();
   });
 
+  test("blocks a doubtful line until one click confirms it, and restores a discarded line", async ({ page }) => {
+    await createTextRfq(page, "500 pastillas QO 1P 20A");
+    const reasons = page.getByTestId("line-reasons-1");
+    const approve = page.getByRole("button", { name: "Aprobar y Generar Cotización" });
+    await expect(reasons).toContainText("La existencia no cubre la cantidad cotizada.");
+    await expect(page.getByTestId("bom-review-table").getByText("Revisar", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Máximo permitido: \d/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Aprobar Verdes (Ctrl+Enter)" })).toBeVisible();
+    await expect(approve).toBeDisabled();
+
+    await page.getByRole("button", { name: "Descartar línea" }).click();
+    await page.getByRole("button", { name: "Descartadas (1)" }).click();
+    await page.getByRole("button", { name: "Restaurar línea" }).click();
+    await page.getByRole("button", { name: "Todas (1)" }).click();
+    await expect(approve).toBeDisabled();
+
+    await reasons.getByRole("button", { name: /^Confirmar línea/ }).click();
+    await expect(page.getByText("Línea revisada y confirmada")).toBeVisible();
+    await expect(approve).toBeEnabled();
+    await approve.click();
+    await page.waitForURL(/\/preview$/);
+    await expect(page.getByRole("heading", { name: /· Aprobada$/ })).toBeVisible();
+  });
+
+  test("requires acknowledging a credit hold before approving", async ({ page, request }) => {
+    const customer = await apiJson<{ id: string }>(request, "/api/customers", {
+      method: "POST",
+      data: {
+        commercial_name: `Comprador en revisión ${Date.now()}`,
+        commercial_terms: "EN_REVISION",
+        default_discount_pct: 0,
+      },
+    });
+    expect(customer.status).toBe(201);
+    const created = await apiJson<{ rfq: { id: string } }>(request, "/api/rfqs", {
+      method: "POST",
+      headers: { "Idempotency-Key": `e2e-credit-${Date.now()}` },
+      data: {
+        pasted_text: "3 pastillas QO 1P 20A",
+        customer_id: customer.body.id,
+      },
+    });
+    expect(created.status).toBe(201);
+    const notice = page.getByTestId("credit-hold-notice");
+    await page.goto(`/rfqs/${created.body.rfq.id}/preview`);
+    await expect(notice).toContainText("Crédito en revisión");
+    await page.goto(`/rfqs/${created.body.rfq.id}`);
+    await expect(notice).toContainText("Crédito en revisión");
+    const approve = page.getByRole("button", { name: "Aprobar y Generar Cotización" });
+    await expect(approve).toBeDisabled();
+    await notice.getByRole("checkbox").check();
+    await approve.click();
+    await page.waitForURL(/\/preview$/);
+    await expect(notice).toContainText("se reconoció");
+  });
+
   test("shows an actionable Spanish error when the workbench fails to load", async ({ page, request }) => {
     const created = await apiJson<{ rfq: { id: string } }>(request, "/api/rfqs", {
       method: "POST",

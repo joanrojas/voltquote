@@ -21,6 +21,7 @@ const PatchQuoteLineSchema = z
     discard_line: z.boolean().optional(),
     confirm_uom: z.boolean().optional(),
     confirm_reading: z.boolean().optional(),
+    confirm_review: z.boolean().optional(),
     confirm_equivalent_nom_disclaimer: z.boolean().optional(),
     confirm_stale_copper: z.boolean().optional(),
     copper_confirm_note: z.string().optional(),

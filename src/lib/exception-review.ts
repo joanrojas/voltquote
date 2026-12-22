@@ -17,8 +17,128 @@ export function requiresNomDisclaimer(
   return Boolean(line.nom_disclaimer_required);
 }
 
+const REVIEW_FLAGS: QuoteLineFlag[] = ["AMBIGUOUS_MATCH", "MISSING_SPEC", "POLES_UNCONFIRMED", "LOW_STOCK"];
+
+const FLAG_REASONS: Record<QuoteLineFlag, { reason: string; action: string }> = {
+  STALE_COPPER: {
+    reason: "El precio de cobre ya venció.",
+    action: "Verifica el precio vigente y confírmalo.",
+  },
+  UOM_CONVERTED: {
+    reason: "La unidad pedida se convirtió a la unidad de venta.",
+    action: "Revisa la conversión y confirma la UoM.",
+  },
+  UOM_ROUNDING: {
+    reason: "La cantidad se redondeó al empaque completo.",
+    action: "Confirma con el cliente que acepta el empaque completo.",
+  },
+  UOM_ERROR: {
+    reason: "La unidad pedida no se puede convertir para este SKU.",
+    action: "Cambia la unidad o el SKU, o márcala Por Cotizar.",
+  },
+  BELOW_MARGIN_FLOOR: {
+    reason: "El margen quedó bajo el piso mínimo.",
+    action: "Baja el descuento o pide autorización con PIN de supervisor.",
+  },
+  LOW_STOCK: {
+    reason: "La existencia no cubre la cantidad cotizada.",
+    action: "Ajusta la cantidad o el SKU, o confirma que se cotiza con surtido pendiente.",
+  },
+  ZERO_STOCK: {
+    reason: "No hay existencia en ninguna sucursal.",
+    action: "Elige otro SKU o márcala Por Cotizar.",
+  },
+  EQUIVALENT_SUGGESTED: {
+    reason: "Se propone una marca o serie distinta a la solicitada.",
+    action: "Revisa el montaje y confirma el aviso NOM, o elige otro SKU.",
+  },
+  MISSING_SPEC: {
+    reason: "Falta un dato técnico en lo solicitado.",
+    action: "Valida el dato con el cliente y confirma el SKU, o cámbialo.",
+  },
+  AMBIGUOUS_MATCH: {
+    reason: "La descripción puede corresponder a más de un SKU.",
+    action: "Compara el SKU con lo solicitado y confírmalo, o elige otro.",
+  },
+  LINE_VALUE_OUTLIER: {
+    reason: "El importe es inusualmente alto; puede haber un error de unidad.",
+    action: "Corrige la unidad o la cantidad, o márcala Por Cotizar.",
+  },
+  USD_FX_APPLIED: {
+    reason: "El precio de lista está en dólares.",
+    action: "Verifica el tipo de cambio de la cotización.",
+  },
+  POLES_UNCONFIRMED: {
+    reason: "El cliente no indicó el número de polos.",
+    action: "Valida los polos con el cliente y confirma el SKU, o cámbialo.",
+  },
+};
+
+export function flagReason(flag: QuoteLineFlag): { reason: string; action: string } {
+  return FLAG_REASONS[flag];
+}
+
+/** Flags that only a person can clear, minus those confirmed for this exact SKU, quantity and unit. */
+export function pendingReviewFlags(
+  line: Pick<
+    WorkspaceQuoteLine,
+    "flags" | "matched_sku_id" | "requested_qty" | "requested_uom" | "review_confirmation"
+  >,
+): QuoteLineFlag[] {
+  if (!line.matched_sku_id) return [];
+  const confirmation = line.review_confirmation;
+  const confirmed =
+    confirmation &&
+    confirmation.sku_code === line.matched_sku_id &&
+    confirmation.quantity === line.requested_qty &&
+    confirmation.uom === line.requested_uom
+      ? confirmation.flags
+      : [];
+  return line.flags.filter((flag) => REVIEW_FLAGS.includes(flag) && !confirmed.includes(flag));
+}
+
+export interface LineAttentionReason {
+  code: string;
+  reason: string;
+  action: string;
+}
+
+/** Why a yellow or red line needs a person, and what to do about it. */
+export function lineAttentionReasons(line: WorkspaceQuoteLine): LineAttentionReason[] {
+  if (!line.matched_sku_id || line.match_type === "UNMATCHED") {
+    return [
+      {
+        code: "UNMATCHED",
+        reason: "No se identificó un SKU del catálogo.",
+        action: "Búscalo en el catálogo o márcala Por Cotizar.",
+      },
+    ];
+  }
+  const flags = new Set(resolvedFlags(line).filter((flag) => flag !== "USD_FX_APPLIED"));
+  if (lineUomError(line)) flags.add("UOM_ERROR");
+  if (requiresNomDisclaimer(line) && !line.equivalent_confirmed_by_user_id) flags.add("EQUIVALENT_SUGGESTED");
+  const reasons: LineAttentionReason[] = [...flags].map((flag) => ({ code: flag, ...FLAG_REASONS[flag] }));
+  if (needsReadingReview(line)) {
+    reasons.push({
+      code: "READING",
+      reason: "La lectura de la foto o PDF es dudosa.",
+      action: "Compárala con el original y confirma la lectura.",
+    });
+  }
+  return reasons;
+}
+
+export function lineStatusLabel(line: Pick<WorkspaceQuoteLine, "status_override" | "traffic_light">): string {
+  if (isDiscardedLine(line)) return "Descartada";
+  if (isPorCotizarLine(line)) return "Por cotizar";
+  if (line.traffic_light === "GREEN") return "Verde";
+  return line.traffic_light === "YELLOW" ? "Revisar" : "Bloqueada";
+}
+
 export function resolvedFlags(line: WorkspaceQuoteLine): QuoteLineFlag[] {
+  const pendingReview = pendingReviewFlags(line);
   return line.flags.filter((flag) => {
+    if (REVIEW_FLAGS.includes(flag)) return pendingReview.includes(flag);
     if ((flag === "UOM_CONVERTED" || flag === "UOM_ROUNDING") && line.uom_confirmed_by_user_id) {
       return false;
     }
