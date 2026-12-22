@@ -14,6 +14,8 @@ const MAX_TOTAL_INFLATED_BYTES = 20 * 1024 * 1024;
 const MAX_TEXT_RUNS = 20_000;
 
 interface PdfObject {
+  id: string;
+  /** Syntax only: strings and comments are blanked and #xx names are decoded. */
   dict: string;
   stream: Buffer | null;
 }
@@ -48,91 +50,140 @@ class InflateBudget {
   }
 }
 
-/** Forward-only search. The cached hit keeps hostile files linear. */
-function forwardFinder(source: string, needle: string): (from: number) => number {
-  let hit = 0;
-  let searched = false;
-  return (from) => {
-    if (!searched || (hit !== -1 && hit < from)) {
-      hit = source.indexOf(needle, from);
-      searched = true;
-    }
-    return hit;
-  };
+const OBJECT_HEADER = /(\d{1,10})\s{1,4}\d{1,5}\s{1,4}obj\b/;
+const PDF_TOKEN = /%[^\r\n]*|[\s\0]+|<<|>>|<[^<>]*>|\/?[^\s\0%()<>[\]{}/]+|[^]/y;
+
+/** PDF names may hide characters as #xx. */
+function decodeNames(source: string): string {
+  return source.replace(/#([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
 }
 
-function readIndirectObjects(raw: string): PdfObject[] {
-  const objects: PdfObject[] = [];
-  const header = /\d{1,10}\s{1,4}\d{1,5}\s{1,4}obj\b/g;
-  const findEnd = forwardFinder(raw, "endobj");
-  const findStream = forwardFinder(raw, "stream");
-  while (header.exec(raw)) {
-    const start = header.lastIndex;
-    const end = findEnd(start);
-    const streamAt = findStream(start);
-    if (streamAt !== -1 && (end === -1 || streamAt < end)) {
-      let dataStart = streamAt + "stream".length;
-      if (raw[dataStart] === "\r") dataStart += 1;
-      if (raw[dataStart] === "\n") dataStart += 1;
-      const dataEnd = raw.indexOf("endstream", dataStart);
-      if (dataEnd === -1) break;
-      objects.push({
-        dict: raw.slice(start, streamAt),
-        stream: Buffer.from(raw.slice(dataStart, dataEnd), "latin1"),
-      });
-      header.lastIndex = dataEnd + "endstream".length;
+/**
+ * Walks real PDF tokens up to `endobj` or a `stream` that follows `>>`, so text
+ * inside strings and comments never acts as a keyword. Misplaced keywords and
+ * unterminated strings are rejected instead of guessed.
+ */
+function readSyntax(source: string, start: number): { dict: string; next: number; stop: "endobj" | "stream" | null } {
+  const parts: string[] = [];
+  let previous = "";
+  let i = start;
+  while (i < source.length) {
+    if (source[i] === "(") {
+      i = readLiteralString(source, i).next;
+      if (i > source.length) throw invalidPdf();
+      previous = "()";
+      parts.push(previous);
       continue;
     }
-    if (end === -1) break;
-    objects.push({ dict: raw.slice(start, end), stream: null });
-    header.lastIndex = end;
+    PDF_TOKEN.lastIndex = i;
+    const token = PDF_TOKEN.exec(source)![0];
+    i += token.length;
+    if (token[0] === "%" || /^[\s\0]/.test(token)) {
+      parts.push(" ");
+      continue;
+    }
+    if (token[0] !== "/" && token.endsWith("endobj")) return { dict: parts.join(""), next: i, stop: "endobj" };
+    if (token === "stream") {
+      if (previous !== ">>") throw invalidPdf();
+      return { dict: parts.join(""), next: i, stop: "stream" };
+    }
+    previous = token;
+    parts.push(token[0] === "/" ? decodeNames(token) : token.length > 2 && token[0] === "<" ? "<>" : token);
   }
-  return objects;
+  return { dict: parts.join(""), next: i, stop: null };
+}
+
+interface PdfStructure {
+  objects: PdfObject[];
+  /** Everything between objects, trailers included. */
+  gaps: string;
+  /** All bytes outside stream data, strings and comments included. */
+  text: string;
+}
+
+/** Fails closed: an object that cannot be delimited would hide the ones after it. */
+function readIndirectObjects(raw: string): PdfStructure {
+  const objects: PdfObject[] = [];
+  const gaps: string[] = [];
+  const text: string[] = [];
+  const header = new RegExp(OBJECT_HEADER, "g");
+  let cursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = header.exec(raw))) {
+    gaps.push(raw.slice(cursor, match.index));
+    const id = match[1]!;
+    const start = header.lastIndex;
+    const { dict, next, stop } = readSyntax(raw, start);
+    if (!stop) throw invalidPdf();
+    text.push(raw.slice(cursor, next));
+    cursor = next;
+    let stream: Buffer | null = null;
+    if (stop === "stream") {
+      const lineEnd = /[ \t]*(?:\r\n|\n|\r)/y;
+      lineEnd.lastIndex = next;
+      if (!lineEnd.test(raw)) throw invalidPdf();
+      const dataEnd = raw.indexOf("endstream", lineEnd.lastIndex);
+      if (dataEnd === -1) throw invalidPdf();
+      const data = raw.slice(lineEnd.lastIndex, dataEnd);
+      // A viewer can reach an object placed inside stream data through the xref table.
+      if (OBJECT_HEADER.test(data)) throw invalidPdf();
+      stream = Buffer.from(data, "latin1");
+      cursor = dataEnd + "endstream".length;
+    }
+    objects.push({ id, dict, stream });
+    header.lastIndex = cursor;
+  }
+  gaps.push(raw.slice(cursor));
+  text.push(raw.slice(cursor));
+  // An `obj` keyword left between objects is a header this reader did not recognize.
+  if (gaps.some((gap) => /\bobj\b/.test(gap))) throw invalidPdf();
+  return { objects, gaps: gaps.join("\n"), text: text.join("\n") };
 }
 
 /** PDF 1.5 files keep dictionaries, pages included, in compressed object streams. */
-function expandObjectStreams(objects: PdfObject[], budget: InflateBudget): PdfObject[] {
+function expandObjectStreams(objects: PdfObject[], budget: InflateBudget): { objects: PdfObject[]; text: string } {
   const expanded: PdfObject[] = [];
+  const text: string[] = [];
   for (const object of objects) {
     if (!object.stream || !/\/ObjStm\b/.test(object.dict)) continue;
     const first = Number(/\/First\s{1,4}(\d{1,8})/.exec(object.dict)?.[1] ?? Number.NaN);
-    if (!Number.isFinite(first)) throw invalidPdf();
+    const unreadable = /\/Filter\b/.test(object.dict) && !/\/FlateDecode\b/.test(object.dict);
+    if (!Number.isFinite(first) || unreadable) throw invalidPdf();
     const content = budget.inflate(object).toString("latin1");
-    const offsets = content
+    text.push(content);
+    const index = content
       .slice(0, first)
       .trim()
-      .split(/\s+/)
-      .filter((_, idx) => idx % 2 === 1)
-      .map(Number);
+      .split(/\s+/);
+    const offsets = index.filter((_, idx) => idx % 2 === 1).map(Number);
+    if (offsets.length === 0) throw invalidPdf();
     offsets.forEach((offset, idx) => {
       if (!Number.isInteger(offset) || offset < (offsets[idx - 1] ?? 0)) throw invalidPdf();
       const next = offsets[idx + 1];
-      expanded.push({
-        dict: content.slice(first + offset, next === undefined ? undefined : first + next),
-        stream: null,
-      });
+      const body = readSyntax(content.slice(first + offset, next === undefined ? undefined : first + next), 0);
+      if (body.stop) throw invalidPdf();
+      expanded.push({ id: index[idx * 2]!, dict: body.dict, stream: null });
     });
   }
-  return expanded;
+  return { objects: expanded, text: text.join("\n") };
 }
 
+/** The larger of the declared count and the page objects found, so neither can hide pages. */
 function countPages(objects: PdfObject[]): number {
-  let tree = 0;
-  let leaves = 0;
-  for (const { dict } of objects) {
+  let declared = 0;
+  // Incremental saves repeat a page under the same object number.
+  const pages = new Set<string>();
+  for (const { id, dict } of objects) {
     if (/\/Type\s{0,4}\/Pages\b/.test(dict)) {
-      tree = Math.max(tree, Number(/\/Count\s{1,4}(\d{1,8})/.exec(dict)?.[1] ?? 0));
-    } else if (/\/Type\s{0,4}\/Page\b/.test(dict)) {
-      leaves += 1;
+      declared = Math.max(declared, Number(/\/Count\s{1,4}(\d{1,8})/.exec(dict)?.[1] ?? 0));
     }
+    if (/\/Type\s{0,4}\/Page\b/.test(dict)) pages.add(id);
   }
-  return tree || leaves;
+  return Math.max(declared, pages.size);
 }
 
-function hasActiveContent(dict: string): boolean {
-  // PDF names may hide characters as #xx.
-  const names = dict.replace(/#([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
-  return /\/(?:JavaScript|JS|Launch|EmbeddedFiles?|RichMedia)\b/.test(names);
+function hasActiveContent(text: string): boolean {
+  return /\/(?:JavaScript|JS|Launch|EmbeddedFiles?|RichMedia)\b/.test(decodeNames(text));
 }
 
 export function inspectPdf(buffer: Buffer): PdfInspection {
@@ -140,18 +191,18 @@ export function inspectPdf(buffer: Buffer): PdfInspection {
   if (!raw.startsWith("%PDF-")) throw invalidPdf();
   const budget = new InflateBudget();
   const direct = readIndirectObjects(raw);
-  const trailerAt = raw.lastIndexOf("trailer");
-  const trailer = trailerAt === -1 ? "" : raw.slice(trailerAt, trailerAt + 4_096);
   const encrypted =
-    /\/Encrypt\b/.test(trailer) || direct.some(({ dict }) => /\/XRef\b/.test(dict) && /\/Encrypt\b/.test(dict));
+    /\/Encrypt\b/.test(decodeNames(direct.gaps)) ||
+    direct.objects.some(({ dict }) => /\/XRef\b/.test(dict) && /\/Encrypt\b/.test(dict));
   if (encrypted) return { pages: 0, encrypted, activeContent: false, textRows: null };
 
-  const objects = [...direct, ...expandObjectStreams(direct, budget)];
+  const compressed = expandObjectStreams(direct.objects, budget);
   return {
-    pages: countPages(objects),
+    pages: countPages([...direct.objects, ...compressed.objects]),
     encrypted,
-    activeContent: objects.some(({ dict }) => hasActiveContent(dict)),
-    textRows: readTextRows(direct, budget),
+    // Scans the source text, not the parsed objects, so a parser slip cannot hide a script.
+    activeContent: hasActiveContent(direct.text) || hasActiveContent(compressed.text),
+    textRows: readTextRows(direct.objects, budget),
   };
 }
 
@@ -387,17 +438,24 @@ function groupRows(runs: TextRun[]): string[] | null {
 }
 
 function readTextRows(objects: PdfObject[], budget: InflateBudget): string[] | null {
-  let found: TextRun[] | null = null;
+  // Expand every stream before any early return, so the size limits always apply.
+  const contents: string[] = [];
+  let unreadable = false;
   for (const object of objects) {
     if (!object.stream) continue;
     if (/\/(?:Image|XRef|ObjStm|Metadata|Length1|CIDFontType0C|Type1C|OpenType)\b/.test(object.dict)) continue;
-    let content: string;
     try {
-      content = budget.inflate(object).toString("latin1");
-    } catch {
-      // Unreadable stream: a visual reading is the only safe option.
-      return null;
+      contents.push(budget.inflate(object).toString("latin1"));
+    } catch (error) {
+      // Over the limit is a rejection. Another encoding only means a visual reading.
+      if (error instanceof ApiError && error.status === 413) throw error;
+      unreadable = true;
     }
+  }
+  if (unreadable) return null;
+
+  let found: TextRun[] | null = null;
+  for (const content of contents) {
     const runs = readTextRuns(content);
     if (!runs) return null;
     if (runs.length === 0) continue;
@@ -409,6 +467,6 @@ function readTextRows(objects: PdfObject[], budget: InflateBudget): string[] | n
   const rows = groupRows(found);
   if (!rows?.length) return null;
   // Control characters mean glyph ids of an embedded font, not text.
-  if (rows.some((row) => /[\u0000-\u001f\u0080-\u009f\ufffd]/.test(row))) return null;
+  if (rows.some((row) => /[\u0000-\u001f\u0080-\u009f�]/.test(row))) return null;
   return rows;
 }

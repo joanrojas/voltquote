@@ -366,6 +366,114 @@ describe("upload boundary", () => {
   });
 });
 
+describe("malware scanner endpoint", () => {
+  it("requires HTTPS and sends no empty Authorization header", async () => {
+    stubVision([line({ rawLine: "3 pastillas QO de 20", quantity: 3 })]);
+    const fetchMock = vi.fn(async (_url: URL, _init: RequestInit) => Response.json({ clean: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const file = { name: "a.jpg", buffer: JPEG };
+    for (const url of ["http://scan.example.test", "file:///tmp/scan", "no es una url"]) {
+      process.env.MALWARE_SCAN_URL = url;
+      await expect(readDocumentIntake(file)).rejects.toMatchObject({ status: 503, code: "SCAN_UNAVAILABLE" });
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    process.env.MALWARE_SCAN_URL = "https://scan.example.test";
+    await readDocumentIntake(file);
+    expect(fetchMock.mock.calls[0]![1].headers).not.toHaveProperty("Authorization");
+    process.env.MALWARE_SCAN_KEY = "test-key";
+    await readDocumentIntake(file);
+    expect(fetchMock.mock.calls[1]![1].headers).toMatchObject({ Authorization: "Bearer test-key" });
+  });
+});
+
+describe("hostile PDF structure", () => {
+  const list = textPage(["3 pastillas QO de 20"]);
+  const script = "<< /Type /Action /S /JavaScript /JS (app.alert(1)) >>";
+  /** Adds raw objects before the page tree of an otherwise valid 1-page list. */
+  const withObjects = (objects: string, base = pdf(list)) =>
+    Buffer.from(base.toString("latin1").replace("%PDF-1.4\n", `%PDF-1.4\n${objects}\n`), "latin1");
+  const flate = (id: number, data: Buffer, dict = "") =>
+    `${id} 0 obj << ${dict} /Filter /FlateDecode /Length ${data.length} >> stream\n${data.toString("latin1")}\nendstream\nendobj`;
+
+  it("rejects a compressed bomb with 413 and stores nothing", async () => {
+    const extract = stubVision([line({ rawLine: "3 pastillas QO de 20", quantity: 3 })]);
+    const bomb = deflateSync(Buffer.alloc(MAX_UPLOAD_BYTES + 1, 32));
+    const tenant = await sandboxTenant();
+    const bombs = [
+      pdf(" ".repeat(MAX_UPLOAD_BYTES + 1), { deflate: true }),
+      // An unreadable or hidden-text stream first must not skip the check.
+      withObjects(`${flate(30, Buffer.from("no es deflate"))}\n${flate(31, bomb)}`),
+      withObjects(flate(31, bomb), pdf(textPage(["3 pastillas QO de 20"], "3 Tr"))),
+      // Same filter with an escaped name.
+      withObjects(flate(31, bomb).replace("/FlateDecode", "/Fl#61teDecode")),
+    ];
+    for (const [idx, buffer] of bombs.entries()) {
+      await expect(createRfq(tenant, photo(buffer, "lista.pdf"), `idem-bomb-${idx}`)).rejects.toMatchObject({
+        status: 413,
+        code: "PAYLOAD_TOO_LARGE",
+      });
+    }
+    expect(extract).not.toHaveBeenCalled();
+    expect(
+      [...getStore(SANDBOX_DISTRIBUTOR_ID).rfqs.values()].some((r) => r.source_preview.kind === "DOCUMENT"),
+    ).toBe(false);
+  });
+
+  it("still sends a stream in another encoding to the visual reader", async () => {
+    const extract = stubVision([line({ rawLine: "3 pastillas QO de 20", quantity: 3 })]);
+    await readDocumentIntake({
+      name: "a.pdf",
+      buffer: withObjects(flate(30, Buffer.from("Gar8O~>"), "/DecodeParms null")),
+    });
+    expect(extract).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let the word stream in a string or comment hide later objects", () => {
+    for (const decoy of [
+      "20 0 obj << /Title (stream) >> endobj",
+      "20 0 obj << /Title (stream\nx) >> endobj",
+      "20 0 obj << /Title (a \\) >> stream\n) >> endobj",
+      "20 0 obj << /Title (endobj) >> endobj",
+      "20 0 obj << /A 1 % >> stream\n>> endobj",
+    ]) {
+      const clean = inspectPdf(withObjects(decoy));
+      expect(clean).toMatchObject({ pages: 1, activeContent: false, textRows: ["3 pastillas QO de 20"] });
+      expect(inspectPdf(withObjects(`${decoy}\n21 0 obj ${script} endobj`)).activeContent).toBe(true);
+      const pages = "21 0 obj << /Type /Page >> endobj\n22 0 obj << /Type /Page >> endobj";
+      expect(inspectPdf(withObjects(`${decoy}\n${pages}`)).pages).toBe(3);
+    }
+  });
+
+  it("fails closed when an object cannot be delimited or is hidden in stream data", () => {
+    for (const objects of [
+      "20 0 obj << /Length 5 >> stream\nabc",
+      "20 0 obj << /Title (sin cerrar endobj",
+      "20 0 obj stream\nabc\nendstream endobj",
+      `20 0 obj << /Length 0 >> stream\n21 0 obj ${script} endobj\nendstream endobj`,
+      `20 % x\n0 obj ${script} endobj`,
+    ]) {
+      // Only the first case needs a file without a later endstream.
+      const base = objects.endsWith("abc")
+        ? Buffer.from("%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n", "latin1")
+        : pdf(list);
+      expect(() => inspectPdf(withObjects(objects, base))).toThrow(/no es un PDF válido/);
+    }
+  });
+
+  it("finds escaped names and compressed objects", () => {
+    expect(inspectPdf(withObjects("20 0 obj << /S /Java#53cript >> endobj")).activeContent).toBe(true);
+    expect(inspectPdf(withObjects("20 0 obj << /Type /P#61ge >> endobj")).pages).toBe(2);
+    const packed = (body: string) => {
+      const index = "40 0 ";
+      return flate(20, deflateSync(Buffer.from(index + body)), `/Type /ObjStm /N 1 /First ${index.length}`);
+    };
+    expect(inspectPdf(withObjects(packed(script))).activeContent).toBe(true);
+    expect(inspectPdf(withObjects(packed("<< /Type /Page >>"))).pages).toBe(2);
+    expect(inspectPdf(withObjects(packed("<< /Title (stream) >>")))).toMatchObject({ pages: 1, activeContent: false });
+  });
+});
+
 describe("1-page PDF", () => {
   const rows = ["Buen dia, favor de cotizar", "3 pastillas QO de 20", "100 m cable 12 negro THW Condumex"];
 

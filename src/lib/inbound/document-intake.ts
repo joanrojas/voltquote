@@ -9,7 +9,7 @@ import { ApiError } from "../errors";
 import type { SourcePreviewLine } from "../types";
 import { assertUploadBuffersWithinCap, unsupportedRfqUpload } from "../upload-limits";
 import { inspectPdf } from "./pdf-document";
-import { MAX_DOCUMENT_LINES, resolveDocumentVisionExtractor } from "./vision-extractor";
+import { MAX_DOCUMENT_LINES, resolveDocumentVisionExtractor, secureEndpoint } from "./vision-extractor";
 
 export type DocumentMime = "image/jpeg" | "image/png" | "image/webp" | "application/pdf";
 
@@ -67,13 +67,16 @@ function rejectedFile(message: string): ApiError {
 async function scanForMalware(buffer: Buffer): Promise<void> {
   const url = process.env.MALWARE_SCAN_URL?.trim();
   if (!url) return;
+  const key = process.env.MALWARE_SCAN_KEY?.trim();
   let clean: unknown;
   try {
-    const response = await fetch(url, {
+    const endpoint = secureEndpoint(url);
+    if (!endpoint) throw new Error("insecure scan endpoint");
+    const response = await fetch(endpoint, {
       method: "POST",
       headers: {
         "content-type": "application/octet-stream",
-        Authorization: `Bearer ${process.env.MALWARE_SCAN_KEY?.trim() ?? ""}`,
+        ...(key ? { Authorization: `Bearer ${key}` } : {}),
       },
       body: new Uint8Array(buffer),
       redirect: "error",

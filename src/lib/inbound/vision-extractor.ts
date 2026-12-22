@@ -114,18 +114,24 @@ const AnthropicResponseSchema = z.object({
   content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
 });
 
+/** Customer files leave this server only over HTTPS. Localhost is for development. */
+export function secureEndpoint(url: string): URL | null {
+  try {
+    const endpoint = new URL(url);
+    const local = ["localhost", "127.0.0.1"].includes(endpoint.hostname);
+    return endpoint.protocol === "https:" || (local && endpoint.protocol === "http:") ? endpoint : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Same VISION_* / OPENAI_* variables as the WhatsApp image extractor. */
 function visionConfig(): { endpoint: URL; apiKey: string } | null {
   const url = process.env.VISION_API_URL?.trim() || process.env.OPENAI_VISION_URL?.trim();
   const apiKey = process.env.VISION_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim();
   if (!url || !apiKey) return null;
-  try {
-    const endpoint = new URL(url);
-    const local = ["localhost", "127.0.0.1"].includes(endpoint.hostname);
-    return endpoint.protocol === "https:" || local ? { endpoint, apiKey } : null;
-  } catch {
-    return null;
-  }
+  const endpoint = secureEndpoint(url);
+  return endpoint && { endpoint, apiKey };
 }
 
 function anthropicRequest(input: VisionInput, apiKey: string): RequestInit {
