@@ -1,5 +1,6 @@
 import type { CanonicalCustomerRecord, Quote } from "@voltquote/schema";
 import { isPorCotizarLine, requiresNomDisclaimer } from "./exception-review";
+import { confirmedDeliveryTime } from "./delivery-time";
 import type { WorkspaceQuoteLine } from "./types";
 
 /** Display helpers shared by everything the buyer receives (WhatsApp text and PDF). */
@@ -23,6 +24,12 @@ export function lineDescription(line: WorkspaceQuoteLine): string {
 export function substitutionLabel(line: WorkspaceQuoteLine): string | null {
   if (!requiresNomDisclaimer(line)) return null;
   return line.match_type === "MANUAL" ? "Cambio de marca" : "Equivalente";
+}
+
+/** Null unless a rep confirmed it for this line as quoted. */
+export function deliveryLabel(line: WorkspaceQuoteLine): string | null {
+  const text = isUnpricedLine(line) ? null : confirmedDeliveryTime(line);
+  return text ? `Entrega: ${text}` : null;
 }
 
 export function formatQty(qty: number): string {

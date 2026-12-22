@@ -1,11 +1,13 @@
 "use client";
 
 import { Fragment } from "react";
+import { DeliveryTimeControl } from "@/components/rfq/delivery-time-control";
 import { ActionButton } from "@/components/ui/action-button";
 import { EmptyState } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { deliveryTimeCoversZeroStock } from "@/lib/delivery-time";
 import {
   lineAttentionReasons,
   lineStatusLabel,
@@ -302,12 +304,29 @@ export function BomReviewTable({
                     </div>
                     {line.flags.includes("ZERO_STOCK") || line.qty_available_total <= 0 ? (
                       <div className="mt-1 rounded bg-rose-100 px-1 py-0.5 text-[10px] font-medium text-rose-800">
-                        Sin existencia — confirmar tiempo de entrega
+                        {deliveryTimeCoversZeroStock(line)
+                          ? "Sin existencia"
+                          : "Sin existencia — indica el tiempo de entrega"}
                       </div>
                     ) : line.qty_available_total < line.quoted_qty ? (
                       <div className="mt-1 rounded bg-amber-100 px-1 py-0.5 text-[10px] text-amber-950">
                         Stock insuficiente: pedido {line.quoted_qty} / disponible {line.qty_available_total}
                       </div>
+                    ) : null}
+                    {!pending && line.matched_sku_id ? (
+                      <DeliveryTimeControl
+                        key={[
+                          line.matched_sku_id,
+                          line.requested_qty,
+                          line.requested_uom,
+                          line.delivery_time?.text,
+                          line.delivery_time?.confirmation?.confirmed_at,
+                        ].join(":")}
+                        line={line}
+                        editable={draft}
+                        busy={busyLine === line.id}
+                        onSave={(value) => onPatch({ lineId: line.id, delivery_time: value })}
+                      />
                     ) : null}
                   </td>
                   <td className="px-2 py-2 text-right align-top">

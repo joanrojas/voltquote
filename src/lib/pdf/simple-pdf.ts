@@ -2,6 +2,7 @@ import { CFDI_NOTICE, COPPER_VALIDITY_DISCLAIMER, NOM_EQUIVALENT_DISCLAIMER } fr
 import { formatMxn, importeConLetra } from "../money";
 import {
   creditTerms,
+  deliveryLabel,
   formatDateEsMx,
   formatQty,
   isUnpricedLine,
@@ -99,6 +100,8 @@ export function renderSimpleQuotePdf(model: QuotePdfModel): Buffer {
       }`,
     );
     rows.push(`    ${desc}`);
+    const delivery = deliveryLabel(line);
+    if (delivery) rows.push(`    ${delivery}`);
   }
   rows.push("");
   rows.push(`Subtotal  ${formatMxn(model.totals.subtotal, model.quote.currency)}`);

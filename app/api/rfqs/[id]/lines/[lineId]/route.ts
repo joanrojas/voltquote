@@ -2,6 +2,7 @@ import { z } from "zod";
 import { patchQuoteLine } from "@/lib/quote-service";
 import { json, withTenant } from "@/lib/http";
 import { ApiError } from "@/lib/errors";
+import { DELIVERY_TIME_MAX_CHARS } from "@/lib/delivery-time";
 import type { PatchQuoteLineRequest } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -22,6 +23,14 @@ const PatchQuoteLineSchema = z
     confirm_uom: z.boolean().optional(),
     confirm_reading: z.boolean().optional(),
     confirm_review: z.boolean().optional(),
+    delivery_time: z
+      .string()
+      .trim()
+      .min(1, "Escribe el tiempo de entrega")
+      .max(DELIVERY_TIME_MAX_CHARS, `El tiempo de entrega admite hasta ${DELIVERY_TIME_MAX_CHARS} caracteres`)
+      .regex(/^[^\p{Cc}\p{Cf}\p{Zl}\p{Zp}]*$/u, "El tiempo de entrega tiene caracteres no permitidos")
+      .nullable()
+      .optional(),
     confirm_equivalent_nom_disclaimer: z.boolean().optional(),
     confirm_stale_copper: z.boolean().optional(),
     copper_confirm_note: z.string().optional(),
@@ -43,7 +52,9 @@ export async function PATCH(
     const { id, lineId } = await context.params;
     const parsed = PatchQuoteLineSchema.safeParse(await request.json());
     if (!parsed.success) {
-      throw new ApiError(400, "VALIDATION_ERROR", "Payload de línea inválido", parsed.error.flatten());
+      const details = parsed.error.flatten();
+      const message = details.fieldErrors.delivery_time?.[0] ?? "Payload de línea inválido";
+      throw new ApiError(400, "VALIDATION_ERROR", message, details);
     }
     const result = await patchQuoteLine(tenant, id, lineId, parsed.data as PatchQuoteLineRequest);
     return json(result);
