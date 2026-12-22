@@ -126,16 +126,23 @@ test.describe("Lost-sale tracking", () => {
     await expect(page.getByRole("heading", { name: `${approved.quote.folio} · Aprobada` })).toBeVisible();
     await page.getByRole("button", { name: "Marcar como enviada" }).click();
     await expect(page.getByRole("heading", { name: `${approved.quote.folio} · Enviada` })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Confirmar pedido", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Ganada", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Marcar como enviada" })).toHaveCount(0);
     await expect(page.getByRole("combobox", { name: "Formato ERP" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Exportar pedido a ERP" })).toHaveCount(0);
-    await page.getByRole("button", { name: "Marcar como perdida" }).click();
+
+    await page.goto("/");
+    await page.getByRole("button", { name: "Por dar seguimiento" }).click();
+    await page.getByTestId("follow-up-list").getByRole("link", { name: approved.quote.folio! }).click();
+    await expect(page.getByRole("heading", { name: `${approved.quote.folio} · Enviada` })).toBeVisible();
+
+    await page.getByRole("button", { name: "Perdida", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Marcar como perdida" })).toBeVisible();
     await page.getByRole("radio", { name: "Precio", exact: true }).check();
     await page.getByRole("button", { name: "Registrar pérdida" }).click();
     await expect(page.getByText("Cotización marcada como perdida.")).toBeVisible();
     await expect(page.getByRole("heading", { name: `${approved.quote.folio} · Perdida` })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Confirmar pedido", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Ganada", exact: true })).toHaveCount(0);
     await expect(page.getByRole("combobox", { name: "Formato ERP" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Exportar pedido a ERP" })).toHaveCount(0);
 
@@ -151,7 +158,10 @@ test.describe("Lost-sale tracking", () => {
 
     await page.goto("/perdidas");
     await expect(page.getByRole("heading", { name: "Ventas perdidas" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Pérdidas" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Principal" }).getByRole("link", { name: "Resultados" })).toBeVisible();
+    const tabs = page.getByRole("navigation", { name: "Resultados" });
+    await expect(tabs.getByRole("link", { name: "Pérdidas" })).toHaveAttribute("aria-current", "page");
+    await expect(tabs.getByRole("link", { name: "Indicadores" })).toHaveAttribute("href", "/tablero");
     await expect(
       page.getByText(`Total perdido: ${formatCentavos(summary.body.total_lost_centavos)}`),
     ).toBeVisible();
@@ -179,7 +189,7 @@ test.describe("Lost-sale tracking", () => {
     await page.goto(`/rfqs/${rfqId}/preview`);
     await page.getByRole("button", { name: "Marcar como enviada" }).click();
     await expect(page.getByRole("heading", { name: `${approved.quote.folio} · Enviada` })).toBeVisible();
-    await page.getByRole("button", { name: "Confirmar pedido", exact: true }).click();
+    await page.getByRole("button", { name: "Ganada", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "¿El comprador confirmó el pedido?" });
     await dialog.getByRole("button", { name: "Sí, confirmar pedido" }).click();
     await expect(page.getByText("Esta cotización ya está marcada como Ganada.")).toBeVisible();
