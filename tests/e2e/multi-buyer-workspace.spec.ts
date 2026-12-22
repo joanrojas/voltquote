@@ -66,6 +66,42 @@ test.describe("Multi-buyer parallel RFQ workspace", () => {
     await expect(page.getByText(/RFQs:/)).toBeVisible();
   });
 
+  test("edits the contact of an existing buyer and warns when it is shared", async ({ page, request }) => {
+    const stamp = String(Date.now());
+    const phone = `81${stamp.slice(-8)}`;
+    const email = `compras-${stamp}@obra.mx`;
+    const create = (name: string) =>
+      apiJson<{ id: string; commercial_name: string }>(request, "/api/customers", {
+        method: "POST",
+        data: { commercial_name: `${name} ${stamp}`, commercial_terms: "CONTADO", default_discount_pct: 0 },
+      });
+    const buyer = (await create("E2E Contacto")).body;
+    const other = (await create("E2E Compartido")).body;
+
+    await page.goto(`/clientes/${buyer.id}`);
+    const contact = page.getByTestId("customer-contact");
+    await contact.getByRole("button", { name: "Editar contacto" }).click();
+    await contact.getByLabel("Nombre de contacto").fill("Ana Ruiz");
+    await contact.getByLabel("WhatsApp", { exact: true }).fill("12345");
+    await contact.getByLabel("Correo", { exact: true }).fill(email);
+    await contact.getByRole("button", { name: "Guardar contacto" }).click();
+    await expect(contact.getByRole("alert")).toContainText("El teléfono de WhatsApp no es válido");
+
+    await contact.getByLabel("WhatsApp", { exact: true }).fill(phone);
+    await contact.getByRole("button", { name: "Guardar contacto" }).click();
+    await expect(contact.getByRole("status")).toHaveText("Contacto guardado");
+    await page.reload();
+    await expect(contact).toContainText(`Ana Ruiz · +52${phone} · ${email}`);
+
+    const shared = await apiJson<{ contact_warnings: string[] }>(request, `/api/customers/${other.id}`, {
+      method: "PATCH",
+      data: { email },
+    });
+    expect(shared.status).toBe(200);
+    await page.reload();
+    await expect(contact).toContainText(`Este correo también está registrado en «${other.commercial_name}»`);
+  });
+
   test("defaults to exception-only review and blocks copying a draft WhatsApp summary", async ({ page, request }) => {
     const created = await apiJson<{
       rfq: { id: string };
