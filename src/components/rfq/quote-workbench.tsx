@@ -303,6 +303,20 @@ export function QuoteWorkbench() {
           Bloqueos: {blocked.map((gate) => gate.message).join(" · ")}
         </div>
       ) : null}
+      {data.source_preview.warnings?.length ? (
+        <div
+          role="status"
+          data-testid="source-warnings"
+          className="max-h-32 overflow-auto border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-950"
+        >
+          <p className="font-semibold">No todo lo recibido entró en la cotización:</p>
+          <ul className="list-disc pl-5">
+            {data.source_preview.warnings.map((warning, idx) => (
+              <li key={idx}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       {toast ? (
         <div className="border-b px-4 py-2">
           <AlertBanner tone={toast.kind === "error" ? "error" : "notice"}>{toast.text}</AlertBanner>

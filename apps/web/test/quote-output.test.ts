@@ -78,7 +78,7 @@ function pdfText(buffer: Buffer): string {
 
 async function approvedQuote(key: string, text: string, extra: Record<string, unknown> = {}) {
   const tenant = await sandboxTenant();
-  const created = await createRfq(tenant, { pasted_text: text, ...extra }, `${key}-rfq`);
+  const created = await createRfq(tenant, { pasted_text: text, customer_erp_id: "CLI-0482", ...extra }, `${key}-rfq`);
   let workspace: RfqWorkspaceResponse = created;
   for (const { id } of created.quote_lines) {
     const line = workspace.quote_lines.find((entry) => entry.id === id)!;
@@ -139,7 +139,7 @@ describe("WhatsApp text for the buyer", () => {
 
   it("never shows the internal intake title as the buyer's project", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A" }, "wa-title");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" }, "wa-title");
     expect(created.title).toBe("RFQ web");
     expect(created.whatsapp_summary).not.toContain("RFQ web");
     expect(created.whatsapp_summary).not.toContain("Obra / Proyecto");
@@ -147,7 +147,7 @@ describe("WhatsApp text for the buyer", () => {
 
   it("marks an unapproved quote as a draft and never says the PDF is attached", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A" }, "wa-draft");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" }, "wa-draft");
     for (const quote of [
       created.quote,
       { ...created.quote, status: "APPROVED" as const, approved_by_user_id: null },

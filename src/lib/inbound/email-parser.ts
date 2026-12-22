@@ -2,6 +2,7 @@ import ExcelJS from "exceljs";
 import { z } from "zod";
 import { ApiError } from "../errors";
 import { MAX_UPLOAD_BYTES } from "../upload-limits";
+import type { RfqSourceFileInput } from "./rfq-sources";
 import {
   MAX_SPREADSHEET_ROWS,
   MAX_SPREADSHEET_SHEETS,
@@ -165,8 +166,7 @@ function parseAttachments(raw: z.infer<typeof attachmentSchema>[] | undefined): 
   let total = 0;
   for (const item of raw ?? []) {
     const encoded = item.Content ?? item.content ?? "";
-    if (!encoded) continue;
-    const buffer = decodeBase64Limited(encoded, `Adjunto ${attachmentName(item)}`);
+    const buffer = encoded ? decodeBase64Limited(encoded, `Adjunto ${attachmentName(item)}`) : Buffer.alloc(0);
     total += buffer.byteLength;
     assertDecodedBytesWithinCap(total, "El total de adjuntos");
     out.push({
@@ -277,7 +277,8 @@ function supportedAttachment(name: string, mime: string): "csv" | "xlsx" | "txt"
   return null;
 }
 
-export async function assertSpreadsheetSafe(buffer: Buffer, name: string): Promise<void> {
+/** Returns the names of the sheets that have content. */
+export async function assertSpreadsheetSafe(buffer: Buffer, name: string): Promise<{ sheets: string[] }> {
   assertDecodedBytesWithinCap(buffer.byteLength, `Archivo ${name}`);
   inspectZipArchive(buffer);
   const workbook = new ExcelJS.Workbook();
@@ -297,49 +298,57 @@ export async function assertSpreadsheetSafe(buffer: Buffer, name: string): Promi
       throw new ApiError(413, "PAYLOAD_TOO_LARGE", "El Excel excede el máximo de filas permitido");
     }
   }
+  return { sheets: workbook.worksheets.filter((sheet) => sheet.actualRowCount > 0).map((sheet) => sheet.name) };
+}
+
+/** Some clients send a generic name with the right MIME type. The RFQ reader goes by extension. */
+export function withExtension(name: string, extension: ".xlsx" | ".csv"): string {
+  return name.toLowerCase().endsWith(extension) ? name : `${name}${extension}`;
+}
+
+/** Empty when the PDF has no readable text, so the RFQ reader names it in a warning. */
+export function pdfTextOrEmpty(buffer: Buffer): string {
+  try {
+    return extractPdfTextLayer(buffer);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 413) throw error;
+    return "";
+  }
 }
 
 export interface ExtractedInboundBom {
   pasted_text: string;
-  files: Array<{ name: string; mime: string; buffer: Buffer }>;
+  /** Every attachment, also unsupported ones: the RFQ reader names what it cannot use. */
+  files: RfqSourceFileInput[];
 }
 
 export async function extractInboundBom(email: ParsedInboundEmail): Promise<ExtractedInboundBom> {
-  const textParts: string[] = [];
-  const bodyText = email.text.trim() || stripHtml(email.html);
-  if (bodyText) textParts.push(bodyText);
-
-  const files: ExtractedInboundBom["files"] = [];
-  let decodedTotal = Buffer.byteLength(bodyText, "utf8");
+  const pasted_text = email.text.trim() || stripHtml(email.html);
+  const files: RfqSourceFileInput[] = [];
+  let supported = 0;
+  let decodedTotal = Buffer.byteLength(pasted_text, "utf8");
   assertDecodedBytesWithinCap(decodedTotal, "El cuerpo del correo");
 
   for (const attachment of email.attachments) {
     decodedTotal += attachment.buffer.byteLength;
     assertDecodedBytesWithinCap(decodedTotal, "El total de adjuntos");
     const kind = supportedAttachment(attachment.name, attachment.mime);
-    if (!kind) continue;
-    if (kind === "xlsx") {
-      await assertSpreadsheetSafe(attachment.buffer, attachment.name);
+    if (kind) supported += 1;
+    if (kind === "xlsx" || kind === "csv") {
+      files.push({ ...attachment, name: withExtension(attachment.name, `.${kind}`) });
+    } else if (kind === "txt") {
+      files.push({ ...attachment, text: attachment.buffer.toString("utf8") });
+    } else if (kind === "pdf") {
+      files.push({ ...attachment, text: pdfTextOrEmpty(attachment.buffer) });
+    } else {
       files.push(attachment);
-      continue;
     }
-    if (kind === "csv") {
-      files.push(attachment);
-      continue;
-    }
-    if (kind === "txt") {
-      textParts.push(attachment.buffer.toString("utf8"));
-      continue;
-    }
-    const pdfText = extractPdfTextLayer(attachment.buffer);
-    if (pdfText) textParts.push(pdfText);
   }
 
-  const pasted_text = textParts.join("\n").trim();
   if (pasted_text.length > 200_000) {
     throw new ApiError(400, "VALIDATION_ERROR", "El texto del correo excede el límite permitido");
   }
-  if (!pasted_text && files.length === 0) {
+  if (!pasted_text && supported === 0) {
     throw new ApiError(400, "VALIDATION_ERROR", "El correo no contiene partidas ni adjuntos soportados");
   }
   if (decodedTotal > MAX_UPLOAD_BYTES) {

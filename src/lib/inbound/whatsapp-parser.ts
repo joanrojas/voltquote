@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { ApiError } from "../errors";
 import { MAX_UPLOAD_BYTES, payloadTooLarge } from "../upload-limits";
-import { assertSpreadsheetSafe } from "./email-parser";
-import { assertDecodedBytesWithinCap, extractPdfTextLayer } from "./limits";
+import { pdfTextOrEmpty, withExtension } from "./email-parser";
+import { assertDecodedBytesWithinCap } from "./limits";
+import type { RfqSourceFileInput } from "./rfq-sources";
 
 const mediaSchema = z
   .object({
@@ -93,6 +94,8 @@ export interface WhatsAppExtractors {
 export interface ParsedWhatsAppMessage {
   messageId: string;
   phoneNumberId: string;
+  /** Sender wa_id: international digits without "+". Personal data, never log it. */
+  from: string | null;
   type: "text" | "audio" | "image" | "document" | "unsupported";
   text: string;
   mediaId: string | null;
@@ -321,6 +324,7 @@ export function parseWhatsAppWebhook(payload: unknown): {
           messages.push({
             messageId: message.id,
             phoneNumberId,
+            from: message.from ?? null,
             type: "text",
             text: message.text?.body ?? "",
             mediaId: null,
@@ -334,6 +338,7 @@ export function parseWhatsAppWebhook(payload: unknown): {
           messages.push({
             messageId: message.id,
             phoneNumberId,
+            from: message.from ?? null,
             type: "audio",
             text: "",
             mediaId: message.audio.id,
@@ -347,6 +352,7 @@ export function parseWhatsAppWebhook(payload: unknown): {
           messages.push({
             messageId: message.id,
             phoneNumberId,
+            from: message.from ?? null,
             type: "image",
             text: "",
             mediaId: message.image.id,
@@ -360,6 +366,7 @@ export function parseWhatsAppWebhook(payload: unknown): {
           messages.push({
             messageId: message.id,
             phoneNumberId,
+            from: message.from ?? null,
             type: "document",
             text: "",
             mediaId: message.document.id,
@@ -379,7 +386,7 @@ export function parseWhatsAppWebhook(payload: unknown): {
 export async function extractWhatsAppBom(
   message: ParsedWhatsAppMessage,
   extractors: WhatsAppExtractors = resolveWhatsAppExtractors(),
-): Promise<{ pasted_text: string; files: Array<{ name: string; mime: string; buffer: Buffer }> }> {
+): Promise<{ pasted_text: string; files: RfqSourceFileInput[] }> {
   if (message.type === "unsupported") {
     throw new ApiError(400, "VALIDATION_ERROR", "Tipo de mensaje de WhatsApp no soportado");
   }
@@ -394,6 +401,7 @@ export async function extractWhatsAppBom(
   const media = await extractors.mediaFetcher.fetchMedia(message.mediaId);
   assertDecodedBytesWithinCap(media.buffer.byteLength, "El medio de WhatsApp");
 
+  const caption = message.caption?.trim() ?? "";
   if (message.type === "audio") {
     const mime = message.mime ?? media.mime;
     if (!/ogg|opus|mpeg|mp4|aac|amr/i.test(mime)) {
@@ -408,34 +416,35 @@ export async function extractWhatsAppBom(
 
   if (message.type === "image") {
     const extracted = (await extractors.imageExtractor.extractText({ buffer: media.buffer, mime: message.mime ?? media.mime })).trim();
-    const caption = message.caption?.trim() ?? "";
-    const pasted_text = [caption, extracted].filter(Boolean).join("\n");
-    if (!pasted_text) {
+    if (!caption && !extracted) {
       throw new ApiError(400, "VALIDATION_ERROR", "La imagen no produjo partidas");
     }
-    return { pasted_text, files: [] };
+    if (!caption) return { pasted_text: extracted, files: [] };
+    const mime = message.mime ?? media.mime;
+    return { pasted_text: caption, files: [{ name: "foto de WhatsApp", mime, buffer: media.buffer, text: extracted }] };
   }
 
   const filename = message.filename ?? media.filename ?? "documento.bin";
   const mime = message.mime ?? media.mime;
   const lower = filename.toLowerCase();
   if (lower.endsWith(".xlsx") || mime.includes("spreadsheetml")) {
-    await assertSpreadsheetSafe(media.buffer, filename);
-    return { pasted_text: message.caption ?? "", files: [{ name: filename, mime, buffer: media.buffer }] };
+    return { pasted_text: caption, files: [{ name: withExtension(filename, ".xlsx"), mime, buffer: media.buffer }] };
   }
   if (lower.endsWith(".csv") || mime.includes("csv")) {
-    return { pasted_text: message.caption ?? "", files: [{ name: filename, mime, buffer: media.buffer }] };
+    return { pasted_text: caption, files: [{ name: withExtension(filename, ".csv"), mime, buffer: media.buffer }] };
   }
   if (lower.endsWith(".txt") || mime.startsWith("text/plain")) {
-    return { pasted_text: media.buffer.toString("utf8"), files: [] };
+    const text = media.buffer.toString("utf8");
+    return { pasted_text: caption, files: [{ name: filename, mime, buffer: media.buffer, text }] };
   }
   if (lower.endsWith(".pdf") || mime.includes("pdf")) {
-    const pdfText = extractPdfTextLayer(media.buffer);
-    const pasted_text = [message.caption ?? "", pdfText].filter(Boolean).join("\n").trim();
-    if (!pasted_text) {
+    const text = pdfTextOrEmpty(media.buffer);
+    if (!caption && !text) {
       throw new ApiError(400, "VALIDATION_ERROR", "El PDF no contiene texto extraíble");
     }
-    return { pasted_text, files: [] };
+    return { pasted_text: caption, files: [{ name: filename, mime, buffer: media.buffer, text }] };
   }
+  // With a caption the RFQ is still created and names the file it could not read.
+  if (caption) return { pasted_text: caption, files: [{ name: filename, mime, buffer: media.buffer }] };
   throw new ApiError(400, "VALIDATION_ERROR", "Documento de WhatsApp no soportado");
 }

@@ -207,7 +207,7 @@ describe("lost-sale tracking", () => {
 
   it("rejects LOST from APPROVED and keeps tenant B isolated", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-approved-lost");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "idem-approved-lost");
     let version = created.quote.version;
     for (const line of created.quote_lines) {
       version = await clearLineGates(tenant, created.rfq.id, line, version);
