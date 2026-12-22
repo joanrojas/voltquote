@@ -356,6 +356,8 @@ function repriceForRevision(
       // The reading of a photo is a fact about the original, not an approval.
       reading_note: line.reading_note ?? null,
       reading_confirmed_by_user_id: line.reading_confirmed_by_user_id ?? null,
+      // The buyer was told this text. It blocks approval until the rep confirms it for the new version.
+      delivery_time: available && line.delivery_time ? { ...line.delivery_time, confirmation: null } : null,
       discount_is_manual: keepDiscount,
       discount_manual_sku_id: keepDiscount ? (line.discount_manual_sku_id ?? null) : null,
     },

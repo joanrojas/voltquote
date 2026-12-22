@@ -9,7 +9,7 @@ import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
-import { isUnpricedLine, lineDescription, substitutionLabel } from "@/lib/quote-output";
+import { deliveryLabel, isUnpricedLine, lineDescription, substitutionLabel } from "@/lib/quote-output";
 import type { QuoteRevisionView } from "@/lib/types";
 
 function dateTime(iso: string): string {
@@ -102,6 +102,7 @@ export default function QuoteRevisionPage() {
                 .map((line) => {
                   const pending = isUnpricedLine(line);
                   const substitution = substitutionLabel(line);
+                  const delivery = deliveryLabel(line);
                   return (
                     <tr key={line.id} className="border-t">
                       <td className="vq-tabular px-2 py-2">{line.line_number}</td>
@@ -110,6 +111,7 @@ export default function QuoteRevisionPage() {
                         {lineDescription(line)}
                         {substitution ? ` · ${substitution}` : ""}
                         {pending ? " · Por cotizar / Pendiente" : ""}
+                        {delivery ? <div className="text-xs text-slate-600">{delivery}</div> : null}
                       </td>
                       <td className="vq-tabular px-2 py-2">{pending ? "—" : `${line.quoted_qty} ${line.quoted_uom}`}</td>
                       <td className="px-2 py-2">

@@ -5,6 +5,7 @@ import { DELIVERY_TIME_MAX_CHARS, DELIVERY_TIME_PICKS } from "../src/lib/deliver
 import { applyEffectiveTrafficLight, lineAttentionReasons } from "../src/lib/exception-review";
 import { renderSimpleQuotePdf } from "../src/lib/pdf/simple-pdf";
 import { deliveryLabel } from "../src/lib/quote-output";
+import { reviseQuote } from "../src/lib/quote-revisions";
 import {
   approveQuote,
   createRfq,
@@ -111,6 +112,29 @@ describe("delivery time on quote lines", () => {
     expect(blocked(back.approval_gates)).toEqual(["UNRESOLVED_RED_LINES", "UNCONFIRMED_DELIVERY_TIME"]);
     const again = await d.patch({ delivery_time: DELIVERY });
     expect(blocked(again.approval_gates)).toEqual([]);
+  });
+
+  it("carries the delivery time into a revision and asks to confirm it again", async () => {
+    const d = await draft(OUT_OF_STOCK);
+    await d.patch({ delivery_time: DELIVERY });
+    await approveQuote(d.tenant, d.rfqId, d.version(), "lead-revise-approve");
+    const approved = await getWorkspace(d.tenant, d.rfqId);
+    const revised = await reviseQuote(
+      d.tenant,
+      d.rfqId,
+      { expected_quote_version: approved.quote.version },
+      "lead-revise",
+    );
+    const line = revised.quote_lines[0]!;
+    expect(line.delivery_time).toEqual({ text: DELIVERY, confirmation: null });
+    expect(deliveryLabel(line)).toBeNull();
+    expect(blocked(revised.approval_gates)).toContain("UNCONFIRMED_DELIVERY_TIME");
+
+    const confirmed = await patchQuoteLine(d.tenant, d.rfqId, line.id, {
+      expected_quote_version: revised.quote.version,
+      delivery_time: DELIVERY,
+    });
+    expect(blocked(confirmed.approval_gates)).toEqual([]);
   });
 
   it("clears the delivery time when the SKU changes", async () => {
