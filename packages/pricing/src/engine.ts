@@ -9,7 +9,7 @@ import type {
 } from "@voltquote/schema";
 import { DEFAULT_COPPER_TTL_HOURS, IVA_RATE } from "@voltquote/schema";
 import { D, Decimal, money2, money4, pct2, toNumber } from "./decimal.js";
-import { convertToSellingUom, normalizeUom } from "./uom.js";
+import { convertToSellingUom, MISSING_BOX_SIZE_QUESTION, normalizeUom } from "./uom.js";
 
 export interface PricingContext {
   fx_usd_mxn: number;
@@ -31,6 +31,8 @@ export interface PriceLineInput {
   match_confidence?: number;
   match_type?: "EXACT" | "EQUIVALENT" | "MANUAL" | "UNMATCHED";
   extra_flags?: QuoteLineFlag[];
+  /** Seller answer when the catalog has no pack size. Never used as a silent default. */
+  pack_size_override?: number | null;
 }
 
 export interface BranchStockView {
@@ -64,6 +66,7 @@ export interface PricedLine {
   flags: QuoteLineFlag[];
   lock_reason: string | null;
   uom_error: string | null;
+  pack_display: string | null;
 }
 
 export interface QuoteTotals {
@@ -185,10 +188,14 @@ export function priceLine(input: PriceLineInput, ctx: PricingContext): PricedLin
   const flags: QuoteLineFlag[] = [...(input.extra_flags ?? [])];
   const fx = D(ctx.fx_usd_mxn);
 
+  const skuForUom =
+    input.pack_size_override != null
+      ? { ...input.sku, pack_size: input.pack_size_override }
+      : input.sku;
   const uom = convertToSellingUom({
     requested_qty: input.requested_qty,
     requested_uom: input.requested_uom,
-    sku: input.sku,
+    sku: skuForUom,
     allow_pack_rounding: true,
   });
 
@@ -207,7 +214,9 @@ export function priceLine(input: PriceLineInput, ctx: PricingContext): PricedLin
 
   const discountPct = resolveDiscountPct(input.customer, input.sku.brand_raw);
   const unitNet = applyDiscount(listMxn, discountPct);
-  const quotedQty = uom.error ? D(input.requested_qty) : uom.quoted_qty;
+  const missingBoxSize = uom.error === MISSING_BOX_SIZE_QUESTION;
+  // A box without a stored size is a question: do not price it as 10 pieces.
+  const quotedQty = missingBoxSize ? D(0) : uom.error ? D(input.requested_qty) : uom.quoted_qty;
   const lineSubtotal = money2(unitNet.mul(quotedQty));
   const lineCost = money2(costMxn.mul(quotedQty));
   const lineMargin = marginPct(unitNet, costMxn);
@@ -295,6 +304,7 @@ export function priceLine(input: PriceLineInput, ctx: PricingContext): PricedLin
     flags: uniqueFlags,
     lock_reason: lock,
     uom_error: uom.error,
+    pack_display: uom.pack_display,
   };
 }
 

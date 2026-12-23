@@ -102,6 +102,18 @@ const SUGGESTIONS: Record<CatalogFieldKey, string[]> = {
   ],
   currency: ["moneda", "divisa"],
   selling_uom: ["unidad", "unidadventa", "unidaddeventa", "unidadmedida", "unidaddemedida", "udm", "um", "uom"],
+  pack_size: [
+    "piezascaja",
+    "piezasporcaja",
+    "pzascaja",
+    "pzasporcaja",
+    "packsize",
+    "empaque",
+    "cantidadempaque",
+    "factor",
+    "factorconversion",
+    "piezasempaque",
+  ],
   brand_raw: ["marca", "fabricante"],
   manufacturer_part_number: [
     "codigofabricante",
@@ -121,6 +133,15 @@ const SUGGESTIONS: Record<CatalogFieldKey, string[]> = {
 /** Plain spellings the canonical unit table does not list. */
 const EXTRA_UOMS = { PZAS: "PZA", PZS: "PZA", PIEZAS: "PZA", METRO: "M", METROS: "M" };
 
+/** Box units never inherit a default of 10 pieces. Size comes from Piezas por caja. */
+const BOX_UOMS: Record<string, { selling_uom: string; base_uom: string; pack_conversion_factor: string }> = {
+  CJA: { selling_uom: "CJA10", base_uom: "PZA", pack_conversion_factor: "1.0000" },
+  CJA10: { selling_uom: "CJA10", base_uom: "PZA", pack_conversion_factor: "1.0000" },
+  CJA25: { selling_uom: "CJA10", base_uom: "PZA", pack_conversion_factor: "1.0000" },
+  CAJA: { selling_uom: "CJA10", base_uom: "PZA", pack_conversion_factor: "1.0000" },
+  CAJAS: { selling_uom: "CJA10", base_uom: "PZA", pack_conversion_factor: "1.0000" },
+};
+
 const BLANK_CURRENCY = "SIN MONEDA";
 const BLANK_UOM = "SIN UNIDAD";
 const FIXED_SOURCE = "__valor_fijo__";
@@ -139,6 +160,17 @@ function detectPreset(headers: string[]): string {
   if (upper.includes("CCODIGOPRODUCTO") || upper.includes("CNOMBREPRODUCTO")) return "contpaqi_productos_xlsx";
   if (upper.includes("CVE_ART") || upper.includes("UNI_MED")) return "aspel_sae_inve_xlsx";
   return "generic_distributor_excel";
+}
+
+function suggestOptionalColumns(mapping: CatalogMapping, byFold: Map<string, string>): void {
+  const taken = new Set(Object.values(mapping.columns));
+  for (const key of FIELD_KEYS) {
+    if (mapping.columns[key]) continue;
+    const header = SUGGESTIONS[key].map((name) => byFold.get(name)).find((name) => name && !taken.has(name));
+    if (!header) continue;
+    mapping.columns[key] = header;
+    taken.add(header);
+  }
 }
 
 function missingFields(mapping: CatalogMapping): CatalogFieldKey[] {
@@ -219,18 +251,12 @@ export function resolveMapping(
     mapping.selling_uom = "PZA";
   }
   if (missingFields(mapping).length === 0) {
+    suggestOptionalColumns(mapping, byFold);
     assertColumnsUsable(mapping, table);
     return resolved("RECOGNIZED", mapping);
   }
 
-  const taken = new Set(Object.values(mapping.columns));
-  for (const key of FIELD_KEYS) {
-    if (mapping.columns[key]) continue;
-    const header = SUGGESTIONS[key].map((name) => byFold.get(name)).find((name) => name && !taken.has(name));
-    if (!header) continue;
-    mapping.columns[key] = header;
-    taken.add(header);
-  }
+  suggestOptionalColumns(mapping, byFold);
   return resolved("NONE", mapping);
 
   function resolved(source: ResolvedMapping["source"], choice: CatalogMapping): ResolvedMapping {
@@ -280,6 +306,9 @@ function buildProfile(
   for (const [alias, uom] of Object.entries(EXTRA_UOMS)) {
     uom_map[alias] ??= { selling_uom: uom, base_uom: uom, pack_conversion_factor: "1.0000" };
   }
+  for (const [alias, mapped] of Object.entries(BOX_UOMS)) {
+    uom_map[alias] = mapped;
+  }
   return {
     ...preset,
     file_options: {
@@ -299,7 +328,7 @@ export function explainIssue(code: string, message: string, sku: string | null):
   const value = message.includes(":") ? message.slice(message.indexOf(":") + 1).trim() : "";
   if (code === "UNMAPPED_UOM") {
     if (value === BLANK_UOM) return "Falta la unidad de venta.";
-    return `No reconocemos la unidad "${value}". Usa PZA, M, RLL100 (rollo de 100 m), CAR1000 (carrete de 1000 m), CJA10, TRM3M, KG o JGO.`;
+    return `No reconocemos la unidad "${value}". Usa PZA, M, RLL100 (rollo de 100 m), CAR1000 (carrete de 1000 m), CAJA, TRM3M, KG o JGO.`;
   }
   if (code === "UNSUPPORTED_CURRENCY") {
     if (value === BLANK_CURRENCY) return "Falta la moneda.";

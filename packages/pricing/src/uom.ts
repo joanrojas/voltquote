@@ -4,6 +4,8 @@ export interface UomSpec {
   selling_uom: string;
   base_uom: string;
   pack_conversion_factor: number;
+  /** Pieces in one box. Null/omitted = unknown; never assume 10. */
+  pack_size?: number | null;
 }
 
 export interface UomConversionInput {
@@ -23,7 +25,14 @@ export interface UomConversionResult {
   rounding_applied: boolean;
   conversion_formula: string | null;
   error: string | null;
+  /** Seller-facing box label, e.g. "1 caja (100 pzas)". */
+  pack_display: string | null;
 }
+
+export const MISSING_BOX_SIZE_QUESTION =
+  "¿Cuántas piezas trae la caja? El catálogo no tiene el tamaño de empaque.";
+
+const BOX_UOMS = new Set(["CJA", "CJA10", "CJA25", "CAJA", "CAJAS"]);
 
 const UOM_ALIASES: Record<string, string> = {
   PZA: "PZA",
@@ -50,6 +59,7 @@ const UOM_ALIASES: Record<string, string> = {
   CARRETES: "CAR1000",
   CJA: "CJA10",
   CJA10: "CJA10",
+  CJA25: "CJA10",
   CAJA: "CJA10",
   CAJAS: "CJA10",
   TRM: "TRM3M",
@@ -71,6 +81,18 @@ export function normalizeUom(raw: string | null | undefined): string | null {
   return UOM_ALIASES[key] ?? key;
 }
 
+export function isBoxUom(raw: string | null | undefined): boolean {
+  const normalized = normalizeUom(raw);
+  if (normalized === "CJA10") return true;
+  if (!raw) return false;
+  const key = raw
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toUpperCase()
+    .replace(/[^A-Z0-9/]/g, "");
+  return BOX_UOMS.has(key);
+}
+
 export function packFactor(sku: UomSpec): Decimal {
   const factor = D(sku.pack_conversion_factor);
   if (factor.lte(0)) {
@@ -80,8 +102,52 @@ export function packFactor(sku: UomSpec): Decimal {
 }
 
 /**
+ * Pieces in one box from the catalog. Never falls back to 10.
+ * A box sold as CJA10 with pack_conversion_factor > 1 already stores its size.
+ */
+export function storedBoxSize(sku: UomSpec): Decimal | null {
+  if (sku.pack_size != null) {
+    const size = D(sku.pack_size);
+    if (size.gt(0) && size.isInteger()) return size;
+    return null;
+  }
+  if (isBoxUom(sku.selling_uom)) {
+    const factor = D(sku.pack_conversion_factor);
+    if (factor.gt(1) && factor.isInteger()) return factor;
+  }
+  return null;
+}
+
+/** Display helper. Callers must pass sizes that packages/pricing already resolved. */
+export function formatBoxContents(boxQty: Decimal.Value, piecesPerBox: Decimal.Value): string {
+  const boxes = D(boxQty);
+  const size = D(piecesPerBox);
+  const pieces = boxes.mul(size);
+  const boxWord = boxes.lte(1) ? "caja" : "cajas";
+  return `${plainQty(boxes)} ${boxWord} (${plainQty(pieces)} pzas)`;
+}
+
+function plainQty(value: Decimal): string {
+  return value.isInteger() ? value.toFixed(0) : value.toString();
+}
+
+function boxDisplayFor(
+  requestedQty: Decimal,
+  requestedUom: string,
+  quotedQty: Decimal,
+  quotedUom: string,
+  size: Decimal | null,
+): string | null {
+  if (!size) return null;
+  if (isBoxUom(requestedUom)) return formatBoxContents(requestedQty, size);
+  if (isBoxUom(quotedUom)) return formatBoxContents(quotedQty, size);
+  return null;
+}
+
+/**
  * Convert a requested quantity into the SKU selling UoM using ONLY the
- * locked pack_conversion_factor. Never infers pack size from description text.
+ * locked pack_conversion_factor and the catalog pack size. Never infers
+ * pack size from description text and never assumes a box holds 10.
  */
 export function convertToSellingUom(input: UomConversionInput): UomConversionResult {
   const requestedUom = normalizeUom(input.requested_uom);
@@ -97,6 +163,11 @@ export function convertToSellingUom(input: UomConversionInput): UomConversionRes
   }
 
   const factor = packFactor(input.sku);
+  const boxSize = storedBoxSize(input.sku);
+  const involvesBox = isBoxUom(requestedUom) || isBoxUom(sellingUom);
+  if (involvesBox && !boxSize) {
+    return fail(qty, sellingUom, MISSING_BOX_SIZE_QUESTION);
+  }
 
   // Same selling unit: quote as-is. This is the guard against the 100× blowup
   // (never treat a RLL100 list price as a per-meter price).
@@ -110,10 +181,11 @@ export function convertToSellingUom(input: UomConversionInput): UomConversionRes
       rounding_applied: false,
       conversion_formula: null,
       error: null,
+      pack_display: boxDisplayFor(qty, requestedUom, qty, sellingUom, boxSize),
     };
   }
 
-  const requestedBase = toBaseQty(qty, requestedUom, baseUom, factor, sellingUom);
+  const requestedBase = toBaseQty(qty, requestedUom, baseUom, factor, sellingUom, boxSize);
   if (requestedBase.error || requestedBase.base_qty === null) {
     return fail(qty, sellingUom, requestedBase.error ?? "UoM incompatible");
   }
@@ -134,6 +206,7 @@ export function convertToSellingUom(input: UomConversionInput): UomConversionRes
         rounding_applied: false,
         conversion_formula: `${input.requested_qty} ${requestedUom} ÷ ${factor.toString()} ${baseUom}/${sellingUom} = ${sellingQtyExact.toString()} ${sellingUom}`,
         error: "La cantidad solicitada no es un múltiplo exacto del empaque de venta",
+        pack_display: boxDisplayFor(qty, requestedUom, sellingQtyExact, sellingUom, boxSize),
       };
     }
     quotedQty = sellingQtyExact.toDecimalPlaces(0, Decimal.ROUND_CEIL);
@@ -154,6 +227,7 @@ export function convertToSellingUom(input: UomConversionInput): UomConversionRes
     rounding_applied: rounding,
     conversion_formula: formula,
     error: null,
+    pack_display: boxDisplayFor(qty, requestedUom, quotedQty, sellingUom, boxSize),
   };
 }
 
@@ -163,6 +237,7 @@ function toBaseQty(
   baseUom: string,
   factor: Decimal,
   sellingUom: string,
+  boxSize: Decimal | null,
 ): { base_qty: Decimal | null; error: string | null } {
   if (requestedUom === baseUom) {
     return { base_qty: qty, error: null };
@@ -171,6 +246,14 @@ function toBaseQty(
   // or a known pack whose factor we can derive only when it equals the SKU pack.
   if (requestedUom === sellingUom) {
     return { base_qty: qty.mul(factor), error: null };
+  }
+  if (isBoxUom(requestedUom)) {
+    if (!boxSize) return { base_qty: null, error: MISSING_BOX_SIZE_QUESTION };
+    if (baseUom === "PZA") return { base_qty: qty.mul(boxSize), error: null };
+    return {
+      base_qty: null,
+      error: `No se puede convertir ${requestedUom} a ${sellingUom} (base ${baseUom})`,
+    };
   }
   // Allow converting between standard cable packs when the SKU base is meters.
   const requestedPack = knownPackFactor(requestedUom, baseUom);
@@ -189,9 +272,6 @@ function knownPackFactor(uom: string, baseUom: string): Decimal | null {
     if (uom === "CAR1000") return D(1000);
     if (uom === "TRM3M") return D(3);
   }
-  if (baseUom === "PZA") {
-    if (uom === "CJA10") return D(10);
-  }
   return null;
 }
 
@@ -205,6 +285,7 @@ function fail(qty: Decimal, uom: string, error: string): UomConversionResult {
     rounding_applied: false,
     conversion_formula: null,
     error,
+    pack_display: null,
   };
 }
 

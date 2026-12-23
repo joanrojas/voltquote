@@ -5,6 +5,7 @@ export const CATALOG_FIELDS = [
   { key: "list_price", label: "Precio de lista", hint: "Sin IVA", required: true },
   { key: "currency", label: "Moneda", hint: "Pesos (MXN) o dólares (USD)", required: true },
   { key: "selling_uom", label: "Unidad de venta", hint: "Pieza, metro, rollo…", required: true },
+  { key: "pack_size", label: "Piezas por caja", hint: "Cuántas piezas trae una caja. Sin este dato no cotizamos cajas.", required: false },
   { key: "brand_raw", label: "Marca", hint: "", required: false },
   { key: "manufacturer_part_number", label: "Código de fabricante", hint: "", required: false },
   { key: "unit_cost", label: "Costo", hint: "Sirve para cuidar tu margen", required: false },
@@ -60,6 +61,7 @@ export interface CatalogImportPreview {
     list_price: number | null;
     currency: string | null;
     selling_uom: string;
+    pack_size: number | null;
   }>;
   total_rows: number;
   valid_rows: number;

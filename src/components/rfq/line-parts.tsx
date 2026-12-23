@@ -179,7 +179,7 @@ export function LineQuantity({ line, ctx }: LinePartProps) {
         }}
       />
       <div className={`mt-1 ${HINT}`}>
-        Cotizado: {line.quoted_qty} {line.quoted_uom}
+        Cotizado: {line.pack_display ?? `${line.quoted_qty} ${line.quoted_uom}`}
       </div>
     </>
   );
@@ -209,6 +209,35 @@ export function LineUnit({ line, ctx }: LinePartProps) {
       {line.flags.includes("UOM_ERROR") || line.uom_error ? (
         <div className={`${NOTE} bg-rose-100 font-medium text-rose-800`}>
           {line.uom_error ? plainSpanish(line.uom_error) : "Unidad incompatible — no se puede cotizar esta partida"}
+          {isDraft(ctx) && line.uom_error?.includes("piezas trae la caja") ? (
+            <form
+              className="mt-2 flex flex-wrap items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const raw = new FormData(event.currentTarget).get("pack_size");
+                const size = Number(raw);
+                if (Number.isInteger(size) && size > 0) {
+                  ctx.onPatch({ lineId: line.id, pack_size: size });
+                }
+              }}
+            >
+              <label className="text-xs font-normal">
+                Piezas por caja
+                <input
+                  className={`ml-1 w-20 ${FIELD}`}
+                  name="pack_size"
+                  type="number"
+                  min={1}
+                  step={1}
+                  required
+                  aria-label={`Piezas por caja línea ${line.line_number}`}
+                />
+              </label>
+              <button className="underline" type="submit">
+                Guardar tamaño
+              </button>
+            </form>
+          ) : null}
         </div>
       ) : null}
       {line.flags.includes("UOM_CONVERTED") ? (

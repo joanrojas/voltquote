@@ -198,8 +198,8 @@ export function QuotePdfDocument({ model }: { model: QuotePdfModel }) {
                     {line.conversion_formula ? ` · ${line.conversion_formula}` : ""}
                     {delivery ? ` · ${delivery}` : ""}
                   </Text>
-                  <Text style={styles.qty}>{pending ? "—" : formatQty(line.quoted_qty)}</Text>
-                  <Text style={styles.uom}>{line.quoted_uom}</Text>
+                  <Text style={styles.qty}>{pending ? "—" : line.pack_display ?? formatQty(line.quoted_qty)}</Text>
+                  <Text style={styles.uom}>{pending ? line.quoted_uom : line.pack_display ? "" : line.quoted_uom}</Text>
                   <Text style={styles.money}>{pending ? "—" : formatMxn(line.unit_net_price, currency)}</Text>
                   <Text style={styles.money}>{pending ? "Pendiente" : formatMxn(line.line_total, currency)}</Text>
                 </View>

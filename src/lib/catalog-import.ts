@@ -1,4 +1,4 @@
-import { D } from "@voltquote/pricing";
+import { D, isBoxUom } from "@voltquote/pricing";
 import {
   CanonicalPriceRecordSchema,
   CanonicalSkuRecordSchema,
@@ -81,7 +81,11 @@ export async function previewCatalogUpload(
   for (const sku of rows.skus) {
     const previous = before.live.skus.get(sku.erp_sku_id);
     if (!previous) diff.new_skus += 1;
-    else if (previous.raw_description === sku.raw_description && previous.selling_uom === sku.selling_uom) {
+    else if (
+      previous.raw_description === sku.raw_description &&
+      previous.selling_uom === sku.selling_uom &&
+      (previous.pack_size ?? null) === (sku.pack_size ?? null)
+    ) {
       diff.unchanged_skus += 1;
     } else diff.updated_skus += 1;
   }
@@ -102,6 +106,7 @@ export async function previewCatalogUpload(
       list_price: priceBySku.get(sku.erp_sku_id)?.list_price ?? null,
       currency: priceBySku.get(sku.erp_sku_id)?.currency ?? null,
       selling_uom: sku.selling_uom,
+      pack_size: sku.pack_size ?? null,
     })),
     total_rows: table.rows.length,
     valid_rows: rows.skus.length,
@@ -352,6 +357,11 @@ async function checkRows(
       });
     }
     if (rawPrice) seenPrices.set(sku, rawPrice);
+    const packIssue = packSizeIssue(cell(cells, columns.pack_size));
+    if (packIssue) {
+      reject(line, sku, packIssue.code, packIssue.message);
+      return;
+    }
   });
 
   const skus: CanonicalSkuRecord[] = [];
@@ -363,7 +373,10 @@ async function checkRows(
       sku.erp_sku_id.length <= MAX_SKU_CHARS &&
       !`${sku.erp_sku_id}${sku.raw_description}${sku.brand_raw}`.includes("[object Object]") &&
       CanonicalPriceRecordSchema.safeParse(priceBySku.get(sku.erp_sku_id)).success;
-    if (readable) skus.push(keepKnownText(sku, live.skus.get(sku.erp_sku_id), Boolean(columns.manufacturer_part_number)));
+    if (readable) {
+      const withPack = applyPackSize(sku, table, columns, live.skus.get(sku.erp_sku_id));
+      skus.push(keepKnownText(withPack, live.skus.get(sku.erp_sku_id), Boolean(columns.manufacturer_part_number)));
+    }
     else reject(null, sku.erp_sku_id.slice(0, MAX_SKU_CHARS), "ROW_INVALID", explainIssue("ROW_INVALID", "", null));
   }
   const kept = new Set(skus.map((sku) => sku.erp_sku_id));
@@ -403,7 +416,60 @@ function keepKnownText(
     sat_clave_prod_serv:
       sku.sat_clave_prod_serv === "00000000" ? previous.sat_clave_prod_serv : sku.sat_clave_prod_serv,
     manufacturer_part_number: hasPartNumber ? sku.manufacturer_part_number : previous.manufacturer_part_number,
+    pack_size: sku.pack_size ?? previous.pack_size ?? null,
+    pack_conversion_factor:
+      isBoxUom(sku.selling_uom) && D(sku.pack_conversion_factor).lte(1) && previous.pack_conversion_factor > 1
+        ? previous.pack_conversion_factor
+        : sku.pack_conversion_factor,
   };
+}
+
+function packSizeIssue(raw: string): { code: string; message: string } | null {
+  if (!raw) return null;
+  if (hasAmbiguousComma(raw)) {
+    return {
+      code: "DECIMAL_COMMA",
+      message: `Piezas por caja: no sabemos si "${raw}" usa coma decimal. Escribe un entero, por ejemplo 100.`,
+    };
+  }
+  try {
+    const size = D(raw.replace(/[^\d.-]/g, "") || raw);
+    if (!size.isFinite() || !size.isInteger() || size.lte(0)) {
+      return {
+        code: "INVALID_PACK_SIZE",
+        message: `Piezas por caja: "${raw}" no es válido. Usa un entero mayor que cero, por ejemplo 100.`,
+      };
+    }
+  } catch {
+    return {
+      code: "INVALID_PACK_SIZE",
+      message: `Piezas por caja: "${raw}" no es válido. Usa un entero mayor que cero, por ejemplo 100.`,
+    };
+  }
+  return null;
+}
+
+function applyPackSize(
+  sku: CanonicalSkuRecord,
+  table: CatalogTable,
+  columns: CatalogMapping["columns"],
+  previous: CanonicalSkuRecord | undefined,
+): CanonicalSkuRecord {
+  const row = table.rows.find((entry) => (entry.cells[columns.erp_sku_id ?? ""] ?? "").trim() === sku.erp_sku_id);
+  const raw = columns.pack_size ? (row?.cells[columns.pack_size] ?? "").trim() : "";
+  if (raw) {
+    const size = D(raw.replace(/[^\d.-]/g, "") || raw).toNumber();
+    return {
+      ...sku,
+      pack_size: size,
+      pack_conversion_factor: isBoxUom(sku.selling_uom) ? size : sku.pack_conversion_factor,
+    };
+  }
+  if (isBoxUom(sku.selling_uom)) {
+    // Parser defaults used to write 10. Without a catalog size the box stays unknown.
+    return { ...sku, pack_size: previous?.pack_size ?? null, pack_conversion_factor: previous?.pack_size ?? 1 };
+  }
+  return { ...sku, pack_size: previous?.pack_size ?? sku.pack_size ?? null };
 }
 
 /** A file without cost must not reset cost and margin floor to zero. */

@@ -27,7 +27,8 @@ function lineText(line: WorkspaceQuoteLine, currency: Quote["currency"]): string
   const description = `${shortDescription(line)}${label ? ` (${label})` : ""}`;
   if (isUnpricedLine(line)) return `${line.line_number}. ${description}: por cotizar`;
   const delivery = deliveryLabel(line);
-  return `${line.line_number}. ${formatQty(line.quoted_qty)} ${line.quoted_uom} · ${description}: ${formatMxn(line.line_total, currency)}${delivery ? ` · ${delivery}` : ""}`;
+  const qty = line.pack_display ?? `${formatQty(line.quoted_qty)} ${line.quoted_uom}`;
+  return `${line.line_number}. ${qty} · ${description}: ${formatMxn(line.line_total, currency)}${delivery ? ` · ${delivery}` : ""}`;
 }
 
 /** Text the buyer receives. Guidance for the rep belongs in the UI, never here. */

@@ -94,8 +94,8 @@ export function renderSimpleQuotePdf(model: QuotePdfModel): Buffer {
     const desc = `${lineDescription(line)}${label ? ` · ${label}` : ""}${pending ? " · Por cotizar / Pendiente" : ""}`;
     rows.push(
       `${String(line.line_number).padEnd(3)} ${(line.sku?.erp_code ?? "-").padEnd(16)} ${
-        pending ? "-" : formatQty(line.quoted_qty)
-      } ${line.quoted_uom}  ${pending ? "-" : formatMxn(line.unit_net_price, model.quote.currency)}  ${
+        pending ? "-" : line.pack_display ?? formatQty(line.quoted_qty)
+      } ${line.pack_display ? "" : line.quoted_uom}  ${pending ? "-" : formatMxn(line.unit_net_price, model.quote.currency)}  ${
         pending ? "Pendiente" : formatMxn(line.line_total, model.quote.currency)
       }`,
     );

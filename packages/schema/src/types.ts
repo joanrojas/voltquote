@@ -209,6 +209,11 @@ export interface CanonicalSkuRecord {
   selling_uom: string;
   base_uom: string;
   pack_conversion_factor: number;
+  /**
+   * Pieces in one box, from the distributor catalog.
+   * Null or omitted means the size is unknown: quoting a box must ask, never assume 10.
+   */
+  pack_size?: number | null;
   is_copper_indexed: boolean;
   is_active: boolean;
   sat_clave_prod_serv: string;

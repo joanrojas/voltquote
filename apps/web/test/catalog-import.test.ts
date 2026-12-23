@@ -269,6 +269,48 @@ describe("guided catalog import", () => {
     ).rejects.toMatchObject({ status: 413, code: "PAYLOAD_TOO_LARGE" });
   });
 
+  it("stores a validated pack size and rejects a box size that is not a positive integer", async () => {
+    const tenant = await sandboxTenant();
+    const csv = [
+      "Clave,Descripcion,Unidad,PrecioLista,Moneda,PiezasPorCaja",
+      "VQPACK100,TORNILLO AUTORROSCANTE 8X1,PZA,1.20,MXN,100",
+      "VQPACKBAD,TORNILLO SIN TAMAÑO,CAJA,1.20,MXN,diez",
+    ].join("\n");
+    const preview = await previewCatalogUpload(tenant, {
+      name: "empaque.csv",
+      bytes: Buffer.from(csv, "utf8"),
+    });
+    expect(preview.mapping.columns.pack_size).toBe("PiezasPorCaja");
+    expect(preview.errors.some((issue) => issue.error_code === "INVALID_PACK_SIZE")).toBe(true);
+    expect(preview.valid_rows).toBe(1);
+
+    await commitCatalogUpload(
+      tenant,
+      { name: "empaque.csv", bytes: Buffer.from(csv, "utf8") },
+      "commit-pack-size-1",
+    );
+    const catalog = await loadSandboxCatalog();
+    expect(catalog.skuById.get("VQPACK100")?.pack_size).toBe(100);
+    expect(catalog.skuById.get("VQPACKBAD")).toBeUndefined();
+  });
+
+  it("does not assume a box holds 10 pieces when the catalog omits pack size", async () => {
+    const tenant = await sandboxTenant();
+    const csv = [
+      "Clave,Descripcion,Unidad,PrecioLista,Moneda",
+      "VQPACKNONE,TORNILLO AUTORROSCANTE 8X1,CAJA,1.20,MXN",
+    ].join("\n");
+    await commitCatalogUpload(
+      tenant,
+      { name: "caja-sin-tamano.csv", bytes: Buffer.from(csv, "utf8") },
+      "commit-pack-none-1",
+    );
+    const catalog = await loadSandboxCatalog();
+    const sku = catalog.skuById.get("VQPACKNONE");
+    expect(sku?.pack_size ?? null).toBeNull();
+    expect(sku?.pack_conversion_factor).not.toBe(10);
+  });
+
   it("does not use the sandbox catalog to classify another tenant's created vs updated SKUs", async () => {
     const catalog = await loadSandboxCatalog();
     const existing = catalog.skus[0]!;

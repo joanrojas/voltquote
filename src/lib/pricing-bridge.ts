@@ -58,6 +58,7 @@ export interface BridgePriceInput {
   extra_flags?: QuoteLineFlag[];
   discount_pct?: number;
   extra_discount_override_pct?: number;
+  pack_size_override?: number | null;
 }
 
 /**
@@ -78,6 +79,7 @@ export function priceMatchedLine(input: BridgePriceInput, ctx: PricingContext): 
       match_confidence: input.match_confidence,
       match_type: input.match_type,
       extra_flags: input.extra_flags,
+      pack_size_override: input.pack_size_override,
     },
     ctx,
   );
