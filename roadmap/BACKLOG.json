@@ -641,7 +641,7 @@
       "effort": "S",
       "depends_on": ["IN-01"],
       "gates": [],
-      "status": "done",
+      "status": "todo",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/66",
       "context": "The $0 demo can use Meta's official WhatsApp Business Cloud API test phone number. Live pilot send remains gated on WHATSAPP-CLOUD. Personal-WhatsApp QR scrapers stay forbidden.",
       "decision": "Configure the official Meta Cloud API sandbox with the $0 test phone number, VERIFY_TOKEN, and APP_SECRET. Use the official WhatsApp Business Cloud API only. Completing this sandbox task does not confirm WHATSAPP-CLOUD or authorize buyer-facing send.",
