@@ -1282,7 +1282,7 @@
       "depends_on": ["W1-WEB"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/68",
       "context": "Unknown errors return a 500 and are not logged. In a local test with two app instances, 7 of 120 edits returned an unexplained 500 and the cause could not be found.",
       "decision": "Every unexpected error gets one structured log entry with a reference that the seller also sees. Never log message text, names, phones, prices, PINs, or headers.",
       "acceptance": [
