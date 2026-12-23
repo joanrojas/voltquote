@@ -17,6 +17,13 @@ export function isPorCotizarLine(line: Pick<WorkspaceQuoteLine, "status_override
   return line.status_override === "POR_COTIZAR";
 }
 
+/** A line that still belongs to the live quote: not discarded, not Por Cotizar, not No lo manejamos. */
+export function isLiveLine(
+  line: Pick<WorkspaceQuoteLine, "status_override" | "not_carried">,
+): boolean {
+  return !isDiscardedLine(line) && !isPorCotizarLine(line) && !isNotCarriedLine(line);
+}
+
 export function requiresNomDisclaimer(
   line: Pick<WorkspaceQuoteLine, "match_type" | "nom_disclaimer_required">,
 ): boolean {

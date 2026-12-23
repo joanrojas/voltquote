@@ -14,6 +14,7 @@ import {
   currentLostSaleEvents,
   snapshotPesosToCentavos,
 } from "./lost-sales";
+import { isLiveLine } from "./exception-review";
 import { aggregateNotCarriedCounts, type NotCarriedCountRow } from "./not-carried";
 import { quoteLabel } from "./quote-revision-view";
 import { ensureSeededInbox } from "./quote-service";
@@ -105,8 +106,7 @@ export interface OwnerAnalytics {
 function pricedLines(stored: StoredRfq): WorkspaceQuoteLine[] {
   return stored.quote_lines.filter(
     (line) =>
-      line.status_override !== "DISCARDED" &&
-      line.status_override !== "POR_COTIZAR" &&
+      isLiveLine(line) &&
       Boolean(line.matched_sku_id) &&
       line.line_subtotal > 0,
   );

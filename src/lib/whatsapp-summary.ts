@@ -1,6 +1,7 @@
 import type { Quote } from "@voltquote/schema";
 import { COPPER_VALIDITY_DISCLAIMER, NOM_EQUIVALENT_DISCLAIMER } from "./approval-gates";
 import { isDiscardedLine } from "./exception-review";
+import { isNotCarriedLine } from "./not-carried";
 import { formatMxn } from "./money";
 import {
   deliveryLabel,
@@ -45,7 +46,8 @@ export function buildWhatsAppSummary(args: {
 }): string {
   const { currency } = args.quote;
   const approved = isApprovedForBuyer(args.quote);
-  const lines = args.lines.filter((line) => !isDiscardedLine(line));
+  const lines = args.lines.filter((line) => !isDiscardedLine(line) && !isNotCarriedLine(line));
+  const notCarried = args.lines.filter(isNotCarriedLine);
   const hidden = lines.length - WHATSAPP_MAX_LINES;
   const hasCopper = lines.some((line) => line.is_copper_indexed);
   const customer = args.customerName.trim();
@@ -67,6 +69,11 @@ export function buildWhatsAppSummary(args: {
     items.push(`y ${hidden} ${hidden === 1 ? "partida" : "partidas"} más${approved ? ", ver PDF" : ""}`);
   }
 
+  const unavailable =
+    notCarried.length > 0
+      ? ["No lo manejamos:", ...notCarried.map((line) => `• ${shortDescription(line)}`)]
+      : [];
+
   const totals = [
     `Subtotal: ${formatMxn(args.totals.subtotal, currency)}`,
     `IVA (16%): ${formatMxn(args.totals.iva_amount, currency)}`,
@@ -85,7 +92,7 @@ export function buildWhatsAppSummary(args: {
       ? ["Adjuntamos PDF con el desglose completo. Quedamos atentos para confirmar pedido."]
       : ["Quedamos atentos para confirmar pedido."];
 
-  return [intro, items, totals, notes, closing]
+  return [intro, items, unavailable, totals, notes, closing]
     .filter((block) => block.length > 0)
     .map((block) => block.join("\n"))
     .join("\n\n");

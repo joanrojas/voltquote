@@ -15,6 +15,7 @@ import { AlertBanner } from "@/components/ui/feedback";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { partitionExceptionReview } from "@/lib/exception-review";
+import { lineInTrafficLane } from "@/lib/not-carried";
 import { fetchQuotePdf, saveFile } from "@/lib/quote-pdf-client";
 import { lineElementId, SOURCE_KIND_LABEL } from "@/components/rfq/workbench-utils";
 import {
@@ -69,7 +70,7 @@ export function QuoteWorkbench() {
     if (lane === "ALL") return visibleLines;
     if (lane === "DISCARDED") return lines.filter((line) => line.status_override === "DISCARDED");
     if (lane === "POR_COTIZAR") return visibleLines.filter((line) => line.status_override === "POR_COTIZAR");
-    return visibleLines.filter((line) => line.traffic_light === lane && line.status_override !== "POR_COTIZAR");
+    return visibleLines.filter((line) => lineInTrafficLane(line, lane));
   }, [lane, lines, partitioned.exceptions, partitioned.greens, showGreens]);
 
   const active = lines.find((line) => line.id === activeId) ?? visible[0] ?? null;

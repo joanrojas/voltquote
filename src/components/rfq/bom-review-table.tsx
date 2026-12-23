@@ -3,6 +3,7 @@
 import { Fragment } from "react";
 import { ActionButton } from "@/components/ui/action-button";
 import { EmptyState } from "@/components/ui/feedback";
+import { lineInTrafficLane } from "@/lib/not-carried";
 import { isRepAddedLine } from "@/lib/quote-revision-view";
 import type { WorkspaceQuoteLine } from "@/lib/types";
 import { usePhoneLayout } from "@/lib/use-phone-layout";
@@ -61,14 +62,14 @@ export function BomReviewTable({
   const lanes: Array<[Lane, string]> = [
     ["EXCEPTION", `Excepciones (${exceptionCount})`],
     ["ALL", `Todas (${lines.filter((line) => line.status_override !== "DISCARDED").length})`],
-    ["RED", `Rojas (${lines.filter((line) => line.traffic_light === "RED" && line.status_override === "ACTIVE").length})`],
+    ["RED", `Rojas (${lines.filter((line) => lineInTrafficLane(line, "RED")).length})`],
     [
       "YELLOW",
-      `Amarillas (${lines.filter((line) => line.traffic_light === "YELLOW" && line.status_override === "ACTIVE").length})`,
+      `Amarillas (${lines.filter((line) => lineInTrafficLane(line, "YELLOW")).length})`,
     ],
     [
       "GREEN",
-      `Verdes (${lines.filter((line) => line.traffic_light === "GREEN" && line.status_override === "ACTIVE").length})`,
+      `Verdes (${lines.filter((line) => lineInTrafficLane(line, "GREEN")).length})`,
     ],
     ["POR_COTIZAR", `Por Cotizar (${lines.filter((line) => line.status_override === "POR_COTIZAR").length})`],
   ];

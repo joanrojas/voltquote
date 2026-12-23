@@ -4,10 +4,10 @@ import {
   flagReason,
   isMissingBoxSizeQuestion,
   needsReadingReview,
+  isLiveLine,
   pendingReviewFlags,
   requiresNomDisclaimer,
 } from "./exception-review";
-import { isNotCarriedLine } from "./not-carried";
 import type { AppUser, ApprovalGateResult, CreditHoldView, StoredRfq, WorkspaceQuoteLine } from "./types";
 
 const CREDIT_HOLD_LABEL: Record<string, string> = {
@@ -33,12 +33,7 @@ export function creditHoldView(
 }
 
 function activeLines(lines: WorkspaceQuoteLine[]): WorkspaceQuoteLine[] {
-  return lines.filter(
-    (line) =>
-      line.status_override !== "POR_COTIZAR" &&
-      line.status_override !== "DISCARDED" &&
-      !isNotCarriedLine(line),
-  );
+  return lines.filter(isLiveLine);
 }
 
 function approvalSnapshotMatches(line: WorkspaceQuoteLine): boolean {
@@ -58,9 +53,7 @@ function confirmationHolds(line: WorkspaceQuoteLine, confirmed: boolean): boolea
 }
 
 function redResolved(line: WorkspaceQuoteLine): boolean {
-  if (line.status_override === "POR_COTIZAR" || line.status_override === "DISCARDED" || isNotCarriedLine(line)) {
-    return true;
-  }
+  if (!isLiveLine(line)) return true;
   if (line.traffic_light !== "RED") return true;
   const onlyMargin =
     line.flags.includes("BELOW_MARGIN_FLOOR") &&

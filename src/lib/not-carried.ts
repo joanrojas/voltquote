@@ -16,7 +16,20 @@ const PRODUCT_HINT =
 export function isNotCarriedLine(
   line: Pick<WorkspaceQuoteLine, "not_carried" | "status_override">,
 ): boolean {
-  return Boolean(line.not_carried) && line.status_override !== "DISCARDED";
+  return (
+    Boolean(line.not_carried) &&
+    line.status_override !== "DISCARDED" &&
+    line.status_override !== "POR_COTIZAR"
+  );
+}
+
+export function lineInTrafficLane(
+  line: Pick<WorkspaceQuoteLine, "not_carried" | "status_override" | "traffic_light">,
+  lane: WorkspaceQuoteLine["traffic_light"],
+): boolean {
+  if (line.status_override === "DISCARDED" || line.status_override === "POR_COTIZAR") return false;
+  if (isNotCarriedLine(line)) return false;
+  return line.traffic_light === lane;
 }
 
 export function unmatchedKind(
@@ -55,14 +68,53 @@ export function stampUnmatchedKind(
   return line;
 }
 
-export function notCarriedProductKey(raw: string): string {
-  return raw
+const PRODUCT_KINDS: Array<[RegExp, string]> = [
+  [/\btransformador(?:es)?\b/, "Transformador"],
+  [/\bpinzas?\b/, "Pinza"],
+  [/\bzapatas?\b/, "Zapata"],
+  [/\btornill(?:o|os)\b/, "Tornillo"],
+  [/\bchalupas?\b/, "Chalupa"],
+  [/\bcables?\b/, "Cable"],
+  [/\btubos?\b/, "Tubo"],
+  [/\bpastillas?\b/, "Pastilla"],
+  [/\bcontactos?\b/, "Contacto"],
+  [/\bapagador(?:es)?\b/, "Apagador"],
+  [/\binterruptores?\b/, "Interruptor"],
+  [/\btableros?\b/, "Tablero"],
+  [/\bcodos?\b/, "Codo"],
+  [/\bcople?s?\b/, "Cople"],
+  [/\bconectores?\b/, "Conector"],
+  [/\babrazaderas?\b/, "Abrazadera"],
+  [/\bfusibles?\b/, "Fusible"],
+  [/\bcintas?\b/, "Cinta"],
+  [/\bfocos?\b/, "Foco"],
+  [/\bluminarias?\b/, "Luminaria"],
+  [/\bmultimetros?\b/, "Multímetro"],
+  [/\bcanaletas?\b/, "Canaleta"],
+  [/\bgabinetes?\b/, "Gabinete"],
+];
+
+/**
+ * Product kind only. The rest of the buyer message can hold a name, a phone or an address,
+ * so it never becomes the owner-dashboard label.
+ */
+export function requestedProduct(rawText: string): string {
+  const text = rawText
     .normalize("NFD")
     .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .replace(/^[–—-]+\s*/, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    .toLowerCase();
+  let best: { index: number; label: string } | null = null;
+  for (const [pattern, label] of PRODUCT_KINDS) {
+    const match = pattern.exec(text);
+    if (match && (best === null || match.index < best.index)) {
+      best = { index: match.index, label };
+    }
+  }
+  return best?.label ?? "Otro producto";
+}
+
+export function notCarriedProductKey(raw: string): string {
+  return requestedProduct(raw);
 }
 
 export interface NotCarriedCountRow {
@@ -70,7 +122,7 @@ export interface NotCarriedCountRow {
   request_count: number;
 }
 
-/** Counts not-carried requests by product text. Never includes buyer names or quote ids. */
+/** Counts not-carried requests by product kind. Never includes the buyer message, names or quote ids. */
 export function aggregateNotCarriedCounts(
   quotes: Array<{
     distributor_id: string;
@@ -83,11 +135,10 @@ export function aggregateNotCarriedCounts(
     if (quote.distributor_id !== distributorId) continue;
     for (const line of quote.lines) {
       if (!isNotCarriedLine(line)) continue;
-      const key = notCarriedProductKey(line.raw_text);
-      if (!key) continue;
-      const current = counts.get(key) ?? { product: line.raw_text.replace(/^[–—-]+\s*/, "").trim(), request_count: 0 };
+      const product = requestedProduct(line.raw_text);
+      const current = counts.get(product) ?? { product, request_count: 0 };
       current.request_count += 1;
-      counts.set(key, current);
+      counts.set(product, current);
     }
   }
   return [...counts.values()]

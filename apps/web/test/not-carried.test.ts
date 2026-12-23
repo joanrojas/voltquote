@@ -6,7 +6,10 @@ import { QuoteWorkbench } from "../src/components/rfq/quote-workbench";
 import { loadOwnerDashboard } from "../src/lib/analytics";
 import { evaluateApprovalGates, gatesAreClear } from "../src/lib/approval-gates";
 import { lineAttentionReasons } from "../src/lib/exception-review";
-import { unmatchedKind } from "../src/lib/not-carried";
+import { isLiveLine } from "../src/lib/exception-review";
+import { isNotCarriedLine, lineInTrafficLane, requestedProduct, unmatchedKind } from "../src/lib/not-carried";
+import { renderSimpleQuotePdf } from "../src/lib/pdf/simple-pdf";
+import { WHATSAPP_MAX_LINES } from "../src/lib/whatsapp-summary";
 import { approveQuote, createRfq, getWorkspace, patchQuoteLine, searchCatalog } from "../src/lib/quote-service";
 import { getStore, persistStore } from "../src/lib/store";
 import type { RfqWorkspaceResponse } from "../src/lib/types";
@@ -148,8 +151,8 @@ describe("not-carried lines", () => {
       ready.quote.version,
       "nc-buyer-approve",
     )) as RfqWorkspaceResponse;
-    expect(approved.whatsapp_summary).toContain("No lo manejamos");
-    expect(approved.whatsapp_summary).toMatch(/transformador 45 kva: No lo manejamos/i);
+    expect(approved.whatsapp_summary).toContain("No lo manejamos:");
+    expect(approved.whatsapp_summary).toMatch(/• .*transformador 45 kva/i);
     expect(approved.whatsapp_summary).not.toMatch(/transformador 45 kva: por cotizar/i);
   });
 
@@ -170,9 +173,9 @@ describe("not-carried lines", () => {
     expect(owner.report.top_not_carried).toEqual([
       expect.objectContaining({ request_count: 1 }),
     ]);
-    expect(owner.report.top_not_carried[0]?.product).toMatch(/transformador 45 kva/i);
+    expect(owner.report.top_not_carried[0]?.product).toBe("Transformador");
     const serialized = JSON.stringify(owner.report.top_not_carried);
-    expect(serialized).not.toMatch(/CLI-0482|Tableros|customer|buyer|whatsapp|rfc/i);
+    expect(serialized).not.toMatch(/45 kva|CLI-0482|Tableros|customer|buyer|whatsapp|rfc/i);
     expect(owner.report.top_not_carried[0]).not.toHaveProperty("customer_name");
     expect(owner.report.top_not_carried[0]).not.toHaveProperty("buyer_name");
 
@@ -199,6 +202,239 @@ describe("not-carried lines", () => {
         mark_not_carried: true,
       }),
     ).rejects.toMatchObject({ status: 422, code: "LINE_NOT_CARRIED_UNAVAILABLE" });
+  });
+
+  it("clears No lo manejamos when the line is marked Por Cotizar, discarded, or unmarked", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(
+      tenant,
+      { pasted_text: `${PRICED}\n${NOT_SOLD}`, customer_erp_id: "CLI-0482" },
+      "nc-clear",
+    );
+    const missing = created.quote_lines.find((line) => line.match_type === "UNMATCHED")!;
+    const marked = await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: created.quote.version,
+      mark_not_carried: true,
+    });
+    expect(marked.updated_line.not_carried).toBe(true);
+
+    const pending = await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: marked.quote_version,
+      status_override: "POR_COTIZAR",
+    });
+    expect(pending.updated_line.status_override).toBe("POR_COTIZAR");
+    expect(pending.updated_line.not_carried).toBeFalsy();
+    expect(isNotCarriedLine(pending.updated_line)).toBe(false);
+    const afterPending = await getWorkspace(tenant, created.rfq.id);
+    expect(afterPending.whatsapp_summary).toMatch(/transformador 45 kva.*por cotizar/i);
+    expect((await loadOwnerDashboard(tenant, {})).report.top_not_carried).toEqual([]);
+
+    const restored = await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: pending.quote_version,
+      status_override: "ACTIVE",
+    });
+    const remarked = await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: restored.quote_version,
+      mark_not_carried: true,
+    });
+    const cleared = await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: remarked.quote_version,
+      mark_not_carried: false,
+    });
+    expect(cleared.updated_line.not_carried).toBeFalsy();
+    expect(cleared.updated_line.status_override).toBe("ACTIVE");
+
+    const markedAgain = await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: cleared.quote_version,
+      mark_not_carried: true,
+    });
+    const discarded = await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: markedAgain.quote_version,
+      discard_line: true,
+    });
+    expect(discarded.updated_line.status_override).toBe("DISCARDED");
+    expect(discarded.updated_line.not_carried).toBeFalsy();
+  });
+
+  it("rejects combining No lo manejamos with discard or Por Cotizar", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(
+      tenant,
+      { pasted_text: `${PRICED}\n${NOT_SOLD}`, customer_erp_id: "CLI-0482" },
+      "nc-conflict",
+    );
+    const missing = created.quote_lines.find((line) => line.match_type === "UNMATCHED")!;
+    await expect(
+      patchQuoteLine(tenant, created.rfq.id, missing.id, {
+        expected_quote_version: created.quote.version,
+        mark_not_carried: true,
+        discard_line: true,
+      }),
+    ).rejects.toMatchObject({ status: 400, code: "VALIDATION_ERROR" });
+    await expect(
+      patchQuoteLine(tenant, created.rfq.id, missing.id, {
+        expected_quote_version: created.quote.version,
+        mark_not_carried: true,
+        status_override: "POR_COTIZAR",
+      }),
+    ).rejects.toMatchObject({ status: 400, code: "VALIDATION_ERROR" });
+    const unchanged = await getWorkspace(tenant, created.rfq.id);
+    expect(unchanged.quote.version).toBe(created.quote.version);
+    expect(unchanged.quote_lines.find((line) => line.id === missing.id)?.not_carried).toBeFalsy();
+  });
+
+  it("restamps unmatched_kind on the PATCH response after the reading is confirmed", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(
+      tenant,
+      { pasted_text: `${PRICED}\n${NOT_SOLD}`, customer_erp_id: "CLI-0482" },
+      "nc-reading",
+    );
+    const missing = created.quote_lines.find((line) => line.match_type === "UNMATCHED")!;
+    const stored = getStore(tenant.distributor_id).rfqs.get(created.rfq.id)!;
+    const storedLine = stored.quote_lines.find((line) => line.id === missing.id)!;
+    storedLine.reading_note = "el renglón se lee con dificultad";
+    storedLine.reading_confirmed_by_user_id = null;
+    await persistStore(tenant.distributor_id);
+
+    const unread = await getWorkspace(tenant, created.rfq.id);
+    expect(unread.quote_lines.find((line) => line.id === missing.id)?.unmatched_kind).toBe("UNREAD");
+
+    const confirmed = await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: unread.quote.version,
+      confirm_reading: true,
+    });
+    expect(confirmed.updated_line.reading_confirmed_by_user_id).toBe(tenant.user.id);
+    expect(confirmed.updated_line.unmatched_kind).toBe("NOT_IN_CATALOG");
+  });
+
+  it("keeps a No lo manejamos line out of the RED lane", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(
+      tenant,
+      { pasted_text: `${PRICED}\n${NOT_SOLD}`, customer_erp_id: "CLI-0482" },
+      "nc-lane",
+    );
+    const missing = created.quote_lines.find((line) => line.match_type === "UNMATCHED")!;
+    const marked = await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: created.quote.version,
+      mark_not_carried: true,
+    });
+    expect(marked.traffic.red).toBe(0);
+    expect(lineInTrafficLane(marked.updated_line, "RED")).toBe(false);
+    const workspace = await getWorkspace(tenant, created.rfq.id);
+    const carried = workspace.quote_lines.find((line) => line.id === missing.id)!;
+    expect(carried.traffic_light).toBe("RED");
+    expect(lineInTrafficLane(carried, "RED")).toBe(false);
+  });
+
+  it("counts not-carried demand by product kind and never stores the buyer message", async () => {
+    const tenant = await sandboxTenant();
+    const first = await createRfq(
+      tenant,
+      { pasted_text: `${PRICED}\n${NOT_SOLD}`, customer_erp_id: "CLI-0482" },
+      "nc-kind-1",
+    );
+    await patchQuoteLine(tenant, first.rfq.id, first.quote_lines.find((line) => line.match_type === "UNMATCHED")!.id, {
+      expected_quote_version: first.quote.version,
+      mark_not_carried: true,
+    });
+    const second = await createRfq(
+      tenant,
+      {
+        pasted_text: `${PRICED}\n2 transformadores para Constructora Peña 8112345678`,
+        customer_erp_id: "CLI-0482",
+      },
+      "nc-kind-2",
+    );
+    const secondMissing = second.quote_lines.find((line) => /transformador/i.test(line.raw_text));
+    expect(secondMissing?.match_type).toBe("UNMATCHED");
+    await patchQuoteLine(tenant, second.rfq.id, secondMissing!.id, {
+      expected_quote_version: second.quote.version,
+      mark_not_carried: true,
+    });
+
+    const owner = await loadOwnerDashboard(tenant, {});
+    expect(owner.report.top_not_carried).toEqual([{ product: "Transformador", request_count: 2 }]);
+    expect(JSON.stringify(owner.report.top_not_carried)).not.toMatch(/Pe[ñn]a|8112345678|Constructora/i);
+    expect(requestedProduct("2 transformadores para Constructora Peña 8112345678")).toBe("Transformador");
+    expect(requestedProduct("soy Juan Pérez de Constructora Peña")).toBe("Otro producto");
+  });
+
+  it("keeps not-carried lines in the WhatsApp text past the 15-line limit", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(
+      tenant,
+      {
+        pasted_text: [...Array.from({ length: WHATSAPP_MAX_LINES + 2 }, () => PRICED), NOT_SOLD].join("\n"),
+        customer_erp_id: "CLI-0482",
+      },
+      "nc-wa-cap",
+    );
+    const missing = created.quote_lines.find((line) => line.match_type === "UNMATCHED")!;
+    expect(missing.line_number).toBeGreaterThan(WHATSAPP_MAX_LINES);
+    await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: created.quote.version,
+      mark_not_carried: true,
+    });
+    const ready = await confirmPending(tenant, created.rfq.id);
+    const approved = (await approveQuote(
+      tenant,
+      created.rfq.id,
+      ready.quote.version,
+      "nc-wa-cap-approve",
+    )) as RfqWorkspaceResponse;
+    expect(approved.whatsapp_summary).toContain("No lo manejamos:");
+    expect(approved.whatsapp_summary).toMatch(/• .*transformador 45 kva/i);
+  });
+
+  it("shows not-carried lines on the PDF without a price", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(
+      tenant,
+      { pasted_text: `${PRICED}\n${NOT_SOLD}`, customer_erp_id: "CLI-0482" },
+      "nc-pdf",
+    );
+    const missing = created.quote_lines.find((line) => line.match_type === "UNMATCHED")!;
+    await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: created.quote.version,
+      mark_not_carried: true,
+    });
+    const workspace = await getWorkspace(tenant, created.rfq.id);
+    const pdf = renderSimpleQuotePdf({
+      distributor: workspace.distributor,
+      profile: null,
+      salesperson: null,
+      customer: workspace.customer,
+      projectName: null,
+      quote: workspace.quote,
+      totals: workspace.totals,
+      lines: workspace.quote_lines,
+      issuedAt: "23 de diciembre de 2026",
+    });
+    const text = Buffer.from(pdf).toString("latin1");
+    expect(text).toContain("No lo manejamos");
+    expect(text).not.toMatch(/transformador 45 kva.*\$/i);
+  });
+
+  it("uses one live-line rule for gates, totals, losses and analytics", async () => {
+    const tenant = await sandboxTenant();
+    const created = await createRfq(
+      tenant,
+      { pasted_text: `${PRICED}\n${NOT_SOLD}`, customer_erp_id: "CLI-0482" },
+      "nc-live",
+    );
+    const missing = created.quote_lines.find((line) => line.match_type === "UNMATCHED")!;
+    const marked = await patchQuoteLine(tenant, created.rfq.id, missing.id, {
+      expected_quote_version: created.quote.version,
+      mark_not_carried: true,
+    });
+    expect(isLiveLine(marked.updated_line)).toBe(false);
+    const workspace = await getWorkspace(tenant, created.rfq.id);
+    const priced = workspace.quote_lines.find((line) => line.matched_sku_id)!;
+    expect(isLiveLine(priced)).toBe(true);
+    expect(workspace.totals.grand_total).toBe(created.totals.grand_total);
+    expect(workspace.approval_gates.find((gate) => gate.code === "UNRESOLVED_RED_LINES")?.blocked).toBe(false);
   });
 });
 

@@ -26,6 +26,7 @@ import { creditHoldView, evaluateApprovalGates, gatesAreClear } from "./approval
 import {
   applyEffectiveTrafficLight,
   brandsDiffer,
+  isLiveLine,
   pendingReviewFlags,
   requestedBrandDiffers,
   requiresNomDisclaimer,
@@ -88,7 +89,7 @@ import type {
   StoredRfq,
   WorkspaceQuoteLine,
 } from "./types";
-import { isNotCarriedLine, stampUnmatchedKind } from "./not-carried";
+import { stampUnmatchedKind } from "./not-carried";
 import { requestTitle } from "./plain-copy";
 import { quoteLabel } from "./quote-revision-view";
 import { buildWhatsAppSummary } from "./whatsapp-summary";
@@ -117,10 +118,6 @@ function pinsMatch(provided: string | undefined, expected: string): boolean {
   const left = createHash("sha256").update(provided).digest();
   const right = createHash("sha256").update(expected).digest();
   return timingSafeEqual(left, right);
-}
-
-function isLiveLine(line: WorkspaceQuoteLine): boolean {
-  return line.status_override !== "POR_COTIZAR" && line.status_override !== "DISCARDED" && !isNotCarriedLine(line);
 }
 
 export function allowedUomsForSku(sku: { selling_uom: string; base_uom?: string } | null): string[] {
@@ -1606,7 +1603,14 @@ export async function patchQuoteLine(
   const rfqLine = stored.rfq_lines.find((l) => l.id === current.rfq_line_id)!;
   const before = { ...current };
 
-  if (body.mark_not_carried) {
+  if (body.mark_not_carried === true) {
+    if (body.discard_line || body.status_override === "POR_COTIZAR" || body.status_override === "DISCARDED") {
+      throw new ApiError(
+        400,
+        "VALIDATION_ERROR",
+        "No lo manejamos no se combina con descartar la línea ni con Por Cotizar.",
+      );
+    }
     stampUnmatchedKind(current, rfqLine);
     if (current.matched_sku_id || current.unmatched_kind !== "NOT_IN_CATALOG") {
       throw new ApiError(
@@ -1619,7 +1623,9 @@ export async function patchQuoteLine(
 
   if (body.discard_line) current.status_override = "DISCARDED";
   else if (body.status_override) current.status_override = body.status_override;
-  if (body.status_override === "ACTIVE") current.not_carried = false;
+  if (body.status_override || body.discard_line || body.mark_not_carried === false) {
+    current.not_carried = false;
+  }
 
   const nextSku = body.matched_sku_id === undefined ? current.matched_sku_id : body.matched_sku_id;
   const nextMatchType = resolvePatchedMatchType(current, nextSku, body.match_type);
@@ -1700,8 +1706,7 @@ export async function patchQuoteLine(
   if (nextSku) {
     updated.not_carried = false;
     updated.unmatched_kind = null;
-  } else if (body.mark_not_carried) {
-    stampUnmatchedKind(updated, rfqLine);
+  } else if (body.mark_not_carried === true) {
     updated.not_carried = true;
     updated.status_override = "ACTIVE";
     audit(tenant, "MARK_NOT_CARRIED", updated.id, {
@@ -1711,7 +1716,6 @@ export async function patchQuoteLine(
     });
   } else {
     updated.not_carried = Boolean(current.not_carried);
-    stampUnmatchedKind(updated, rfqLine);
   }
 
   const packSizeChanged =
@@ -1868,6 +1872,7 @@ export async function patchQuoteLine(
     updated.equivalent_confirmed_by_user_id = null;
   }
 
+  stampUnmatchedKind(updated, rfqLine);
   applyEffectiveTrafficLight(updated);
   stored.quote_lines[idx] = updated;
   bumpVersion(stored);

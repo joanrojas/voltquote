@@ -8,6 +8,7 @@ import { D, money2 } from "@voltquote/pricing";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
 import { assertCustomerAssigned, ensureSeededCustomers, resolveStoredCustomer } from "./customer-service";
+import { isLiveLine } from "./exception-review";
 import { assertCurrentRevision, commitQuoteChange, openDraftRevision } from "./quote-revisions";
 import { quoteLabel } from "./quote-revision-view";
 import { ensureSeededInbox, revalidateCopperTtl } from "./quote-service";
@@ -286,8 +287,7 @@ export async function markQuoteSent(
   revalidateCopperTtl(stored, catalog);
   const staleCopper = stored.quote_lines.filter(
     (line) =>
-      line.status_override !== "DISCARDED" &&
-      line.status_override !== "POR_COTIZAR" &&
+      isLiveLine(line) &&
       line.is_copper_indexed &&
       line.flags.includes("STALE_COPPER") &&
       !line.copper_price_confirmed_at,
@@ -456,7 +456,7 @@ export async function recordLostSale(
   if (!line) {
     throw new ApiError(404, "NOT_FOUND", "Línea de cotización no encontrada");
   }
-  if (line.status_override === "DISCARDED" || line.status_override === "POR_COTIZAR" || line.not_carried) {
+  if (!isLiveLine(line)) {
     throw new ApiError(422, "LINE_NOT_PRICED", "Solo una línea cotizada activa puede marcarse como perdida");
   }
   const already = next.lostSaleEvents.find((event) => event.rfq_id === rfqId && event.line_id === line.id);
@@ -580,7 +580,7 @@ function buildEvent(args: {
 
 function dominantPricedLine(stored: StoredRfq): WorkspaceQuoteLine | null {
   const priced = stored.quote_lines.filter(
-    (line) => line.status_override !== "DISCARDED" && line.status_override !== "POR_COTIZAR" && line.line_total > 0,
+    (line) => isLiveLine(line) && line.line_total > 0,
   );
   return priced.sort((a, b) => b.line_total - a.line_total)[0] ?? null;
 }
