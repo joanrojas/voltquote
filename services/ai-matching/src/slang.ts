@@ -122,7 +122,9 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   const cal =
     text.match(/\b(?:CAL(?:IBRE)?\.?|AWG|#)\s*([0-9]{1,2}(?:\/0)?)\b/) ||
     text.match(/\bCABLE\s+(?:DEL\s+)?([0-9]{1,2}(?:\/0)?)\b/) ||
-    text.match(/#\s*([0-9]{1,2}(?:\/0)?)/);
+    text.match(/#\s*([0-9]{1,2}(?:\/0)?)/) ||
+    text.match(/\b(?:THW(?:-?2)?(?:-?LS)?|XHHW(?:-?2)?)\s+(?:CAL(?:IBRE)?\.?\s+)?([0-9]{1,2}(?:\/0)?)\b/) ||
+    text.match(/\b([0-9]{1,2}(?:\/0)?)\s+(?:THW(?:-?2)?(?:-?LS)?|XHHW(?:-?2)?)\b/);
   if (cal?.[1]) specs.gauge_awg = cal[1];
   // Bare "del 12" is counter cable slang. Do not treat "pastilla del 20" or
   // "poliducto del 2" as AWG, and only apply it on cable/uncategorized queries.
@@ -162,6 +164,9 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     specs.series = "QOB";
     specs.busbar_family = "QOB";
     specs.mount = "atornillable";
+  } else if (category === "load_center" && (/\bQO\b/.test(text) || /\bQOD\b/.test(text) || specs.series === "QOD")) {
+    specs.series = specs.series ?? "QOD";
+    specs.busbar_family = specs.busbar_family ?? "QO";
   } else if (/\bQO\b/.test(text) || /(?:^|[^A-Z])QO\d/.test(compact) || /\bQO[\s\-]?\d/.test(text)) {
     specs.series = specs.series ?? "QO";
     specs.busbar_family = specs.busbar_family ?? "QO";
@@ -234,10 +239,11 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     if (size?.[1]) specs.conduit_inches = size[1];
     if (/\bPOLIDUCTO\b/.test(text) || /\bNARANJA\b/.test(text)) specs.conduit_type = specs.conduit_type ?? "POL-NJA";
     if (/\bCHAROLA\b/.test(text)) specs.conduit_type = "CHAROLA";
-    if (/\bCOPLES?\b/.test(text)) specs.conduit_type = "COP-PDG";
+    const pipeLine = /\bTUBOS?\b/.test(text) || (/\bCONDUIT\b/.test(text) && !/\bCOPLES?\b/.test(text));
+    if (/\bCOPLES?\b/.test(text) && !pipeLine) specs.conduit_type = "COP-PDG";
     else if (/\bCONECTORES?\b/.test(text) && /\b(PDG|DELGADA|CONDUIT)\b/.test(text)) specs.conduit_type = "CON-PDG";
     else if (/\bCODOS?\b/.test(text)) specs.conduit_type = "COD-PDG";
-    else if (/\bPARED DELGADA\b/.test(text) || /\bPDG\b/.test(text)) specs.conduit_type = "PDG";
+    else if (/\bPARED DELGADA\b/.test(text) || /\bPDG\b/.test(text) || /\bP\/?DELGADA\b/.test(text)) specs.conduit_type = "PDG";
     else if (/\bPARED GRUESA\b/.test(text) || /\bPGG\b/.test(text)) specs.conduit_type = "PGG";
     if (/\bPVC\b/.test(text) && /\bPESADO\b/.test(text)) specs.conduit_type = "PVC-PES";
     const tray = text.match(/\b(\d{2})\s*CM\b/);
@@ -250,8 +256,9 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     if (/\bGFCI\b/.test(text) || /\bFALLA TIERRA\b/.test(text)) specs.series = "GFCI-20";
   }
   if (/\bAPAGADOR(?:ES)?\b/.test(text)) {
-    if (/\b3\s*VIAS?\b/.test(text) || /\bTRES VIAS\b/.test(text)) specs.series = "APAG-3V";
-    else specs.series = specs.series ?? "APAG-SEN";
+    if (/\b3\s*VIAS?\b/.test(text) || /\bTRES VIAS\b/.test(text) || /\bESCALERA\b/.test(text)) {
+      specs.series = "APAG-3V";
+    } else specs.series = specs.series ?? "APAG-SEN";
   }
   if (/\bCANALETA\b/.test(text)) {
     const dim = text.match(/\b(\d{2})\s*[X×]\s*(\d{2})\b/);
@@ -295,7 +302,9 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
   if (category === "cable" && !brand) missing_critical_spec = true;
   if (category === "contactor" && (!specs.amps || !specs.coil_voltage_v)) missing_critical_spec = true;
   if (category === "fuse" && (!specs.amps || !specs.fuse_class)) missing_critical_spec = true;
-  if (category === "load_center" && (!specs.spaces || specs.flush_mount === undefined)) missing_critical_spec = true;
+  if (category === "load_center" && !specs.spaces) missing_critical_spec = true;
+  if (category === "load_center" && specs.flush_mount === undefined) missing_critical_spec = true;
+  if (category === "conduit" && statedConduitSize(text) && !specs.conduit_inches) missing_critical_spec = true;
   if (category === "lighting" && (!specs.series || !specs.amps)) missing_critical_spec = true;
 
   const resolvedCategory =
@@ -357,21 +366,25 @@ export function expandQueryForRetrieval(raw: string, parsed: ParsedQuery): strin
   if (parsed.specs.flush_mount === false) extra.push("SOBREPONER");
   if (parsed.category === "load_center") extra.push("CENTRO CARGA");
   if (parsed.category === "breaker") extra.push("INT TERM");
+  if (parsed.specs.conduit_inches) extra.push(parsed.specs.conduit_inches, `${parsed.specs.conduit_inches} IN`);
+  if (parsed.specs.conduit_type) extra.push(parsed.specs.conduit_type);
   return `${raw} ${extra.join(" ")}`.trim();
 }
 
 function extractBrand(text: string): string | null {
+  let best: { brand: string; index: number } | null = null;
   for (const row of BRAND_ALIASES) {
-    if (row.aliases.some((a) => new RegExp(`\\b${a}\\b`).test(text))) return row.brand;
+    for (const alias of row.aliases) {
+      const hit = new RegExp(`\\b${alias}\\b`).exec(text);
+      if (!hit) continue;
+      if (!best || hit.index < best.index) best = { brand: row.brand, index: hit.index };
+    }
   }
-  return null;
+  return best?.brand ?? null;
 }
 
 function extractCategory(text: string): SkuCategory | null {
   if (/\b(PASTILLA|PASTILLAS|PASTILLITAS|PASTIYA|PASTIAS|INT TERM|INTERRUPTOR(?:ES)? TERMOMAG(?:NETICO)?S?|BREAKER|CAJA MOLDEADA|POWERPACT|TMAX|3VA)\b/.test(text)) {
-    return "breaker";
-  }
-  if (/\b(QO|QP|QOB|BR|SH200|THQL|THQP|THQB|HOMELINE)\b/.test(text) && !/\bQOD\b/.test(text)) {
     return "breaker";
   }
   if (UNKNOWN_BREAKER_BRAND_RE.test(text) && /\b(?:[123]\s*P(?:OLOS?)?|\d{1,3}\s*A|PASTILLA|BREAKER|INT(?:ERRUPTOR)?)\b/.test(text)) {
@@ -381,7 +394,12 @@ function extractCategory(text: string): SkuCategory | null {
     return "breaker";
   }
   if (/\bINTERRUPTOR PRINCIPAL\b/.test(text)) return "breaker";
-  if (/\bCENTROS?(?: DE)? CARGA\b|\bQOD[\s\-]?\d/.test(text) || /\bQOD\b/.test(text) || /\bTABLERO\b/.test(text)) return "load_center";
+  if (/\bCENTROS?(?: DE)? CARGA\b|\bQOD[\s\-]?\d/.test(text) || /\bQOD\b/.test(text) || /\bTABLERO\b/.test(text)) {
+    return "load_center";
+  }
+  if (/\b(QO|QP|QOB|BR|SH200|THQL|THQP|THQB|HOMELINE)\b/.test(text) && !/\bQOD\b/.test(text)) {
+    return "breaker";
+  }
   if (/\bCONTACTOR(?:ES)?\b/.test(text) || /\bLC1D\d/.test(text) || /\b3RT\d/.test(text) || /\bDILM\d/.test(text)) {
     return "contactor";
   }
@@ -397,6 +415,10 @@ function extractCategory(text: string): SkuCategory | null {
   if (/\bCAL\b/.test(text) && /\b(12|10|8|14|6)\b/.test(text)) return "cable";
   if (/\bDEL\s+(?:14|12|10|8|6|4|2|1\/0)\b/.test(text)) return "cable";
   return null;
+}
+
+export function statedConduitSize(text: string): boolean {
+  return /\b(?:MEDIA|PULGADAS?|CUARTOS?|TRES CUARTOS|1-1\/4|1-1\/2|2-1\/2|1\/2|3\/4|1\/4)\b/.test(text);
 }
 
 function extractPackUom(text: string): string | null {

@@ -74,6 +74,7 @@ import {
   writeWorkspaceSnapshot,
 } from "./store";
 import { readRfqSources, type RfqSourceFileInput, type RfqSources } from "./inbound/rfq-sources";
+import { assertOriginalDocumentSafe, assertStoredOriginalServable } from "./original-document";
 import { MAX_RFQ_FILES } from "./upload-limits";
 import type { TenantContext } from "./tenant";
 import type {
@@ -1387,6 +1388,7 @@ export async function getRfqSourceFile(tenant: TenantContext, rfqId: string): Pr
   assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   const file = await readRfqSourceFile(tenant.distributor_id, rfqId);
   if (!file) throw new ApiError(404, "NOT_FOUND", "Esta solicitud no tiene un archivo original guardado");
+  await assertStoredOriginalServable(file);
   return file;
 }
 
@@ -1404,12 +1406,32 @@ async function persistExtractedRfq(args: {
   titleFallback: string;
   project_name?: string | null;
 }): Promise<RfqWorkspaceResponse> {
-  const { lines, preview, source_files, document, original_document } = args.sources;
-  const storedOriginal = document
+  const { lines, source_files, document, original_document } = args.sources;
+  let preview = args.sources.preview;
+  let storedOriginal = document
     ? { file_name: document.name, mime: document.mime, content: document.buffer }
     : original_document
       ? { file_name: original_document.name, mime: original_document.mime, content: original_document.buffer }
       : undefined;
+  if (storedOriginal) {
+    try {
+      await assertOriginalDocumentSafe({
+        name: storedOriginal.file_name,
+        mime: storedOriginal.mime,
+        buffer: storedOriginal.content,
+      });
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 503 || error.code === "SCAN_UNAVAILABLE")) {
+        throw error;
+      }
+      const reason = error instanceof ApiError ? error.message : "no pasó la revisión de seguridad.";
+      preview = {
+        ...preview,
+        warnings: [...(preview.warnings ?? []), `«${storedOriginal.file_name}» no se guardó como original: ${reason}`],
+      };
+      storedOriginal = undefined;
+    }
+  }
   const stored = await persistNewRfq({
     catalog: args.catalog,
     tenant: args.tenant,

@@ -79,6 +79,19 @@ describe("all sources of one RFQ", () => {
     ).rejects.toMatchObject({ message: expect.stringMatching(/plano\.dwg.*binario\.csv/s) });
   });
 
+  it("keeps urgency and si-no-hay sentences as notes on the quote", async () => {
+    const { lines, preview } = await readRfqSources(
+      {
+        pasted_text: "3 pastillas QO 1P 20A\nme urge pa mañana\nsi no hay cal 12 mándame cal 10",
+      },
+      web,
+    );
+    expect(lines.map((line) => line.raw_text)).toEqual(["3 pastillas QO 1P 20A"]);
+    const warnings = preview.warnings!.join("\n");
+    expect(warnings).toContain("me urge pa mañana");
+    expect(warnings).toContain("si no hay cal 12 mándame cal 10");
+  });
+
   it("names a cover note that is not material instead of quoting it", async () => {
     const note = await readRfqSources({ files: [A], pasted_text: "Les mando la relación de la obra" }, web);
     expect(note.lines).toHaveLength(1);

@@ -78,4 +78,28 @@ export const MESSY_PHRASES: MessyPhrase[] = [
     ],
   },
   { message: "6 pastillas qo, 2 polos, 30 amp", lines: [{ qty: 6, lights: ["GREEN"], sku: /QO 2P 30A/ }] },
+
+  // Spoken sizes, gauge order, load centers, notes, couplings.
+  { message: "50 mt tubo de media", lines: [{ qty: 50, uom: "M", lights: NOT_GREEN, sku: /1\/2 IN/ }] },
+  { message: "tubo conduit de media pared delgada", lines: [{ qty: null, lights: NOT_GREEN, sku: /PARED DELGADA 1\/2/ }] },
+  { message: "tubo conduit de tres cuartos pared delgada", lines: [{ qty: null, lights: NOT_GREEN, sku: /PARED DELGADA 3\/4/ }] },
+  { message: "100 m cable thw 12", lines: [{ qty: 100, uom: "M", lights: NOT_GREEN, sku: /CAL 12/ }] },
+  { message: "cable 12 thw", lines: [{ qty: null, lights: NOT_GREEN, sku: /CAL 12/ }] },
+  { message: "centro de carga qo 12 espacios", lines: [{ qty: null, lights: ["RED"], sku: null }] },
+  { message: "gracias, mándenlo al whatsapp", lines: [] },
+  { message: "porfa para la obra de Apodaca", lines: [] },
+  { message: "me urge pa mañana", lines: [] },
+  { message: "si no hay cal 12 mándame cal 10", lines: [] },
+  {
+    message: "tubos conduit pared delgada 3/4 con coples",
+    lines: [
+      { qty: null, lights: NOT_GREEN, sku: /TUBO CONDUIT PARED DELGADA 3\/4/ },
+      { qty: null, lights: NOT_GREEN, sku: /COPLE PARED DELGADA 3\/4/ },
+    ],
+  },
+  { message: "2 pinzas d electricista klein", lines: [{ qty: 2, lights: NOT_GREEN, sku: /PINZA ELECTRICISTA .*KLEIN/ }] },
+  { message: "tubo conduit de 3/4 15 tramos", lines: [{ qty: 15, uom: "TRM3M", lights: NOT_GREEN, sku: /TUBO CONDUIT PARED (?:DELGADA|GRUESA) 3\/4/ }] },
+  { message: "10 pastillas qo 1x15\nperdon\nque sean 8", lines: [{ qty: 8, lights: ["GREEN"], sku: /QO 1P 15A/ }] },
+  { message: "4 codos pared delgada 1/2\n4 codos pared delgada 3/4\nlos de 1/2 ya no, cancelalos", lines: [{ qty: 4, lights: ["GREEN"], sku: /CODO PARED DELGADA 3\/4/ }] },
+  { message: "3 apagador d escalera blanco leviton", lines: [{ qty: 3, lights: ["GREEN", "YELLOW"], sku: /APAGADOR 3 VIAS .*BLANCO LEVITON/ }] },
 ];

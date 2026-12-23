@@ -19,7 +19,8 @@ const CHAT_WORDS = new Set(
   material materiales pedido solicitud
   obra domicilio sucursal mostrador pago credito factura facturado transferencia efectivo iva incluido
   ok okay vale listo sale va perfecto excelente bien claro adjunto anexo lista pronto posible antes temprano hora horas hrs am pm
-  echame mientras entonces luego aqui ahi alla atte atentamente cordialmente`
+  echame mientras entonces luego aqui ahi alla atte atentamente cordialmente pa pal
+  mandenlo mandalo mandelo mandenlos mandalos mandenos mandame perdon`
     .split(/\s+/)
     .filter(Boolean),
 );
@@ -37,6 +38,52 @@ const ADDRESS =
   /^(?:(?:entreg|envi|mand|domicilio|direccion|ubicacion)\w*(?:\s+es)?(?:\s+(?:en|a))?(?:\s+la)?\s+)?(?:calle|av|avenida|blvd|boulevard|carretera|carr|col|colonia|fracc|fraccionamiento|privada|parque industrial|cp|c p)\s+\S/;
 const ADDRESS_LABEL = /^(?:domicilio|direccion|ubicacion)\s+\S/;
 const INTRODUCTION = /^(?:(?:hola|buen[ao]?s?|dias|tardes|noches)\s+)*(?:soy|habla|le habla|mi nombre es|atte|atentamente)\s/;
+
+/**
+ * Urgency, delivery chat, job-site notes, and fallback-only "si no hay..."
+ * sentences. A counted product order stays a line even if it starts with "si no hay".
+ */
+export function isQuoteNote(text: string): boolean {
+  if (isChatFiller(text)) return true;
+  const folded = stripAccents(text).toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  if (!folded) return true;
+  if (isFallbackOnlyCondition(folded)) return true;
+  // Unknown product words stay lines: "apartarrayos para mañana".
+  if (productNoun(text) || hasUnknownProductWord(folded) || /\d/.test(folded)) return false;
+  if (/\b(?:me urge|urgente|pa manana|para manana|urge)\b/.test(folded)) return true;
+  if (/\b(?:whatsapp|mandenlo|mandalo|mandelo|manden)\b/.test(folded)) return true;
+  if (/\bobra de\b/.test(folded)) return true;
+  if (/\b(?:me pasas precio|pasame precio|pasas precio|pasame el precio)\b/.test(folded)) return true;
+  return /\b(?:urge|urgente|whatsapp|obra|gracias|porfa|precio)\b/.test(folded);
+}
+
+function leftoverWords(folded: string): string[] {
+  return folded.split(" ").filter((word) => word && !CHAT_WORDS.has(word) && !PHONE_WORDS.has(word));
+}
+
+function hasUnknownProductWord(folded: string): boolean {
+  const leftover = leftoverWords(folded);
+  if (leftover.length === 0) return false;
+  // "porfa para la obra de Apodaca": the only unknown word is the job-site name.
+  if (/\bobra de\b/.test(folded) && leftover.length === 1) return false;
+  return leftover.some((word) => word.length >= 5 && !/^(?:mandenlo|mandalo|whatsapp)$/.test(word));
+}
+
+function isFallbackOnlyCondition(folded: string): boolean {
+  const idx = folded.search(/\bsi no hay\b/);
+  if (idx < 0) return false;
+  const before = folded.slice(0, idx).trim();
+  // A product or count before "si no hay" stays a BOM line.
+  if (before && (productNoun(before) || hasUnknownProductWord(before) || /\d/.test(before))) return false;
+  // "si no hay QO 20A ponle 3 pastillas Siemens QP" still orders a product.
+  if (/\b\d+(?:[.,]\d+)?\s*(?:pzas?|piezas?|rollos?|metros?|m|tramos?|pastillas?|cajas?)\b/.test(folded)) {
+    return false;
+  }
+  if (productNoun(folded) && /\b(?:ponle|pon|echa|echame|necesito|quiero)\b/.test(folded) && /\d/.test(folded)) {
+    return false;
+  }
+  return true;
+}
 
 export function isChatFiller(text: string): boolean {
   const folded = stripAccents(text).toLowerCase();

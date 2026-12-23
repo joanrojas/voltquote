@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { CanonicalSkuRecord, CanonicalStockRecord } from "@voltquote/schema";
-import { isChatFiller, extractWhatsAppLines } from "../src/extract.js";
-import { enrichSku } from "../src/enrich.js";
+import { generateBrandEquivalents, generateCatalog, Rng, SANDBOX_SEED } from "@voltquote/sandbox";
+import { extractWhatsAppIntake, extractWhatsAppLines, isChatFiller, isQuoteNote } from "../src/extract.js";
+import { enrichCatalog, enrichSku } from "../src/enrich.js";
 import { HybridSkuMatcher, type MatchResult } from "../src/match.js";
 import { parseMexicanElectricalQuery } from "../src/slang.js";
 
@@ -232,6 +233,11 @@ describe("UX-GREEN: WhatsApp noise", () => {
   it.each([
     "hola necesito cinta aislante",
     "hola apartarrayos",
+    "apartarrayos para mañana",
+    "apartarrayos urgente",
+    "pararrayos para la obra de Apodaca",
+    "cable THW cal 12 negro (si no hay, cal 10)",
+    "pastillas QO 1P 20A, si no hay avísame",
     "necesito 2 apartarrayos para mañana",
     "urgente multimetro",
     "pedido: 3 transformadores 45 kva",
@@ -265,5 +271,215 @@ describe("UX-GREEN: splitting one message into items", () => {
     ["5 coples 1/2 y 3/4", ["5 coples 1/2 y 3/4"]],
   ])("splits '%s'", (message, expected) => {
     expect(extractWhatsAppLines(message).map((line) => line.raw_text)).toEqual(expected);
+  });
+});
+
+const sandbox = generateCatalog(new Rng(SANDBOX_SEED));
+const sandboxMatcher = new HybridSkuMatcher(
+  enrichCatalog(sandbox.skus),
+  generateBrandEquivalents(sandbox.skus),
+  sandbox.stock,
+);
+
+function sandboxQuote(message: string) {
+  return extractWhatsAppIntake(message).lines.map((line) => ({
+    raw: line.raw_text,
+    qty: line.parsed_qty,
+    uom: line.parsed_uom,
+    match: sandboxMatcher.match(line.raw_text, {
+      qty: line.parsed_qty,
+      uom: line.parsed_uom,
+      brand: line.parsed_brand,
+      mpn: line.parsed_mpn,
+      sku: line.parsed_sku,
+    }),
+  }));
+}
+
+describe("UX-GREEN: remaining counter phrases", () => {
+  it("reads 'de media' as 1/2 in, never another trade size", () => {
+    const [half] = sandboxQuote("50 mt tubo de media");
+    expect(half!.qty).toBe(50);
+    expect(half!.match.parsed.specs.conduit_inches).toBe("1/2");
+    expect(half!.match.top?.sku.structured_specs.conduit_inches).toBe("1/2");
+    expect(half!.match.top?.sku.raw_description).toMatch(/1\/2 IN/);
+    expect(half!.match.extra_flags).toContain("MISSING_SPEC");
+
+    const [thin] = sandboxQuote("tubo conduit de media pared delgada");
+    expect(thin!.match.top?.sku.raw_description).toMatch(/PARED DELGADA 1\/2/);
+    expect(thin!.match.parsed.specs.conduit_inches).toBe("1/2");
+  });
+
+  it("reads gauge and insulation in either order", () => {
+    const [typeFirst] = sandboxQuote("100 m cable thw 12");
+    expect(typeFirst!.qty).toBe(100);
+    expect(typeFirst!.match.parsed.specs.gauge_awg).toBe("12");
+    expect(typeFirst!.match.top?.sku.structured_specs.gauge_awg).toBe("12");
+
+    const [gaugeFirst] = sandboxQuote("cable 12 thw");
+    expect(gaugeFirst!.match.parsed.specs.gauge_awg).toBe("12");
+    expect(gaugeFirst!.match.top?.sku.structured_specs.gauge_awg).toBe("12");
+  });
+
+  it("treats 'centro de carga qo 12 espacios' as a load center, not a breaker", () => {
+    const parsed = parseMexicanElectricalQuery("centro de carga qo 12 espacios");
+    expect(parsed.category).toBe("load_center");
+    expect(parsed.specs.spaces).toBe(12);
+    expect(parsed.specs.series).toBe("QOD");
+    const [line] = sandboxQuote("centro de carga qo 12 espacios");
+    expect(line!.match.match_type).toBe("UNMATCHED");
+    expect(line!.match.top).toBeNull();
+    expect(line!.match.extra_flags).toContain("MISSING_SPEC");
+    expect(line!.match.extra_flags).not.toContain("POLES_UNCONFIRMED");
+    expect(line!.match.candidates.length).toBeGreaterThan(0);
+    for (const candidate of line!.match.candidates) {
+      expect(candidate.sku.category).toBe("load_center");
+      expect(candidate.sku.structured_specs.spaces).toBe(12);
+      expect(candidate.sku.category).not.toBe("breaker");
+    }
+  });
+
+  it.each([
+    "gracias, mándenlo al whatsapp",
+    "porfa para la obra de Apodaca",
+    "me urge pa mañana",
+    "si no hay cal 12 mándame cal 10",
+  ])("keeps '%s' as a note, not a BOM line", (message) => {
+    const intake = extractWhatsAppIntake(message);
+    expect(intake.lines).toHaveLength(0);
+    expect(intake.notes.join(" ")).toMatch(new RegExp(message.slice(0, 12).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i"));
+    expect(isQuoteNote(message)).toBe(true);
+  });
+
+  it("still quotes a counted substitute after 'si no hay'", () => {
+    const lines = extractWhatsAppLines("si no hay QO 20A ponle 3 pastillas Siemens QP 1P 20A");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.parsed_qty).toBe(3);
+  });
+
+  it("keeps the pipe and adds couplings with no assumed quantity", () => {
+    const without = sandboxQuote("tubos conduit pared delgada 3/4");
+    expect(without).toHaveLength(1);
+    expect(without[0]!.match.top?.sku.raw_description).toMatch(/TUBO CONDUIT PARED DELGADA 3\/4/);
+
+    const withCouplings = sandboxQuote("tubos conduit pared delgada 3/4 con coples");
+    expect(withCouplings).toHaveLength(2);
+    expect(withCouplings[0]!.match.top?.sku.raw_description).toMatch(/TUBO CONDUIT PARED DELGADA 3\/4/);
+    expect(withCouplings[1]!.qty).toBeNull();
+    expect(withCouplings[1]!.match.top?.sku.raw_description).toMatch(/COPLE PARED DELGADA 3\/4/);
+    expect(withCouplings[1]!.match.extra_flags).toContain("MISSING_SPEC");
+  });
+
+  it("does not offer cable as an alternative for pliers", () => {
+    const [line] = sandboxQuote("2 pinzas d electricista klein");
+    expect(line!.match.top?.sku.raw_description).toMatch(/PINZA ELECTRICISTA .*KLEIN/);
+    expect(line!.match.top?.sku.category).not.toBe("cable");
+    for (const candidate of line!.match.candidates) {
+      expect(candidate.sku.category).not.toBe("cable");
+      expect(candidate.sku.raw_description).not.toMatch(/CAB CU|CAL 2/);
+    }
+  });
+
+  it("matches 'pulgada y media' as 1-1/2 in conduit", () => {
+    const match = sandboxMatcher.match("6 tubos conduit pared delgada pulgada y media");
+    expect(match.parsed.specs.conduit_inches).toBe("1-1/2");
+    expect(match.match_type).not.toBe("UNMATCHED");
+    expect(match.top?.sku.raw_description).toMatch(/PARED DELGADA 1-1\/2/);
+    expect(match.candidates.length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    "6 pastillas QO 1P 20A para centro de carga",
+    "pastilla 2x30 para tablero QO",
+    "interruptor principal 100A para centro de carga",
+  ])("keeps '%s' as a breaker, not a load center", (message) => {
+    expect(parseMexicanElectricalQuery(message).category).toBe("breaker");
+    const match = sandboxMatcher.match(message);
+    expect(match.parsed.category).toBe("breaker");
+    expect(match.top?.sku.category ?? "breaker").toBe("breaker");
+  });
+
+  it("uses the first brand named when the buyer offers two", () => {
+    const parsed = parseMexicanElectricalQuery("6 rollos cable thw 10 negro viakon o condumex");
+    expect(parsed.brand).toBe("VIAKON");
+    const match = sandboxMatcher.match("6 rollos cable thw 10 negro viakon o condumex", { qty: 6, uom: "RLL100" });
+    expect(match.top?.sku.raw_description).toMatch(/VIAKON/);
+  });
+
+  it("applies 'mejor que sean' as a quantity correction", () => {
+    const intake = extractWhatsAppIntake("2 rollos cable 12 negro thw condumex\nmejor que sean 3");
+    expect(intake.lines).toHaveLength(1);
+    expect(intake.lines[0]!.parsed_qty).toBe(3);
+  });
+
+  it("does not apply a zero-quantity correction", () => {
+    const intake = extractWhatsAppIntake("10 pastillas qo 1x15\nque sean 0");
+    expect(intake.lines).toHaveLength(1);
+    expect(intake.lines[0]!.parsed_qty).toBe(10);
+    expect(intake.lines[0]!.parsed_qty).not.toBe(0);
+  });
+
+  it("does not GREEN a conduit whose wall type was not stated", () => {
+    const [line] = sandboxQuote("tubo conduit de 3/4 15 tramos");
+    expect(line!.qty).toBe(15);
+    expect(line!.match.parsed.specs.conduit_type).toBeUndefined();
+    expect(line!.match.extra_flags).toContain("MISSING_SPEC");
+    expect(matcherAllowsGreen(line!.match)).toBe(false);
+  });
+
+  it("applies a later quantity correction and does not keep the old count GREEN", () => {
+    const intake = extractWhatsAppIntake("10 pastillas qo 1x15\nperdon\nque sean 8");
+    expect(intake.lines).toHaveLength(1);
+    expect(intake.lines[0]!.parsed_qty).toBe(8);
+    expect(intake.notes.join(" ")).toMatch(/que sean 8/i);
+    const match = sandboxMatcher.match(intake.lines[0]!.raw_text, {
+      qty: intake.lines[0]!.parsed_qty,
+      uom: intake.lines[0]!.parsed_uom,
+    });
+    expect(match.top?.sku.raw_description).toMatch(/QO 1P 15A/);
+    expect(intake.lines[0]!.parsed_qty).not.toBe(10);
+  });
+
+  it("drops a cancelled conduit line instead of leaving it GREEN", () => {
+    const intake = extractWhatsAppIntake(
+      "4 codos pared delgada 1/2\n4 codos pared delgada 3/4\nlos de 1/2 ya no, cancelalos",
+    );
+    expect(intake.lines.map((line) => line.raw_text)).toEqual(["4 codos pared delgada 3/4"]);
+    expect(intake.notes.join(" ")).toMatch(/1\/2/);
+    const [kept] = sandboxQuote(
+      "4 codos pared delgada 1/2\n4 codos pared delgada 3/4\nlos de 1/2 ya no, cancelalos",
+    );
+    expect(kept!.match.top?.sku.raw_description).toMatch(/CODO PARED DELGADA 3\/4/);
+  });
+
+  it("reads 'apagador de escalera' as a 3-way switch, not a single-pole", () => {
+    const parsed = parseMexicanElectricalQuery("3 apagador d escalera blanco leviton");
+    expect(parsed.specs.series).toBe("APAG-3V");
+    const [line] = sandboxQuote("3 apagador d escalera blanco leviton");
+    expect(line!.match.top?.sku.raw_description).toMatch(/APAGADOR 3 VIAS/);
+    expect(line!.match.top?.sku.raw_description).not.toMatch(/SENCILLO/);
+  });
+
+  it("keeps urgency and fallback notes on the product owner's example", () => {
+    const intake = extractWhatsAppIntake(
+      [
+        "Buen día inge 🙌 me urge pa mañana:",
+        "– 10 rollos cable THW cal 12 negro (condumex o kobrex)",
+        "– 5 cajas chalupa reforzada",
+        "– 20 contactos dúplex marfil",
+        "– 6 tubos conduit p/delgada 3/4 con coples",
+        "– 2 pinzas d electricista klein",
+        "– 1 caja tornillos autorroscantes 8x1",
+        "si no hay cal 12 mándame cal 10 y me pasas precio porfa 🙏",
+      ].join("\n"),
+    );
+    expect(intake.notes.some((note) => /urge|mañana/i.test(note))).toBe(true);
+    expect(intake.notes.some((note) => /si no hay cal 12/i.test(note))).toBe(true);
+    expect(intake.lines.some((line) => /urge|si no hay/i.test(line.raw_text))).toBe(false);
+    expect(intake.lines.some((line) => /tubos conduit/i.test(line.raw_text))).toBe(true);
+    expect(intake.lines.some((line) => /^coples/i.test(line.raw_text))).toBe(true);
+    const pliers = intake.lines.find((line) => /pinzas/i.test(line.raw_text))!;
+    const match = sandboxMatcher.match(pliers.raw_text, { qty: pliers.parsed_qty, uom: pliers.parsed_uom });
+    expect(match.candidates.every((c) => c.sku.category !== "cable")).toBe(true);
   });
 });

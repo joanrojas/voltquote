@@ -7,11 +7,12 @@ import type {
 } from "@voltquote/schema";
 import { Bm25Index } from "./bm25.js";
 import { catalogIndexText } from "./enrich.js";
-import { hasCleanMpn, normalizeMpn, specRichness, trigramSimilarity } from "./normalize.js";
+import { hasCleanMpn, normalizeMpn, normalizeText, specRichness, trigramSimilarity } from "./normalize.js";
 import { leadWordInDescription, productAgrees, productNoun } from "./products.js";
 import {
   expandQueryForRetrieval,
   parseMexicanElectricalQuery,
+  statedConduitSize,
   type ParsedQuery,
 } from "./slang.js";
 import { NOM_001_SEDE_SUBSTITUTE_DISCLAIMER } from "./preprocess.js";
@@ -96,7 +97,8 @@ export class HybridSkuMatcher {
     }
     if (parsed.qty_unclear) addFlag(extra_flags, "MISSING_SPEC");
 
-    if (shouldLeaveUnmatched(parsed)) {
+    const leaveUnmatched = shouldLeaveUnmatched(parsed);
+    if (leaveUnmatched && !keepCandidatesWhenUnmatched(parsed)) {
       if (parsed.category === "breaker" && !extra_flags.includes("MISSING_SPEC")) extra_flags.push("MISSING_SPEC");
       return withNomDisclaimer({ parsed, top: null, candidates: [], match_type: "UNMATCHED", extra_flags });
     }
@@ -187,19 +189,26 @@ export class HybridSkuMatcher {
     // A shared number is not evidence of the same product. Without a category,
     // only a written code or the product word in the ERP description counts.
     const wanted = productNoun(raw);
-    const candidates = compatible
-      .filter(
-        (c) =>
-          exactIds.has(c.sku.erp_sku_id) ||
-          (productAgrees(wanted, c.sku.raw_description) &&
-            (parsed.category !== null || leadWordInDescription(raw, c.sku.raw_description))),
-      )
-      .slice(0, 8);
+    const related = (c: MatchCandidate) =>
+      exactIds.has(c.sku.erp_sku_id) ||
+      (productAgrees(wanted, c.sku.raw_description) &&
+        (parsed.category !== null || leadWordInDescription(raw, c.sku.raw_description) || Boolean(wanted && !wanted.known)));
+    const candidates = compatible.filter(related).slice(0, 8);
+    if (leaveUnmatched) {
+      if (parsed.category === "breaker" && !extra_flags.includes("MISSING_SPEC")) extra_flags.push("MISSING_SPEC");
+      return withNomDisclaimer({
+        parsed,
+        top: null,
+        candidates: candidates.slice(0, 5),
+        match_type: "UNMATCHED",
+        extra_flags,
+      });
+    }
     if (candidates.length === 0 && compatible.length > 0) {
       return withNomDisclaimer({
         parsed,
         top: null,
-        candidates: compatible.slice(0, 5),
+        candidates: [],
         match_type: "UNMATCHED",
         extra_flags: addFlag(extra_flags, "AMBIGUOUS_MATCH"),
       });
@@ -264,7 +273,7 @@ export class HybridSkuMatcher {
     return withNomDisclaimer({
       parsed,
       top,
-      candidates: candidates.slice(0, 5),
+      candidates: candidates.filter(related).slice(0, 5),
       match_type,
       extra_flags,
     });
@@ -338,10 +347,25 @@ function shouldLeaveUnmatched(parsed: ParsedQuery): boolean {
   if (parsed.category === "load_center" && (!parsed.specs.spaces || parsed.specs.flush_mount === undefined)) {
     return true;
   }
+  if (parsed.category === "conduit" && statedConduitSize(normalizeText(parsed.raw)) && !parsed.specs.conduit_inches) {
+    return true;
+  }
+  if (
+    parsed.category === "conduit" &&
+    parsed.specs.conduit_inches &&
+    /\b(?:DE\s+MEDIA|MEDIA\s+PULGADA)\b/.test(normalizeText(parsed.raw)) &&
+    !/\bPULGADA\s+Y\s+MEDIA\b/.test(normalizeText(parsed.raw))
+  ) {
+    return parsed.specs.conduit_inches !== "1/2";
+  }
   if (parsed.category === "contactor" && (!parsed.specs.amps || !parsed.specs.coil_voltage_v)) return true;
   if (parsed.category === "fuse" && (!parsed.specs.amps || !parsed.specs.fuse_class)) return true;
   if (/INTERRUPTOR PRINCIPAL/.test(parsed.raw.toUpperCase()) && !parsed.specs.amps) return true;
   return false;
+}
+
+function keepCandidatesWhenUnmatched(parsed: ParsedQuery): boolean {
+  return parsed.category === "load_center" && Boolean(parsed.specs.spaces);
 }
 
 function addFlag(flags: QuoteLineFlag[], flag: QuoteLineFlag): QuoteLineFlag[] {
@@ -350,9 +374,9 @@ function addFlag(flags: QuoteLineFlag[], flag: QuoteLineFlag): QuoteLineFlag[] {
 }
 
 /** Specs that split a family into different SKUs. If the text omits one, the pick is a guess. */
-const DECISIVE_SPECS: Partial<Record<SkuCategory, Array<"color" | "series" | "conduit_inches">>> = {
+const DECISIVE_SPECS: Partial<Record<SkuCategory, Array<"color" | "series" | "conduit_inches" | "conduit_type">>> = {
   cable: ["color"],
-  conduit: ["conduit_inches", "series"],
+  conduit: ["conduit_inches", "series", "conduit_type"],
   wiring_device: ["color", "series"],
   enclosure: ["series"],
 };
@@ -497,7 +521,11 @@ function attributeCompatible(parsed: ParsedQuery, sku: EnrichedSkuRecord): boole
       if (!sku.structured_specs.voltage_v || sku.structured_specs.voltage_v !== parsed.specs.voltage_v) return false;
     }
   }
-  if (parsed.specs.series && sku.structured_specs.series && parsed.category === "load_center") {
+  if (
+    parsed.specs.series &&
+    sku.structured_specs.series &&
+    (parsed.category === "load_center" || parsed.category === "wiring_device")
+  ) {
     if (sku.structured_specs.series !== parsed.specs.series) return false;
   }
   if (parsed.specs.spaces && sku.structured_specs.spaces && sku.structured_specs.spaces !== parsed.specs.spaces) {

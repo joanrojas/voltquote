@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireIdentity } from "@cursor/identity";
 import { resolveDemoSessionActor } from "./demo-session";
+import { logUnexpectedError } from "./error-log";
 import { ApiError, errorEnvelope } from "./errors";
 import { clientIpFromHeaders } from "./pin-rate-limit";
 import { resolveTenant, type TenantContext } from "./tenant";
@@ -55,11 +56,12 @@ export async function withTenant(
 
     throw new ApiError(401, "UNAUTHENTICATED", UNAUTHENTICATED_MESSAGE);
   } catch (error) {
-    return toErrorResponse(error);
+    return toErrorResponse(error, request);
   }
 }
 
-export function toErrorResponse(error: unknown): NextResponse {
+/** Every API route answers its errors here. Anything but an ApiError is a bug: logged, with a reference for the seller. */
+export function toErrorResponse(error: unknown, request: Request): NextResponse {
   if (error instanceof ApiError) {
     const response = NextResponse.json(errorEnvelope(error), { status: error.status });
     if (error.headers) {
@@ -69,10 +71,9 @@ export function toErrorResponse(error: unknown): NextResponse {
     }
     return response;
   }
-  return NextResponse.json(
-    { error: { code: "INTERNAL_ERROR", message: "Error interno" } },
-    { status: 500 },
-  );
+  const reference = logUnexpectedError(error, request);
+  const message = `Algo falló de nuestro lado. Recarga la página y vuelve a intentarlo. Si sigue igual, repórtalo con la referencia ${reference}.`;
+  return NextResponse.json({ error: { code: "INTERNAL_ERROR", message, reference } }, { status: 500 });
 }
 
 function withClientIp(ctx: TenantContext, request: Request): TenantContext {
