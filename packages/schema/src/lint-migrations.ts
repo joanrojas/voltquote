@@ -52,6 +52,12 @@ const rlsTables = [
   "rfq_source_file",
   "catalog_import_state",
   "catalog_import_sku",
+  "workspace_customer",
+  "workspace_quote",
+  "workspace_quote_line",
+  "workspace_audit_event",
+  "workspace_state",
+  "workspace_lost_sale",
 ];
 
 for (const table of rlsTables) {
