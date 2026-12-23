@@ -18,6 +18,8 @@
     "test:fast": "vitest run",
     "eval": "npm run build && node dist/eval-cli.js",
     "eval:counter": "npm run build && node dist/eval-cli.js --counter-problems",
+    "eval:reader": "npm run build && node dist/eval-cli.js --reader-problems",
+    "reader:record": "npm run build && node dist/reader-record-cli.js",
     "eval:dump-misses": "npm run build && node dist/eval-cli.js --dump-misses"
   },
   "dependencies": {
