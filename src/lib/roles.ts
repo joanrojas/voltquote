@@ -38,12 +38,6 @@ export function assertOwnerDashboardAccess(tenant: TenantContext): void {
   requireOwnerRole(tenant);
 }
 
-/** Unusual catalog refreshes wait for the owner. Hosted sellers cannot confirm them. */
-export function assertOwnerCatalogRefreshAccess(tenant: TenantContext): void {
-  if (tenant.viewer_mode === "local_dev" || isDemoActorId(tenant.actor_id)) return;
-  requireRole(tenant, OWNER_ROLES, "Solo el dueño puede confirmar cambios grandes del catálogo.");
-}
-
 /**
  * Shared PIN stays until WA-07. Hosted sellers still cannot use it.
  * Demo access-code sessions and local development keep the current demo PIN flow

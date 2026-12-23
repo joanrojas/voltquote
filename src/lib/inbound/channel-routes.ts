@@ -129,19 +129,6 @@ function knownTenants(): Set<string> {
   return knownTenantsOverride ?? KNOWN_DEMO_TENANTS;
 }
 
-/** Exact email aliases only. Catch-all routes stay out so catalog mail cannot fall through to the demo tenant. */
-export function listExactEmailChannelRoutes(): ChannelRouteRecord[] {
-  return currentRouteTable().filter((route) => {
-    if (route.channel !== "email") return false;
-    const address = route.address_or_phone_id.trim().toLowerCase();
-    return Boolean(address) && !address.startsWith("*@");
-  });
-}
-
-export function knownChannelRouteTenantIds(): string[] {
-  return [...knownTenants()];
-}
-
 function isRecipientHeaders(value: unknown): value is InboundRecipientHeaders {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const record = value as Record<string, unknown>;

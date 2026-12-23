@@ -1,5 +1,5 @@
 import { ApiError } from "./errors";
-import { assertOwnerCatalogRefreshAccess, assertOwnerDashboardAccess } from "./roles";
+import { assertOwnerDashboardAccess } from "./roles";
 import type { TenantContext } from "./tenant";
 import { commitCatalogUpload, previewCatalogUpload } from "./catalog-import";
 import { defaultCatalogInboundEmail } from "./catalog-email";
@@ -60,7 +60,7 @@ export async function confirmPendingCatalogRefresh(
   idempotency: string,
   confirmUnusual: boolean,
 ) {
-  assertOwnerCatalogRefreshAccess(tenant);
+  assertOwnerDashboardAccess(tenant);
   const pending = await readCatalogRefreshPending(tenant.distributor_id);
   if (!pending) {
     throw new ApiError(404, "NOT_FOUND", "No hay una carga de catálogo pendiente.");

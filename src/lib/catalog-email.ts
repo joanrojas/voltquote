@@ -12,11 +12,11 @@ import { commitCatalogUpload, previewCatalogUpload } from "./catalog-import";
 import { inboundTenantContext } from "./inbound/idempotency";
 import type { ParsedAttachment } from "./inbound/email-parser";
 import {
-  knownChannelRouteTenantIds,
-  listExactEmailChannelRoutes,
+  loadDemoChannelRoutes,
   resolveInboundEmailDistributor,
 } from "./inbound/channel-routes";
 import { loadSandboxCatalog } from "./sandbox-data";
+import { listDirectoryPeople } from "./user-directory";
 
 const CATALOG_LOCAL = /^catalogo(?:[.+].*)?$/i;
 const UUID_RE =
@@ -47,9 +47,17 @@ function catalogRecipientToInboundAlias(recipient: string): string | null {
   return null;
 }
 
+function exactEmailChannelRoutes() {
+  return loadDemoChannelRoutes().filter((route) => {
+    if (route.channel !== "email") return false;
+    const address = route.address_or_phone_id.trim().toLowerCase();
+    return Boolean(address) && !address.startsWith("*@");
+  });
+}
+
 function exactRouteDistributor(alias: string): string | null {
   try {
-    return resolveInboundEmailDistributor(alias, listExactEmailChannelRoutes()).distributor_id;
+    return resolveInboundEmailDistributor(alias, exactEmailChannelRoutes()).distributor_id;
   } catch (error) {
     if (error instanceof ApiError && (error.status === 404 || error.code === "TENANT_UNMAPPED")) return null;
     throw error;
@@ -71,9 +79,19 @@ async function demoSlugDistributor(alias: string): Promise<string | null> {
   return slug && slugToId.has(slug) ? slugToId.get(slug)! : null;
 }
 
+/** Built-in demo distributors plus every hosted distributor_id from VOLTQUOTE_USER_DIRECTORY. */
+function catalogDistributorIds(): string[] {
+  const ids = new Set<string>([SANDBOX_DISTRIBUTOR_ID, TENANT_B_ID]);
+  for (const person of listDirectoryPeople()) {
+    const distributorId = person.distributor_id.trim();
+    if (distributorId) ids.add(distributorId);
+  }
+  return [...ids];
+}
+
 export async function resolveCatalogInboundDistributor(recipients: string[]): Promise<string> {
   const mapped = new Set<string>();
-  const known = new Set(knownChannelRouteTenantIds().map((id) => id.toLowerCase()));
+  const known = catalogDistributorIds();
   for (const recipient of recipients) {
     const normalized = recipient.trim().toLowerCase();
     const local = normalized.split("@")[0] ?? "";
@@ -100,8 +118,11 @@ export async function resolveCatalogInboundDistributor(recipients: string[]): Pr
     }
 
     const plusUuid = local.startsWith("catalogo+") ? local.slice("catalogo+".length) : "";
-    if (UUID_RE.test(plusUuid) && known.has(plusUuid.toLowerCase())) {
-      mapped.add(plusUuid.toLowerCase());
+    const plusDistributor = UUID_RE.test(plusUuid)
+      ? known.find((id) => id.toLowerCase() === plusUuid.toLowerCase())
+      : undefined;
+    if (plusDistributor) {
+      mapped.add(plusDistributor);
       continue;
     }
 

@@ -34,7 +34,7 @@ import { scanForMalware } from "./inbound/document-intake";
 import { loadSandboxCatalog } from "./sandbox-data";
 import { cloneStore, hydrateStore, idempotencyKey } from "./store";
 import type { TenantContext } from "./tenant";
-import { assertOwnerCatalogRefreshAccess } from "./roles";
+import { assertOwnerDashboardAccess } from "./roles";
 import { assertUploadSize } from "./upload-cap";
 import { MAX_STORED_AUDIT_EVENTS } from "./upload-limits";
 
@@ -255,7 +255,7 @@ export async function commitCatalogUpload(
     );
   }
   if (refresh.needs_confirmation && confirmUnusual) {
-    assertOwnerCatalogRefreshAccess(tenant);
+    assertOwnerDashboardAccess(tenant);
   }
 
   const { run, live } = ingest(distributorId, liveBefore, rows, {

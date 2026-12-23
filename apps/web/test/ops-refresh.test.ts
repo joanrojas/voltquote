@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { POST as emailPost } from "../../../app/api/webhooks/email/inbound/route";
 import { commitCatalogUpload, previewCatalogUpload } from "../src/lib/catalog-import";
 import { defaultCatalogInboundEmail, resolveCatalogInboundDistributor } from "../src/lib/catalog-email";
@@ -9,12 +9,6 @@ import { loadSandboxCatalog } from "../src/lib/sandbox-data";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { TENANT_B_ID } from "../src/lib/types";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
-import {
-  loadDemoChannelRoutes,
-  resetChannelRouteTable,
-  setChannelRouteTable,
-  setKnownChannelRouteTenants,
-} from "../src/lib/inbound/channel-routes";
 import type { TenantContext } from "../src/lib/tenant";
 
 const HEADER =
@@ -56,10 +50,18 @@ function postmarkCatalog(args: {
 }
 
 describe("OPS-REFRESH catalog reload", () => {
+  const originalDirectory = process.env.VOLTQUOTE_USER_DIRECTORY;
+
   beforeEach(() => {
     resetAll();
-    resetChannelRouteTable();
     process.env.POSTMARK_WEBHOOK_SECRET = "postmark-ops-refresh-secret";
+    if (originalDirectory === undefined) delete process.env.VOLTQUOTE_USER_DIRECTORY;
+    else process.env.VOLTQUOTE_USER_DIRECTORY = originalDirectory;
+  });
+
+  afterEach(() => {
+    if (originalDirectory === undefined) delete process.env.VOLTQUOTE_USER_DIRECTORY;
+    else process.env.VOLTQUOTE_USER_DIRECTORY = originalDirectory;
   });
 
   it("compares a repeat file with known columns and keeps price_updated_at", async () => {
@@ -198,20 +200,25 @@ describe("OPS-REFRESH catalog reload", () => {
     expect(other.distributor_id).toBe(TENANT_B_ID);
   });
 
-  it("resolves a private catalog address for a distributor that is not a demo tenant", async () => {
+  it("resolves a private catalog address for a hosted distributor from the user directory", async () => {
     const pilotId = "00000000-0000-4000-8000-000000000077";
-    setKnownChannelRouteTenants([SANDBOX_DISTRIBUTOR_ID, TENANT_B_ID, pilotId]);
-    setChannelRouteTable([
-      ...loadDemoChannelRoutes(),
+    process.env.VOLTQUOTE_USER_DIRECTORY = JSON.stringify([
       {
-        id: "00000000-0000-4000-8000-00000000c077",
+        email: "dueno@piloto.mx",
+        user_id: "00000000-0000-4000-8000-000000000177",
         distributor_id: pilotId,
-        channel: "email",
-        address_or_phone_id: defaultCatalogInboundEmail(pilotId),
+        full_name: "Dueño Piloto",
+        role: "OWNER",
         active: true,
       },
     ]);
     await expect(resolveCatalogInboundDistributor([defaultCatalogInboundEmail(pilotId)])).resolves.toBe(pilotId);
+    await writeCatalogRefreshSettings(pilotId, {
+      email_loading_enabled: true,
+      approved_senders: ["erp@piloto.mx"],
+      catalog_inbound_email: "catalogo@piloto.mx",
+    });
+    await expect(resolveCatalogInboundDistributor(["catalogo@piloto.mx"])).resolves.toBe(pilotId);
     await expect(resolveCatalogInboundDistributor(["catalogo@ziantuuyun.resend.app"])).rejects.toMatchObject({
       status: 404,
       code: "TENANT_UNMAPPED",
