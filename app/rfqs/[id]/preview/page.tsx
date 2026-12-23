@@ -10,12 +10,13 @@ import { ActionButton, actionClass } from "@/components/ui/action-button";
 import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { TableSkeleton } from "@/components/ui/skeleton";
-import { api, newIdempotencyKey } from "@/lib/api-client";
+import { api } from "@/lib/api-client";
 import { requiresNomDisclaimer } from "@/lib/exception-review";
 import { importeConLetra } from "@/lib/money";
 import { deliveryLabel } from "@/lib/quote-output";
 import type { RfqWorkspaceResponse } from "@/lib/types";
-import { quoteFileName, quoteLabel } from "@/lib/quote-revision-view";
+import { fetchQuotePdf, saveFile } from "@/lib/quote-pdf-client";
+import { quoteLabel } from "@/lib/quote-revision-view";
 import { CreditHoldNotice } from "@/components/rfq/credit-hold-notice";
 import { draftStepLabel, nextStep } from "@/components/rfq/next-step";
 import { QuoteRevisionPanel } from "@/components/rfq/quote-revision-panel";
@@ -62,32 +63,11 @@ export default function QuotePreviewPage() {
     data.quote.status === "APPROVED" || data.quote.status === "SENT" || data.quote.status === "WON";
 
   async function downloadPdf() {
+    if (!data) return;
     setPdfError(null);
     setPdfBusy(true);
     try {
-      const response = await fetch(`/api/rfqs/${rfqId}/export/pdf`, {
-        method: "POST",
-        headers: { "Idempotency-Key": newIdempotencyKey() },
-        body: JSON.stringify({ expected_revision: data?.revision }),
-      });
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
-        setPdfError(payload?.error?.message ?? "No se pudo exportar el PDF");
-        setPdfOk(false);
-        return;
-      }
-      const blob = await response.blob();
-      if (!blob.size) {
-        setPdfError("El PDF llegó vacío");
-        setPdfOk(false);
-        return;
-      }
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = data ? quoteFileName(data.quote.folio, data.revision) : "cotizacion.pdf";
-      anchor.click();
-      URL.revokeObjectURL(url);
+      saveFile((await fetchQuotePdf(data)).file);
       setPdfOk(true);
       await workspace.refetch();
     } catch (error) {

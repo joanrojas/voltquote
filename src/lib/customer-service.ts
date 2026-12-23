@@ -10,6 +10,7 @@ import {
 } from "@voltquote/pricing";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
+import { normalizePhone } from "./phone";
 import { loadSandboxCatalog } from "./sandbox-data";
 import { cloneStore, commitStoreWith, getStore, hydrateStore, persistStore } from "./store";
 import type { TenantContext } from "./tenant";
@@ -22,6 +23,8 @@ import type {
 } from "./types";
 import { COMMERCIAL_TERMS } from "./types";
 import { MAX_STORED_AUDIT_EVENTS } from "./upload-limits";
+
+export { normalizePhone };
 
 export function customerIdForErp(erpId: string): string {
   return `cust-${erpId}`;
@@ -50,24 +53,6 @@ export function assertCustomerAssigned(customerId: string | null): void {
     "CUSTOMER_UNASSIGNED",
     "La cotización tiene «Cliente sin asignar». Asigna un cliente antes de aprobarla, enviarla o exportarla.",
   );
-}
-
-/**
- * E.164 or null. Without "+" only Mexican numbers are accepted: 10 national
- * digits or 52 plus those digits. WhatsApp still sends the retired mobile
- * prefix (+52 1 ...), so that "1" is dropped.
- */
-export function normalizePhone(raw: string | null | undefined): string | null {
-  const trimmed = raw?.trim() ?? "";
-  if (!/^\+?[\d\s().-]+$/.test(trimmed)) return null;
-  let digits = trimmed.replace(/\D/g, "");
-  if (!trimmed.startsWith("+")) {
-    if (/^[1-9]\d{9}$/.test(digits)) digits = `52${digits}`;
-    else if (!/^521?\d{10}$/.test(digits)) return null;
-  }
-  if (/^521\d{10}$/.test(digits)) digits = `52${digits.slice(3)}`;
-  if (digits.startsWith("52") && digits.length !== 12) return null;
-  return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
 }
 
 export function normalizeEmail(raw: string | null | undefined): string | null {

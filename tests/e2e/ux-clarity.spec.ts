@@ -92,7 +92,7 @@ test.describe("Phone layout at 390 px", () => {
     await expectPrimary(page, "Aprobar y Generar Cotización");
     await page.getByRole("button", { name: "Aprobar y Generar Cotización" }).click();
     await page.waitForURL(/\/preview$/);
-    await expectPrimary(page, "Marcar como enviada");
+    await expectPrimary(page, "Enviar por WhatsApp");
     await expectNoPageScroll(page);
   });
 
@@ -130,7 +130,7 @@ test("every quote state highlights one next action on both screens", async ({ pa
   });
   await expectState("Aprobar y Generar Cotización", "Ir a aprobar la cotización");
   await call("/approve", "POST", { expected_quote_version: await version() });
-  await expectState("Marcar como enviada", "Marcar como enviada");
+  await expectState("Enviar por WhatsApp", "Enviar por WhatsApp");
   await call("/send", "POST", {});
   await expectState("Ganada", "Ganada");
   await call("/lost", "POST", { scope: "QUOTE", reason: "PRECIO" });

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ConfirmOrderAction } from "@/components/confirm-order-action";
+import { SendWhatsApp } from "@/components/rfq/send-whatsapp";
 import { ActionButton, actionClass } from "@/components/ui/action-button";
 import { Dialog } from "@/components/ui/dialog";
 import { AlertBanner } from "@/components/ui/feedback";
@@ -149,7 +150,7 @@ const STEP_COPY = {
   APPROVED: {
     title: "Siguiente paso: enviar al comprador",
     detail:
-      "1. Descarga el PDF. 2. Mándalo por WhatsApp o correo: VoltQuote no envía el mensaje. 3. Márcala como enviada. Si el comprador ya aceptó, confirma el pedido.",
+      "Abre tu WhatsApp con el mensaje y el PDF preparados; tú los envías. Si la mandaste por correo u otro medio, márcala como enviada. Si el comprador ya aceptó, confirma el pedido.",
   },
   SENT: {
     title: "¿Qué respondió el comprador?",
@@ -227,9 +228,12 @@ export function LostSaleCapture({
       <p className="mt-1 text-sm text-slate-600">{copy.detail}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {actions.markSent ? (
-          <ActionButton busy={busy} busyLabel="Marcando…" onClick={() => void markSent()}>
-            Marcar como enviada
-          </ActionButton>
+          <>
+            <SendWhatsApp data={workspace} busy={busy} error={error} onMarkSent={() => void markSent()} />
+            <ActionButton variant="secondary" busy={busy} busyLabel="Marcando…" onClick={() => void markSent()}>
+              Marcar como enviada
+            </ActionButton>
+          </>
         ) : null}
         {actions.confirmOrderEarly ? (
           <ConfirmOrderAction
