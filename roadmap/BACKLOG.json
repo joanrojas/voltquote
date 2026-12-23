@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-23T12:16:16Z"
+    "updated_at": "2026-12-23T12:59:09Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -1346,8 +1346,8 @@
       "effort": "S",
       "depends_on": ["UX-CLARITY"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/74",
       "context": "The 2026-12-23 commercial reviews named clutter that is still on main after PR #62: Aprobar Verdes, the match percentage, the 3-minute first-response badge, j/k and Ctrl+Enter shortcuts, and Cargar catálogo as a highlighted menu item. Owner dashboard dates follow the browser language, so they can read mm/dd/yyyy.",
       "decision": "Keep one action per state. Catalog import and results move to an owner menu. Replace the percentage with the Spanish reason that is already computed. Waiting time is shown plainly, without an alarm.",
       "acceptance": [
@@ -1364,7 +1364,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Restore the removed controls; no data changes.",
-      "evidence": [],
+      "evidence": [
+        "#74 one approval that accepts green lines, an owner menu for results and catalog import, Spanish reasons instead of percentages, plain waiting time, no hidden keys, and dd/mm/aaaa dashboard dates"
+      ],
       "blocked_reason": ""
     },
     {
