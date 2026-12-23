@@ -108,7 +108,17 @@ describe("box pack size from the catalog", () => {
           price_updated_at: "2026-12-20T08:00:00-06:00",
         },
         customer,
-        stock: [],
+        stock: [
+          {
+            erp_sku_id: "TAU-8X1",
+            branch_code: "CEDIS_MTY",
+            branch_name: "CEDIS Monterrey",
+            qty_on_hand: 500,
+            qty_committed: 0,
+            qty_available: 500,
+            snapshot_at: "2026-12-20T08:00:00-06:00",
+          },
+        ],
         requested_qty: 5,
         requested_uom: "CAJA",
         match_type: "EXACT",
@@ -118,7 +128,7 @@ describe("box pack size from the catalog", () => {
     expect(priced.uom_error).toMatch(/Cuántas piezas trae la caja/);
     expect(priced.quoted_qty).toBe(0);
     expect(priced.line_subtotal).toBe(0);
-    expect(priced.traffic_light).toBe("RED");
+    expect(priced.traffic_light).toBe("YELLOW");
     expect(priced.flags).toContain("UOM_ERROR");
   });
 

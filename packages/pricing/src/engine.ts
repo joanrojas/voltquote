@@ -267,7 +267,17 @@ export function priceLine(input: PriceLineInput, ctx: PricingContext): PricedLin
   if ((input.match_confidence ?? 1) < 0.9) flags.push("AMBIGUOUS_MATCH");
 
   const uniqueFlags = [...new Set(flags)];
-  const traffic = trafficLightFor(uniqueFlags, input.match_type ?? "EXACT", uom.error);
+  // A missing box size is a seller question, not an incompatible unit.
+  const trafficFlags = missingBoxSize
+    ? uniqueFlags.filter((flag) => flag !== "UOM_ERROR")
+    : uniqueFlags;
+  const traffic = trafficLightFor(
+    trafficFlags,
+    input.match_type ?? "EXACT",
+    missingBoxSize ? null : uom.error,
+  );
+  const trafficWithQuestion =
+    missingBoxSize && traffic !== "RED" ? "YELLOW" : traffic;
   const lock =
     uniqueFlags.includes("BELOW_MARGIN_FLOOR")
       ? "Margen por debajo del piso — requiere override de supervisor"
@@ -300,7 +310,7 @@ export function priceLine(input: PriceLineInput, ctx: PricingContext): PricedLin
     copper_age_hours: copperAge,
     stock_by_branch: stock.branches,
     qty_available_total: stock.qty_available_total,
-    traffic_light: traffic,
+    traffic_light: trafficWithQuestion,
     flags: uniqueFlags,
     lock_reason: lock,
     uom_error: uom.error,
