@@ -55,11 +55,44 @@ export async function withTenant(
 
     throw new ApiError(401, "UNAUTHENTICATED", UNAUTHENTICATED_MESSAGE);
   } catch (error) {
-    return toErrorResponse(error);
+    return toErrorResponse(error, request);
   }
 }
 
-export function toErrorResponse(error: unknown): NextResponse {
+const SAFE_ERROR_TYPE = /^[A-Za-z][A-Za-z0-9_.]{0,63}$/;
+
+function unexpectedErrorType(error: unknown): string {
+  if (error instanceof Error) {
+    const name = error.name?.trim() || error.constructor?.name || "Error";
+    return SAFE_ERROR_TYPE.test(name) ? name : "Error";
+  }
+  if (error === null) return "null";
+  return typeof error;
+}
+
+/** Keep stack frames only. The first line of a Node stack is `Name: message`. */
+function unexpectedErrorStack(error: unknown): string {
+  if (!(error instanceof Error) || typeof error.stack !== "string") return "";
+  return error.stack
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => /^\s*at\s/.test(line))
+    .join("\n");
+}
+
+function logUnexpectedError(error: unknown, route: string, reference: string): void {
+  console.error(
+    JSON.stringify({
+      event: "unexpected_api_error",
+      route,
+      error_type: unexpectedErrorType(error),
+      stack: unexpectedErrorStack(error),
+      reference,
+    }),
+  );
+}
+
+export function toErrorResponse(error: unknown, request?: Request): NextResponse {
   if (error instanceof ApiError) {
     const response = NextResponse.json(errorEnvelope(error), { status: error.status });
     if (error.headers) {
@@ -69,8 +102,18 @@ export function toErrorResponse(error: unknown): NextResponse {
     }
     return response;
   }
+
+  const reference = crypto.randomUUID();
+  const route = request ? requestPathname(request) : "";
+  logUnexpectedError(error, route, reference);
   return NextResponse.json(
-    { error: { code: "INTERNAL_ERROR", message: "Error interno" } },
+    {
+      error: {
+        code: "INTERNAL_ERROR",
+        message: `Error interno. Referencia: ${reference}`,
+        reference,
+      },
+    },
     { status: 500 },
   );
 }
