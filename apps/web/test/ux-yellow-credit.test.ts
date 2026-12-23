@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { bulkGreenShortcut } from "../src/components/rfq/workbench-utils";
 import { createCustomer } from "../src/lib/customer-service";
 import {
   approveQuote,
@@ -164,10 +163,5 @@ describe("yellow lines and credit hold on the server", () => {
         discount_pct: max + 0.5,
       }),
     ).rejects.toMatchObject({ code: "DISCOUNT_CEILING_EXCEEDED" });
-  });
-
-  it("shows Ctrl+Enter outside macOS", () => {
-    expect(bulkGreenShortcut("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("Ctrl+Enter");
-    expect(bulkGreenShortcut("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")).toBe("Cmd+Enter");
   });
 });

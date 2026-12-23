@@ -47,7 +47,32 @@ export function formatDuration(seconds: number | null): string {
 function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "Sin fecha";
-  return new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeZone: "America/Mexico_City" }).format(date);
+  return new Intl.DateTimeFormat("es-MX", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "America/Mexico_City",
+  }).format(date);
+}
+
+function dayFirst(isoDate: string | undefined): string | undefined {
+  return isoDate?.split("-").reverse().join("/");
+}
+
+/** A native date field follows the browser language, so an English browser would read mm/dd/yyyy. */
+function DateField({ name, value, className }: { name: "from" | "to"; value?: string; className: string }) {
+  return (
+    <input
+      name={name}
+      defaultValue={dayFirst(value)}
+      placeholder="dd/mm/aaaa"
+      pattern="\d{1,2}/\d{1,2}/\d{4}"
+      title="Escribe la fecha como dd/mm/aaaa"
+      maxLength={10}
+      autoComplete="off"
+      className={`${className} w-32`}
+    />
+  );
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -225,11 +250,11 @@ function Filters({ filters, customers }: { filters: AnalyticsQuery; customers: O
         {filters.customerId ? <input type="hidden" name="customerId" value={filters.customerId} /> : null}
         <label className="text-xs font-medium text-slate-600">
           Desde
-          <input type="date" name="from" defaultValue={filters.from} className={field} />
+          <DateField name="from" value={filters.from} className={field} />
         </label>
         <label className="text-xs font-medium text-slate-600">
           Hasta
-          <input type="date" name="to" defaultValue={filters.to} className={field} />
+          <DateField name="to" value={filters.to} className={field} />
         </label>
         <button type="submit" className={button}>
           Aplicar fechas

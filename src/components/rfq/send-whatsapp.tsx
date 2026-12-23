@@ -91,12 +91,7 @@ export function SendWhatsApp({
   }
 
   return (
-    // Workbench shortcuts listen on window and must not act on the lines behind the dialog.
-    <div
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") event.stopPropagation();
-      }}
-    >
+    <div>
       <ActionButton
         onClick={() => {
           setOpened(false);

@@ -3,8 +3,8 @@ import {
   channelLabel,
   oldestCopperAgeHours,
   seriesMountCue,
-  workbenchEnterAction,
 } from "../src/components/rfq/workbench-utils";
+import { matchReason } from "../src/components/rfq/line-parts";
 import type { WorkspaceQuoteLine } from "../src/lib/types";
 
 function line(partial: Partial<WorkspaceQuoteLine>): WorkspaceQuoteLine {
@@ -58,75 +58,15 @@ describe("quote workbench display helpers", () => {
     ).toBe("Square D · QO · plug-on");
   });
 
-  it("ignores global Enter on buttons, links, modifiers, and pending patches", () => {
-    const yellowUom = line({
-      traffic_light: "YELLOW",
-      flags: ["UOM_CONVERTED"],
-      uom_confirmed_by_user_id: null,
-    });
-    expect(
-      workbenchEnterAction({
-        targetTag: "BUTTON",
-        ctrlKey: false,
-        metaKey: false,
-        altKey: false,
-        shiftKey: false,
-        patchPending: false,
-        line: yellowUom,
-      }),
-    ).toBe("ignore");
-    expect(
-      workbenchEnterAction({
-        targetTag: "A",
-        ctrlKey: false,
-        metaKey: false,
-        altKey: false,
-        shiftKey: false,
-        patchPending: false,
-        line: yellowUom,
-      }),
-    ).toBe("ignore");
-    expect(
-      workbenchEnterAction({
-        targetTag: "DIV",
-        ctrlKey: true,
-        metaKey: false,
-        altKey: false,
-        shiftKey: false,
-        patchPending: false,
-        line: yellowUom,
-      }),
-    ).toBe("ignore");
-    expect(
-      workbenchEnterAction({
-        targetTag: "DIV",
-        ctrlKey: false,
-        metaKey: false,
-        altKey: false,
-        shiftKey: false,
-        patchPending: true,
-        line: yellowUom,
-      }),
-    ).toBe("ignore");
-  });
-
-  it("never confirms a NOM-001-SEDE disclaimer through global Enter", () => {
-    expect(
-      workbenchEnterAction({
-        targetTag: "DIV",
-        ctrlKey: false,
-        metaKey: false,
-        altKey: false,
-        shiftKey: false,
-        patchPending: false,
-        line: line({
-          traffic_light: "YELLOW",
-          flags: ["EQUIVALENT_SUGGESTED"],
-          match_type: "EQUIVALENT",
-          nom_disclaimer_required: true,
-          equivalent_confirmed_by_user_id: null,
-        }),
-      }),
-    ).toBe("none");
+  it("shows why a SKU was proposed, in Spanish and without a percentage", () => {
+    const suggested = (reason: string) => [{ erp_sku_id: "sku-1", score: 0.93, reason }];
+    expect(matchReason(line({ matched_sku_id: "sku-1", candidate_alternatives: suggested("BM25 descripción") }))).toBe(
+      "Descripción parecida",
+    );
+    expect(matchReason(line({ matched_sku_id: "sku-1", candidate_alternatives: suggested("MPN exacto QO120") }))).toBe(
+      "Número de parte exacto QO120",
+    );
+    expect(matchReason(line({ matched_sku_id: "sku-2", candidate_alternatives: suggested("MPN exacto QO120") }))).toBeNull();
+    expect(matchReason(line({ matched_sku_id: null, candidate_alternatives: [] }))).toBeNull();
   });
 });

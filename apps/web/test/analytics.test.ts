@@ -115,7 +115,8 @@ describe("analytics filters", () => {
 
   it.each([
     ["period=1y", /periodo/],
-    ["from=20-12-2026", /AAAA-MM-DD/],
+    ["from=20-12-2026", /dd\/mm\/aaaa/],
+    ["from=31/02/2026", /no existe/],
     ["from=2026-02-30", /calendario/],
     ["from=2026-12-20&to=2026-12-01", /posterior/],
     ["period=7d&from=2026-12-01", /no ambos/],

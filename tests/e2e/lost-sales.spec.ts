@@ -158,7 +158,6 @@ test.describe("Lost-sale tracking", () => {
 
     await page.goto("/perdidas");
     await expect(page.getByRole("heading", { name: "Ventas perdidas" })).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Principal" }).getByRole("link", { name: "Resultados" })).toBeVisible();
     const tabs = page.getByRole("navigation", { name: "Resultados" });
     await expect(tabs.getByRole("link", { name: "Pérdidas" })).toHaveAttribute("aria-current", "page");
     await expect(tabs.getByRole("link", { name: "Indicadores" })).toHaveAttribute("href", "/tablero");

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
   copperTtlLabel,
-  formatConfidence,
   formatMxnFromCentavos,
   importeConLetra,
   pesosToCentavos,
@@ -31,9 +30,5 @@ describe("display helpers", () => {
     );
     expect(copperTtlLabel(Number.NaN, 48)).toBe("Precio cobre desactualizado — confirmar antes de cotizar");
     expect(copperTtlLabel(Number.POSITIVE_INFINITY, 48)).not.toMatch(/Infinity|NaN/);
-  });
-
-  it("clamps matcher scores above 1 to 100%", () => {
-    expect(formatConfidence(1.32)).toBe("100%");
   });
 });

@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import Link from "next/link";
 import { ActorIdentity } from "@/components/actor-identity";
 import { DemoBadge } from "@/components/demo/demo-badge";
+import { OwnerMenu } from "@/components/owner-menu";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -45,21 +46,19 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     Distribuidora Eléctrica del Norte — Demo
                   </h1>
                 </div>
-                <nav className="flex min-w-0 items-center gap-3 overflow-x-auto text-sm" aria-label="Principal">
-                  <Link href="/" className="shrink-0 text-slate-200 underline-offset-2 hover:underline">
-                    Bandeja
-                  </Link>
-                  <Link href="/clientes" className="shrink-0 text-slate-200 underline-offset-2 hover:underline">
-                    Compradores
-                  </Link>
-                  <Link href="/tablero" className="shrink-0 text-slate-200 underline-offset-2 hover:underline">
-                    Resultados
-                  </Link>
-                  <Link href="/catalog/import" className="shrink-0 rounded bg-orange-500/20 px-3 py-1 text-orange-100">
-                    Cargar catálogo
-                  </Link>
-                  <DemoBadge />
-                  <ActorIdentity />
+                <nav className="flex min-w-0 items-center gap-3 text-sm" aria-label="Principal">
+                  {/* The owner menu stays outside the scrolling part, which would clip its list. */}
+                  <div className="flex min-w-0 items-center gap-3 overflow-x-auto">
+                    <Link href="/" className="shrink-0 text-slate-200 underline-offset-2 hover:underline">
+                      Bandeja
+                    </Link>
+                    <Link href="/clientes" className="shrink-0 text-slate-200 underline-offset-2 hover:underline">
+                      Compradores
+                    </Link>
+                    <DemoBadge />
+                    <ActorIdentity />
+                  </div>
+                  <OwnerMenu />
                 </nav>
               </div>
             </header>

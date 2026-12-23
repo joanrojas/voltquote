@@ -8,10 +8,11 @@ import PerdidasLayout from "../../../app/perdidas/layout";
 import TableroLayout from "../../../app/tablero/layout";
 import { LostSaleCapture } from "../src/components/LostSaleModal";
 import { FollowUpTables } from "../src/components/inbox/follow-up-list";
-import { prioritizeInbox, quoteSla } from "../src/components/inbox/quote-queue";
+import { prioritizeInbox } from "../src/components/inbox/quote-queue";
 import {
   buildFollowUp,
   copperExpiresAt,
+  draftWaitingLabel,
   formatElapsed,
   quoteActions,
   quoteValidity,
@@ -141,26 +142,28 @@ describe("follow-up lists", () => {
   });
 });
 
-describe("SLA by quote status", () => {
+describe("waiting time in the inbox", () => {
   const old = "2026-12-20T12:00:00.000Z";
 
-  it("runs only while the quote is a draft", () => {
-    const live = QUOTE_STATUSES.filter((status) => quoteSla(status, old, NOW.getTime()) !== null);
+  it("shows plain elapsed time, and only while the quote is a draft", () => {
+    const live = QUOTE_STATUSES.filter((status) => draftWaitingLabel(status, old, NOW.getTime()) !== null);
     expect(live).toEqual(["DRAFT"]);
-    expect(quoteSla("DRAFT", old, NOW.getTime())?.breached).toBe(true);
+    expect(draftWaitingLabel("DRAFT", new Date(NOW.getTime() - 12 * 60_000).toISOString(), NOW.getTime())).toBe(
+      "Recibida hace 12 min",
+    );
   });
 
-  it("does not let an old closed quote outrank a draft past its SLA", () => {
+  it("does not let an old closed quote outrank a draft", () => {
     const item = (id: string, quote_status: RfqListItem["quote_status"], received_at: string, red: number) =>
       ({
         rfq: { id, received_at },
         quote_status,
         traffic: { red, yellow: 0, green: 0, por_cotizar: 0 },
       }) as RfqListItem;
-    const sorted = prioritizeInbox(
-      [item("won", "WON", old, 9), item("draft", "DRAFT", "2026-12-22T17:00:00.000Z", 1)],
-      NOW.getTime(),
-    );
+    const sorted = prioritizeInbox([
+      item("won", "WON", old, 9),
+      item("draft", "DRAFT", "2026-12-22T17:00:00.000Z", 1),
+    ]);
     expect(sorted.map((entry) => entry.rfq.id)).toEqual(["draft", "won"]);
   });
 });

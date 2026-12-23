@@ -88,7 +88,7 @@ function ReviseQuoteAction({ data }: { data: RfqWorkspaceResponse }) {
   }, [goToDraft, revise.isSuccess]);
 
   return (
-    <div onKeyDown={(event) => event.stopPropagation()}>
+    <div>
       <p className="mt-1 text-sm text-slate-600">
         Abre una nueva versión editable. {label} se conserva tal como se aprobó.
       </p>

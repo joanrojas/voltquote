@@ -13,7 +13,7 @@ import { TableSkeleton } from "@/components/ui/skeleton";
 import { StatusBadge, quoteStatusTone } from "@/components/ui/status-badge";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { inboxItemHasExceptions } from "@/lib/exception-review";
-import { formatElapsed } from "@/lib/follow-up";
+import { draftWaitingLabel } from "@/lib/follow-up";
 import {
   INBOX_POLL_MS,
   arrivalNotice,
@@ -59,41 +59,15 @@ const STATUS_LABEL: Record<string, string> = {
 /** The demo examples are priced for this seeded buyer. */
 const EXAMPLE_CUSTOMER_ID = "cust-CLI-0482";
 
-export const INBOX_SLA_MINUTES = 3;
-export const FIRST_RESPONSE_GOAL = `Meta de primera respuesta: ${INBOX_SLA_MINUTES} minutos`;
-
-export function slaSnapshot(receivedAt: string, now = Date.now()) {
-  const elapsedMs = Math.max(0, now - new Date(receivedAt).getTime());
-  const elapsedMin = elapsedMs / 60000;
-  const remaining = INBOX_SLA_MINUTES - elapsedMin;
-  if (remaining > 1) {
-    return { tone: "sla-ok" as const, label: `Responder en ${Math.ceil(remaining)} min`, breached: false, elapsedMin };
-  }
-  if (remaining > 0) {
-    return { tone: "sla-warn" as const, label: "Responder en menos de 1 min", breached: false, elapsedMin };
-  }
-  return {
-    tone: "sla-breach" as const,
-    label: `Respuesta atrasada ${formatElapsed(-remaining * 60_000)}`,
-    breached: true,
-    elapsedMin,
-  };
-}
-
-/** Only a draft still owes the buyer a first response. Other statuses have no live SLA. */
-export function quoteSla(status: RfqListItem["quote_status"], receivedAt: string, now = Date.now()) {
-  return status === "DRAFT" ? slaSnapshot(receivedAt, now) : null;
-}
-
 function exceptionScore(item: RfqListItem): number {
   return item.traffic.red * 100 + item.traffic.yellow * 10 + item.traffic.por_cotizar;
 }
 
-export function prioritizeInbox(items: RfqListItem[], now = Date.now()): RfqListItem[] {
+/** Drafts first, because those buyers still wait for an answer. Then the most to review, then the oldest. */
+export function prioritizeInbox(items: RfqListItem[]): RfqListItem[] {
   return [...items].sort((a, b) => {
-    const breachedA = quoteSla(a.quote_status, a.rfq.received_at, now)?.breached ?? false;
-    const breachedB = quoteSla(b.quote_status, b.rfq.received_at, now)?.breached ?? false;
-    if (breachedA !== breachedB) return breachedA ? -1 : 1;
+    const draftA = a.quote_status === "DRAFT";
+    if (draftA !== (b.quote_status === "DRAFT")) return draftA ? -1 : 1;
     const scoreDiff = exceptionScore(b) - exceptionScore(a);
     if (scoreDiff !== 0) return scoreDiff;
     return new Date(a.rfq.received_at).getTime() - new Date(b.rfq.received_at).getTime();
@@ -393,7 +367,7 @@ export function QuoteQueue({ demoMode }: { demoMode: boolean }) {
                   </tr>
                 ) : (
                   visibleItems.map((item) => {
-                    const sla = quoteSla(item.quote_status, item.rfq.received_at);
+                    const waiting = draftWaitingLabel(item.quote_status, item.rfq.received_at);
                     return (
                       <tr key={item.rfq.id} className="border-t border-slate-100 hover:bg-orange-50/40">
                         <td className="px-3 py-2">
@@ -430,13 +404,7 @@ export function QuoteQueue({ demoMode }: { demoMode: boolean }) {
                               <StatusBadge tone="neutral">Por cotizar {item.traffic.por_cotizar}</StatusBadge>
                             ) : null}
                           </div>
-                          {sla ? (
-                            <div className="mt-1">
-                              <StatusBadge tone={sla.tone} title={FIRST_RESPONSE_GOAL}>
-                                {sla.label}
-                              </StatusBadge>
-                            </div>
-                          ) : null}
+                          {waiting ? <div className="mt-1 text-[11px] text-slate-500">{waiting}</div> : null}
                         </td>
                         <td className="px-3 py-2">
                           <StatusBadge tone={quoteStatusTone(item.quote_status)}>

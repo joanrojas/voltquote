@@ -47,8 +47,7 @@ export function CustomerControl({ data }: { data: RfqWorkspaceResponse }) {
   if (data.quote.status !== "DRAFT") return null;
 
   return (
-    // Workbench shortcuts listen on window and must not act on the lines behind the dialog.
-    <div onKeyDown={(event) => event.stopPropagation()}>
+    <div>
       <ActionButton
         variant={current ? "secondary" : "primary"}
         className={current ? "px-2 py-1 text-xs" : "w-full"}

@@ -14,10 +14,15 @@ const DAY_MS = 24 * 3_600_000;
 /** Central Mexico has had no daylight saving time since October 2022. */
 const MX_OFFSET = "-06:00";
 
+/** People type dd/mm/aaaa. Links and the API use AAAA-MM-DD, and so does everything after this point. */
 const calendarDate = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, "Las fechas deben tener el formato AAAA-MM-DD")
+  .transform((value) => value.replace(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/, (_, day: string, month: string, year: string) =>
+    `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`,
+  ))
+  .refine((value) => /^\d{4}-\d{2}-\d{2}$/.test(value), "Escribe las fechas como dd/mm/aaaa, por ejemplo 23/12/2026")
   .refine((value) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return true;
     const parsed = new Date(`${value}T00:00:00Z`);
     return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
   }, "La fecha no existe en el calendario");

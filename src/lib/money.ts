@@ -19,11 +19,6 @@ export function formatPct(value: number | string): string {
   return `${n.toFixed(2)}%`;
 }
 
-export function formatConfidence(score: number): string {
-  const clamped = Math.max(0, Math.min(1, score));
-  return `${Math.round(clamped * 100)}%`;
-}
-
 export function clampConfidence(score: number): number {
   return Math.max(0, Math.min(1, score));
 }

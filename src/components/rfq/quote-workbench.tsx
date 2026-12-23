@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BomReviewTable } from "@/components/rfq/bom-review-table";
 import { CREDIT_ACK_ID, CreditHoldNotice } from "@/components/rfq/credit-hold-notice";
 import { MatchDrawer, type CatalogHit } from "@/components/rfq/match-drawer";
@@ -16,7 +16,7 @@ import { TableSkeleton } from "@/components/ui/skeleton";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { partitionExceptionReview } from "@/lib/exception-review";
 import { fetchQuotePdf, saveFile } from "@/lib/quote-pdf-client";
-import { lineElementId, SOURCE_KIND_LABEL, workbenchEnterAction } from "@/components/rfq/workbench-utils";
+import { lineElementId, SOURCE_KIND_LABEL } from "@/components/rfq/workbench-utils";
 import {
   originalMediaFile,
   originalSourceLabel,
@@ -118,22 +118,6 @@ export function QuoteWorkbench() {
     },
   });
 
-  const bulkGreen = useMutation({
-    mutationFn: async () => {
-      if (!data) throw new Error("La cotización aún no carga. Inténtalo de nuevo.");
-      return api<RfqWorkspaceResponse>(`/api/rfqs/${rfqId}/bulk-approve-green`, {
-        method: "POST",
-        body: JSON.stringify({ expected_quote_version: data.quote.version }),
-      });
-    },
-    onSuccess: async () => {
-      setToast({ kind: "ok", text: "Líneas verdes aprobadas" });
-      await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
-    },
-    onError: (error: Error) =>
-      setToast({ kind: "error", text: error.message || "No se pudieron aprobar las líneas verdes. Reintenta." }),
-  });
-
   // Runs after the filter that contains the line has rendered.
   useEffect(() => {
     if (shownLine) document.getElementById(lineElementId(shownLine.id))?.scrollIntoView({ block: "center" });
@@ -177,65 +161,6 @@ export function QuoteWorkbench() {
     placeholderData: undefined,
   });
   const catalogItems = catalog.isFetching || catalogQ !== debouncedQ ? [] : (catalog.data?.items ?? []);
-
-  const move = useCallback(
-    (delta: number) => {
-      if (!visible.length) return;
-      const idx = Math.max(0, visible.findIndex((line) => line.id === active?.id));
-      const next = visible[Math.min(visible.length - 1, Math.max(0, idx + delta))];
-      if (next) setActiveId(next.id);
-    },
-    [active?.id, visible],
-  );
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement;
-      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT") return;
-      if (event.key === "j" || event.key === "ArrowDown") {
-        event.preventDefault();
-        move(1);
-      } else if (event.key === "k" || event.key === "ArrowUp") {
-        event.preventDefault();
-        move(-1);
-      } else if (event.key === "e") {
-        setDrawerTab("equivalents");
-        setDrawerOpen(true);
-      } else if (event.key === "s") {
-        setDrawerTab("catalog");
-        setDrawerOpen(true);
-      } else if (event.key === "Escape") {
-        setDrawerOpen(false);
-      } else if (event.key === "1") setLane("RED");
-      else if (event.key === "2") setLane("YELLOW");
-      else if (event.key === "3") setLane("GREEN");
-      else if (event.key === "0") setLane("EXCEPTION");
-      else if (event.key === "4") setLane("ALL");
-      else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
-        event.preventDefault();
-        bulkGreen.mutate();
-      }       else if (event.key === "Enter" && active) {
-        const action = workbenchEnterAction({
-          targetTag: target.tagName,
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-          altKey: event.altKey,
-          shiftKey: event.shiftKey,
-          patchPending: patch.isPending,
-          line: active,
-        });
-        if (action === "ignore") return;
-        if (action === "open-drawer") setDrawerOpen(true);
-        else if (action === "confirm-uom") {
-          patch.mutate({ lineId: active.id, confirm_uom: true });
-        } else if (action === "confirm-copper") {
-          patch.mutate({ lineId: active.id, confirm_stale_copper: true });
-        }
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [active, bulkGreen, move, patch]);
 
   async function copyWhatsApp() {
     if (!data?.whatsapp_summary) {
@@ -327,13 +252,11 @@ export function QuoteWorkbench() {
         step={step}
         copied={copied}
         pdfBusy={pdfBusy}
-        bulkBusy={bulkGreen.isPending}
         approveBusy={approve.isPending}
         canApprove={canApprove}
         blockedMessages={blocked.map((gate) => gate.message)}
         onPdf={() => void downloadPdf()}
         onCopyWhatsApp={() => void copyWhatsApp()}
-        onBulkGreen={() => bulkGreen.mutate()}
         onApprove={() => approve.mutate()}
         onLinesAdded={(firstLineId) => {
           setToast({ kind: "ok", text: "Partidas agregadas. Revisa las que tengan avisos antes de aprobar." });
