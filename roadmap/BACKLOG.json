@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-23T11:28:55Z"
+    "updated_at": "2026-12-23T12:01:36Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -1281,8 +1281,8 @@
       "effort": "S",
       "depends_on": ["W1-WEB"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/69",
       "context": "Unknown errors return a 500 and are not logged. In a local test with two app instances, 7 of 120 edits returned an unexplained 500 and the cause could not be found.",
       "decision": "Every unexpected error gets one structured log entry with a reference that the seller also sees. Never log message text, names, phones, prices, PINs, or headers.",
       "acceptance": [
@@ -1298,7 +1298,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Remove the log call; responses stay the same.",
-      "evidence": [],
+      "evidence": [
+        "#69 logs each unexpected API error once with route, type, code, stack and a reference the seller also sees; a test proves customer data and secrets stay out of the log"
+      ],
       "blocked_reason": ""
     },
     {
