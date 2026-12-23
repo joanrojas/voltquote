@@ -27,7 +27,7 @@ import type { StoredRfq, WorkspaceQuoteLine } from "./types";
 
 export const LOST_SALE_REASON_LABELS: Record<LostSaleReason, string> = {
   PRECIO: "Precio",
-  SIN_STOCK: "Sin stock",
+  SIN_STOCK: "Sin existencia",
   TIEMPO_RESPUESTA: "Tiempo de respuesta",
   MARCA_ESPECIFICACION: "Marca / especificación",
   CREDITO_CONDICIONES: "Crédito / condiciones",
@@ -76,7 +76,7 @@ export interface RecordLostSaleResult {
 export function snapshotPesosToCentavos(amount: number | string): number {
   const centavos = money2(amount).mul(100);
   if (!centavos.isInteger() || centavos.isNegative()) {
-    throw new ApiError(500, "PRICING_SNAPSHOT_INVALID", "El snapshot de precios no está en centavos exactos");
+    throw new ApiError(500, "PRICING_SNAPSHOT_INVALID", "Los importes de la cotización no cuadran al centavo. Avisa al administrador.");
   }
   const value = centavos.toNumber();
   if (!Number.isSafeInteger(value)) {
@@ -95,7 +95,7 @@ export function parseCompetitorPriceCentavos(input: {
       input.competitor_price_centavos < 0 ||
       !Number.isSafeInteger(input.competitor_price_centavos)
     ) {
-      throw new ApiError(400, "VALIDATION_ERROR", "competitor_price_centavos debe ser un entero no negativo seguro");
+      throw new ApiError(400, "VALIDATION_ERROR", "El precio de la competencia no es válido");
     }
     return input.competitor_price_centavos;
   }
@@ -367,7 +367,7 @@ export async function recordLostSale(
   const next = cloneStore(getStore(tenant.distributor_id));
   const stored = next.rfqs.get(rfqId);
   if (!stored) {
-    throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
+    throw new ApiError(404, "NOT_FOUND", "Solicitud no encontrada");
   }
 
   if (body.scope === "QUOTE") {
@@ -611,7 +611,7 @@ async function buyerFromStored(stored: StoredRfq): Promise<{ buyer_key: string; 
 function requireTenantQuote(tenant: TenantContext, rfqId: string): StoredRfq {
   const stored = getStore(tenant.distributor_id).rfqs.get(rfqId);
   if (!stored || stored.rfq.distributor_id !== tenant.distributor_id) {
-    throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
+    throw new ApiError(404, "NOT_FOUND", "Solicitud no encontrada");
   }
   return stored;
 }

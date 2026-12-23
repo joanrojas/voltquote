@@ -9,6 +9,7 @@ import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
+import { requestTitle } from "@/lib/plain-copy";
 import { deliveryLabel, isUnpricedLine, lineDescription, substitutionLabel } from "@/lib/quote-output";
 import type { QuoteRevisionView } from "@/lib/types";
 
@@ -57,7 +58,7 @@ export default function QuoteRevisionPage() {
 
   const facts: Array<[string, string]> = [
     ["Cliente", data.customer_name ?? "Sin identificar"],
-    ["Obra", data.project_name ?? "Sin obra"],
+    ["Obra", data.project_name ? requestTitle(data.project_name) : "Sin obra"],
     ["Aprobó", data.approved_by_name ?? "Sin identificar"],
     ["Fecha de aprobación", data.quote.approved_at ? dateTime(data.quote.approved_at) : "Sin fecha registrada"],
     ["Enviada", sentLabel(data)],
@@ -126,7 +127,7 @@ export default function QuoteRevisionPage() {
             </tbody>
           </table>
         </div>
-        <div className="ml-auto mt-4 w-72 space-y-1 text-sm">
+        <div className="ml-auto mt-4 w-full max-w-72 space-y-1 text-sm">
           <div className="flex justify-between">
             <span>Subtotal</span>
             <MoneyCell amount={data.totals.subtotal} currency={data.totals.currency} />

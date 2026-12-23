@@ -132,8 +132,8 @@ export function evaluateApprovalGates(
       blocked: uomIds.length > 0,
       message:
         uomIds.length > 0
-          ? `${uomIds.length} conversión(es) de UoM sin confirmar`
-          : "Conversiones de UoM confirmadas",
+          ? `${uomIds.length} conversión(es) de unidad sin confirmar`
+          : "Conversiones de unidad confirmadas",
       line_ids: uomIds,
     },
     {

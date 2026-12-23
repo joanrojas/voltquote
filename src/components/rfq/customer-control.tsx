@@ -50,8 +50,8 @@ export function CustomerControl({ data }: { data: RfqWorkspaceResponse }) {
     // Workbench shortcuts listen on window and must not act on the lines behind the dialog.
     <div onKeyDown={(event) => event.stopPropagation()}>
       <ActionButton
-        variant={current ? "secondary" : "copper"}
-        className="px-2 py-1 text-xs"
+        variant={current ? "secondary" : "primary"}
+        className={current ? "px-2 py-1 text-xs" : "w-full"}
         onClick={() => {
           assign.reset();
           setOpen(true);

@@ -53,7 +53,7 @@ export async function PATCH(
     const parsed = PatchQuoteLineSchema.safeParse(await request.json());
     if (!parsed.success) {
       const details = parsed.error.flatten();
-      const message = details.fieldErrors.delivery_time?.[0] ?? "Payload de línea inválido";
+      const message = details.fieldErrors.delivery_time?.[0] ?? "Los datos de la línea no son válidos. Revísalos e inténtalo de nuevo.";
       throw new ApiError(400, "VALIDATION_ERROR", message, details);
     }
     const result = await patchQuoteLine(tenant, id, lineId, parsed.data as PatchQuoteLineRequest);

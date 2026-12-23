@@ -2,21 +2,21 @@ import type { APIRequestContext, Page } from "@playwright/test";
 
 export async function waitForInbox(page: Page) {
   await page.goto("/");
-  await page.getByRole("heading", { name: "Bandeja de RFQs" }).waitFor();
-  await page.getByText("Cargando sandbox").waitFor({ state: "hidden", timeout: 60_000 }).catch(() => undefined);
+  await page.getByRole("heading", { name: "Bandeja de solicitudes" }).waitFor();
+  await page.getByText("Cargando…").waitFor({ state: "hidden", timeout: 60_000 }).catch(() => undefined);
   await page.getByTestId("quote-queue-table").waitFor({ timeout: 60_000 });
   await page.locator("table tbody tr").first().waitFor({ timeout: 60_000 });
 }
 
 /** The intake never defaults the buyer, so every UI upload chooses one first. */
 export async function chooseDemoCustomer(page: Page) {
-  await page.getByLabel("Comprador de la nueva RFQ").selectOption("cust-CLI-0482");
+  await page.getByLabel("Comprador de la nueva solicitud").selectOption("cust-CLI-0482");
 }
 
 export async function createTextRfq(page: Page, text: string) {
   await page.goto("/");
   await chooseDemoCustomer(page);
-  await page.getByPlaceholder("Pega aquí el BOM o el mensaje del cliente…").fill(text);
+  await page.getByPlaceholder("Pega aquí la lista de material o el mensaje del cliente…").fill(text);
   await page.getByRole("button", { name: "Crear desde texto" }).click();
   await page.waitForURL(/\/rfqs\/[0-9a-f-]+/i, { timeout: 60_000 });
 }

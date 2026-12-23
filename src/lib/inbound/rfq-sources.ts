@@ -97,7 +97,7 @@ function asReadError(error: unknown): ApiError {
   return new ApiError(
     400,
     "VALIDATION_ERROR",
-    "No se pudo leer el BOM. Incluye encabezados Cantidad, U.M. y Descripción, o un CSV simple cantidad,unidad,descripción.",
+    "No se pudo leer la lista de material. Incluye encabezados Cantidad, U.M. y Descripción, o un CSV simple cantidad,unidad,descripción.",
   );
 }
 
@@ -311,9 +311,9 @@ export async function readRfqSources(
         : new ApiError(failure.status, failure.code, warnings.join(" "), failure.details);
     }
     if (files.length === 0 && !pasted) {
-      throw new ApiError(400, "VALIDATION_ERROR", "Envía una foto, PDF, texto pegado, CSV, Excel o un Golden RFQ");
+      throw new ApiError(400, "VALIDATION_ERROR", "Envía una foto, PDF, texto pegado, CSV o Excel");
     }
-    throw new ApiError(400, "VALIDATION_ERROR", "No se extrajeron partidas del RFQ");
+    throw new ApiError(400, "VALIDATION_ERROR", "No encontramos partidas en la solicitud");
   }
 
   const preview: SourcePreview =

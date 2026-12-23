@@ -7,6 +7,7 @@ import { MoneyCell } from "@/components/ui/money-cell";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { requiresNomDisclaimer } from "@/lib/exception-review";
 import { formatConfidence, formatPct } from "@/lib/money";
+import { plainSpanish } from "@/lib/plain-copy";
 import type { WorkspaceQuoteLine } from "@/lib/types";
 import { seriesMountCue } from "./workbench-utils";
 
@@ -59,19 +60,19 @@ export function MatchDrawer({
   const cue = seriesMountCue(line);
 
   return (
-    <Drawer open={open} title="Equivalentes y Stock" onClose={onClose}>
+    <Drawer open={open} title="Equivalentes y existencia" onClose={onClose}>
       <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
         Equivalente o cambio de marca — no garantiza NOM-001-SEDE / UVIE ni compatibilidad física de
-        montaje. Verifica serie y busbar antes de cotizar.
+        montaje. Verifica serie y barra colectora antes de cotizar.
       </p>
 
       <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
         <p className="text-[11px] uppercase tracking-wide text-slate-500">SKU actual</p>
         <p className="mt-1 font-medium">
-          {line.sku ? `${line.sku.erp_code} · ${line.sku.canonical_brand}` : "Sin match"}
+          {line.sku ? `${line.sku.erp_code} · ${line.sku.canonical_brand}` : "Sin SKU identificado"}
         </p>
         <p className="text-xs text-slate-600">{line.sku?.raw_description ?? line.raw_text}</p>
-        {cue ? <p className="mt-1 text-xs text-slate-700">Serie / montaje: {cue}</p> : null}
+        {cue ? <p className="mt-1 text-xs text-slate-700">Serie / montaje: {plainSpanish(cue)}</p> : null}
         {line.mount_compatible === false ? (
           <p className="mt-2 text-xs font-medium text-rose-800">Montaje incompatible con la serie solicitada.</p>
         ) : line.mount_compatible === true ? (
@@ -84,14 +85,14 @@ export function MatchDrawer({
 
       <div className="mt-3 flex gap-2">
         <ActionButton
-          variant={tab === "equivalents" ? "primary" : "secondary"}
+          variant={tab === "equivalents" ? "selected" : "secondary"}
           className="px-2 py-1 text-xs"
           onClick={() => onTab("equivalents")}
         >
-          Top-3
+          Opciones sugeridas
         </ActionButton>
         <ActionButton
-          variant={tab === "catalog" ? "primary" : "secondary"}
+          variant={tab === "catalog" ? "selected" : "secondary"}
           className="px-2 py-1 text-xs"
           onClick={() => onTab("catalog")}
         >
@@ -103,7 +104,7 @@ export function MatchDrawer({
         <ul className="mt-3 space-y-2 text-sm">
           {line.sku ? (
             <li className="rounded-lg border border-emerald-200 bg-emerald-50 p-3">
-              <StatusBadge tone="green">Top-1</StatusBadge>
+              <StatusBadge tone="green">Opción actual</StatusBadge>
               <p className="mt-1 font-medium">
                 {line.sku.erp_code} · {line.sku.raw_description}
               </p>
@@ -116,11 +117,11 @@ export function MatchDrawer({
               </p>
               <p className="text-xs text-slate-600">{alt.raw_description}</p>
               <p className="mt-1 text-xs text-slate-500">
-                {formatConfidence(alt.score)} · {alt.reason}
+                {formatConfidence(alt.score)} · {plainSpanish(alt.reason)}
               </p>
               <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-700">
                 <MoneyCell amount={alt.unit_net_price ?? null} />
-                <span className="vq-tabular">Stock {alt.qty_available_total ?? "—"}</span>
+                <span className="vq-tabular">Existencia {alt.qty_available_total ?? "—"}</span>
                 <span className="vq-tabular">
                   Margen {alt.line_margin_pct != null ? formatPct(alt.line_margin_pct) : "—"}
                 </span>
@@ -145,7 +146,7 @@ export function MatchDrawer({
         <div className="mt-3">
           <input
             className="w-full rounded-lg border border-slate-300 px-2 py-2 text-sm"
-            placeholder="Buscar SKU, MPN o descripción"
+            placeholder="Buscar SKU, número de parte o descripción"
             value={catalogQ}
             onChange={(event) => onCatalogQ(event.target.value)}
           />
@@ -157,7 +158,7 @@ export function MatchDrawer({
             </div>
           ) : catalogItems.length === 0 ? (
             <p className="mt-2 text-sm text-slate-600">
-              No hay SKUs para “{catalogQ.trim() || "esta búsqueda"}”. Prueba código, MPN o descripción.
+              No hay SKUs para “{catalogQ.trim() || "esta búsqueda"}”. Prueba código, número de parte o descripción.
             </p>
           ) : (
             <ul className="mt-2 space-y-2 text-sm">
@@ -168,7 +169,7 @@ export function MatchDrawer({
                   </p>
                   <p className="mt-1 flex items-center gap-2 text-xs text-slate-500">
                     <MoneyCell amount={item.list_price} currency={item.currency ?? "MXN"} />
-                    <span className="vq-tabular">Stock {item.qty_available_total}</span>
+                    <span className="vq-tabular">Existencia {item.qty_available_total}</span>
                   </p>
                   <ActionButton
                     variant="ghost"
@@ -186,7 +187,7 @@ export function MatchDrawer({
       )}
 
       {requiresNomDisclaimer(line) ? (
-        <ActionButton variant="copper" className="mt-4 w-full" disabled={patchBusy} onClick={onConfirmNom}>
+        <ActionButton variant="primary" className="mt-4 w-full" disabled={patchBusy} onClick={onConfirmNom}>
           Confirmar equivalente y aviso NOM-001-SEDE
         </ActionButton>
       ) : null}

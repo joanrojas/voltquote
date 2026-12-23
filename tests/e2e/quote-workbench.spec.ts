@@ -10,7 +10,7 @@ test.describe("Quote workbench redesign", () => {
     await expect(page.getByText("COT-2026-")).toBeVisible();
     await expect(page.getByText(/Rev\./)).toBeVisible();
     await expect(page.getByTestId("bom-review-table")).toBeVisible();
-    await expect(page.getByRole("columnheader", { name: "UoM" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Unidad" })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Margen" })).toBeVisible();
     await expect(page.getByTestId("quote-totals-card")).toBeVisible();
     await expect(page.getByTestId("quote-totals-card").getByText("Subtotal")).toBeVisible();
@@ -22,8 +22,8 @@ test.describe("Quote workbench redesign", () => {
 
   test("opens substitute review with NOM-001-SEDE and mount safety cues", async ({ page }) => {
     await createTextRfq(page, "3 pastillas QO de 20");
-    await page.getByRole("button", { name: /QO|Sin match|·/ }).first().click();
-    await expect(page.getByRole("heading", { name: "Equivalentes y Stock" })).toBeVisible();
+    await page.getByRole("button", { name: /QO|Sin SKU identificado|·/ }).first().click();
+    await expect(page.getByRole("heading", { name: "Equivalentes y existencia" })).toBeVisible();
     await expect(page.getByText(/no garantiza NOM-001-SEDE/)).toBeVisible();
     await expect(page.getByText(/Serie \/ montaje/).first()).toBeVisible();
   });

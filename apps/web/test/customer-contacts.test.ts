@@ -115,7 +115,7 @@ describe("editing the contact of an existing customer", () => {
       [{ email: "compras@obra" }, /correo no es válido/],
       [{ contact_name: "x".repeat(161) }, /demasiado largo/],
       [{}, /al menos un dato/],
-      ["{", /JSON inválido/],
+      ["{", /Los datos enviados no son válidos/],
       ...["default_discount_pct", "credit_status", "price_list_code", "erp_customer_id", "distributor_id"].map(
         (field): [unknown, RegExp] => [{ contact_name: "Ana", [field]: 1 }, /solo se pueden editar/],
       ),

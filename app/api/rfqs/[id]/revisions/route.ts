@@ -14,7 +14,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const idempotency = requireIdempotencyKey(request);
     const parsed = ReviseQuoteSchema.safeParse(await request.json().catch(() => null));
     if (!parsed.success) {
-      throw new ApiError(400, "VALIDATION_ERROR", "Solicitud inválida: expected_quote_version es obligatorio");
+      throw new ApiError(400, "VALIDATION_ERROR", "Falta la versión de la cotización. Recarga la página e inténtalo de nuevo.");
     }
     return json(await reviseQuote(tenant, id, parsed.data, idempotency), 201);
   });

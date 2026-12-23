@@ -3,11 +3,9 @@
 import { ErpOrderPanel } from "@/components/erp-order-panel";
 import { LostSaleCapture } from "@/components/LostSaleModal";
 import { MoneyCell } from "@/components/ui/money-cell";
-import { StatusBadge } from "@/components/ui/status-badge";
-import { copperTtlLabel, formatPct } from "@/lib/money";
+import { formatPct } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 import { QuoteRevisionPanel } from "./quote-revision-panel";
-import { oldestCopperAgeHours } from "./workbench-utils";
 
 export function TotalsPanel({
   rfqId,
@@ -18,11 +16,17 @@ export function TotalsPanel({
   data: RfqWorkspaceResponse;
   onChanged: () => Promise<unknown> | unknown;
 }) {
-  const copperAge = oldestCopperAgeHours(data.quote_lines);
-  const copperLabel = copperTtlLabel(copperAge, data.distributor.copper_ttl_hours);
+  const draft = data.quote.status === "DRAFT";
 
   return (
-    <aside className="w-full shrink-0 space-y-3 overflow-auto border-t border-slate-200 bg-white p-4 lg:w-[280px] lg:border-l lg:border-t-0">
+    // Once approved, the next step lives here, so a phone shows it before the lines.
+    <aside
+      className={`w-full shrink-0 space-y-3 border-t border-slate-200 bg-white p-4 lg:order-none lg:w-[280px] lg:overflow-auto lg:border-l lg:border-t-0 ${
+        draft ? "" : "order-first"
+      }`}
+    >
+      <ErpOrderPanel rfqId={rfqId} workspace={data} onChanged={onChanged} />
+      <LostSaleCapture rfqId={rfqId} workspace={data} onChanged={onChanged} />
       <section className="rounded-xl border border-slate-200 bg-slate-50 p-4" data-testid="quote-totals-card">
         <h3 className="text-sm font-semibold text-ink-950">Resumen de cotización</h3>
         <dl className="mt-3 space-y-2 text-sm">
@@ -50,21 +54,10 @@ export function TotalsPanel({
           </div>
         </dl>
         <p className="mt-3 text-xs text-slate-600">
-          Tipo de cambio aplicado: ${data.totals.fx_rate_applied} MXN/USD. Los importes vienen del motor de precios.
+          Tipo de cambio aplicado: ${data.totals.fx_rate_applied} MXN/USD.
         </p>
-        {copperLabel ? (
-          <div className="mt-2">
-            <StatusBadge
-              tone={copperAge !== null && copperAge > data.distributor.copper_ttl_hours ? "sla-warn" : "sla-ok"}
-            >
-              {copperLabel}
-            </StatusBadge>
-          </div>
-        ) : null}
       </section>
-      <LostSaleCapture rfqId={rfqId} workspace={data} onChanged={onChanged} />
       <QuoteRevisionPanel data={data} />
-      <ErpOrderPanel rfqId={rfqId} workspace={data} onChanged={onChanged} />
     </aside>
   );
 }

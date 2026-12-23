@@ -13,7 +13,7 @@ import {
   localDevActor,
 } from "./viewer-identity";
 
-const UNAUTHENTICATED_MESSAGE = "Se requiere identidad del viewer autenticado";
+const UNAUTHENTICATED_MESSAGE = "Inicia sesión para continuar";
 
 export function requestPathname(request: Request): string {
   try {
@@ -86,7 +86,7 @@ export function json(data: unknown, status = 200): NextResponse {
 export function requireIdempotencyKey(request: Request): string {
   const key = request.headers.get("idempotency-key");
   if (!key) {
-    throw new ApiError(400, "VALIDATION_ERROR", "Idempotency-Key es obligatorio");
+    throw new ApiError(400, "VALIDATION_ERROR", "No se pudo identificar la operación. Recarga la página e inténtalo de nuevo.");
   }
   return key;
 }

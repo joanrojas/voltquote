@@ -68,7 +68,7 @@ export function ExamplePicker({
   return (
     <>
       <ActionButton
-        variant="copper"
+        variant="secondary"
         disabled={disabled}
         busy={busy}
         busyLabel="Cargando ejemplo…"
@@ -80,7 +80,7 @@ export function ExamplePicker({
       <Dialog
         open={open}
         title="Probar un ejemplo"
-        description="Carga una RFQ mexicana realista pegando texto nuevo. No borra ni modifica las cotizaciones que ya están en la bandeja."
+        description="Crea una solicitud de ejemplo. No borra ni modifica las cotizaciones que ya están en la bandeja."
         onClose={() => setOpen(false)}
       >
         <ul className="space-y-2" data-testid="example-picker-list">

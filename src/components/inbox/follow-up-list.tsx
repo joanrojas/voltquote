@@ -7,6 +7,7 @@ import { MoneyCell } from "@/components/ui/money-cell";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { StatusBadge, type StatusBadgeTone } from "@/components/ui/status-badge";
 import { api } from "@/lib/api-client";
+import { requestTitle } from "@/lib/plain-copy";
 import {
   formatElapsed,
   validityLabel,
@@ -125,7 +126,7 @@ function FollowUpTable({
                 </td>
                 <td className="px-3 py-2">
                   <div className="font-medium">{item.customer_name ?? "Comprador sin identificar"}</div>
-                  {item.project_name ? <div className="text-xs text-slate-500">{item.project_name}</div> : null}
+                  {item.project_name ? <div className="text-xs text-slate-500">{requestTitle(item.project_name)}</div> : null}
                 </td>
                 <td className="px-3 py-2">
                   <MoneyCell amount={item.total} currency={item.currency} />

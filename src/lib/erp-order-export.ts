@@ -284,7 +284,7 @@ export function exportTrafficLight(line: WorkspaceQuoteLine): WorkspaceQuoteLine
 function requireTenantQuote(tenant: TenantContext, rfqId: string): StoredRfq {
   const stored = getStore(tenant.distributor_id).rfqs.get(rfqId);
   if (!stored || stored.rfq.distributor_id !== tenant.distributor_id || stored.quote.distributor_id !== tenant.distributor_id) {
-    throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
+    throw new ApiError(404, "NOT_FOUND", "Solicitud no encontrada");
   }
   return stored;
 }
