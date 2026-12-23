@@ -3,7 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { CustomerContact } from "@/components/customers/customer-contact";
 import { api } from "@/lib/api-client";
+import type { WithContactWarnings } from "@/lib/customer-service";
 import { formatMxn } from "@/lib/money";
 import type { CustomerDetailView } from "@/lib/types";
 
@@ -26,7 +28,7 @@ export function CustomerDetail() {
   const params = useParams<{ id: string }>();
   const detail = useQuery({
     queryKey: ["customer", params.id],
-    queryFn: () => api<CustomerDetailView>(`/api/customers/${params.id}`),
+    queryFn: () => api<WithContactWarnings<CustomerDetailView>>(`/api/customers/${params.id}`),
   });
 
   if (detail.isLoading) return <main className="p-6 text-slate-600">Cargando comprador…</main>;
@@ -58,12 +60,7 @@ export function CustomerDetail() {
           {TERMS_LABEL[data.commercial_terms]} · Desc. {data.default_discount_pct}% · Tope {data.discount_ceiling_pct}%
           {data.rfc ? ` · RFC ${data.rfc}` : " · RFC pendiente"}
         </p>
-        {data.contact_name || data.whatsapp_phone ? (
-          <p className="mt-1 text-sm text-slate-600">
-            {data.contact_name ?? "Sin contacto"}
-            {data.whatsapp_phone ? ` · ${data.whatsapp_phone}` : ""}
-          </p>
-        ) : null}
+        <CustomerContact key={data.id} queryId={params.id} customer={data} />
         <div className="mt-4 grid gap-2 text-sm sm:grid-cols-3">
           <div className="rounded bg-slate-50 p-3">RFQs: {data.status_breakdown.total}</div>
           <div className="rounded bg-slate-50 p-3">
