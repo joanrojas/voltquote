@@ -70,7 +70,7 @@ export async function POST(request: Request) {
     response.headers.append("Set-Cookie", serializeDemoSessionCookie(cookie));
     return response;
   } catch (error) {
-    return toErrorResponse(error);
+    return toErrorResponse(error, request);
   }
 }
 
