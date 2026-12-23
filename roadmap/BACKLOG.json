@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-22T19:42:07Z"
+    "updated_at": "2026-12-23T09:27:12Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -23,6 +23,15 @@
       "owner": "VoltQuote commercial",
       "record": "",
       "updated_at": "2026-12-20T18:44:37Z"
+    },
+    {
+      "id": "PILOT-ERP",
+      "title": "Pilot distributor's ERP identified",
+      "description": "The pilot distributor's ERP name, version, and who can export from it are known. ERP sync and Pedido homologation are not built on a guess.",
+      "status": "pending",
+      "owner": "VoltQuote commercial",
+      "record": "",
+      "updated_at": "2026-12-23T09:18:09Z"
     },
     {
       "id": "ERP-HOMOLOGATION",
@@ -73,6 +82,12 @@
       "title": "Hardening & Live MVP",
       "goal": "Harden security and quoting fidelity, close the WON/catalog loop, and complete Fresh-Eyes sign-off on the hosted demo before any real distributor pilot.",
       "exit_task": "W2-SIGNOFF"
+    },
+    {
+      "id": "W3",
+      "title": "WhatsApp-Native & AI-Native Selling",
+      "goal": "A buyer sends a messy WhatsApp list, the seller answers only the doubts, and the approved quote goes back on the same chat in under three minutes. Proven on Meta's test number before any real buyer. Tasks are listed in working order.",
+      "exit_task": "W3-SIGNOFF"
     },
     {
       "id": "P1",
@@ -658,18 +673,18 @@
       "status": "todo",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/16",
       "context": "Meta delivers GET hub verification and POST message events. Voice notes, handwritten photos, and documents must download from the Graph API under size caps before extraction.",
-      "decision": "Verify GET hub.challenge with VERIFY_TOKEN and POST payloads with X-Hub-Signature-256. Download audio/ogg voice notes, image/jpeg handwritten lists, and .xlsx/.pdf docs from the official Graph API with size caps. Map authorized sender numbers through channel_routes. Zod-validate webhook query and body.",
+      "decision": "Verify GET hub.challenge with VERIFY_TOKEN and POST payloads with X-Hub-Signature-256. Download audio/ogg voice notes, image/jpeg handwritten lists, and .xlsx/.pdf docs from the official Graph API with size caps. The receiving phone_number_id selects the tenant through channel_routes. An unknown sender is a possible new customer: it opens a quote as \"Cliente sin asignar\", never in another tenant. Zod-validate webhook query and body.",
       "acceptance": [
         "GET hub verification succeeds only with the configured VERIFY_TOKEN.",
         "POST requests without a valid X-Hub-Signature-256 are rejected fail-closed.",
         "Media download from the Meta Graph API accepts audio/ogg, image/jpeg, .xlsx, and .pdf under size caps.",
-        "Unauthorized sender numbers do not create a tenant RFQ."
+        "A message to an unregistered receiving number creates nothing. An unknown sender on a registered number stays \"Cliente sin asignar\"."
       ],
       "tests": [
         "GET hub verification tests",
         "X-Hub-Signature-256 fail-closed tests",
         "Media download size-cap tests for audio/ogg, image/jpeg, .xlsx, and .pdf",
-        "channel_routes authorization test for WhatsApp sender numbers"
+        "channel_routes test for registered and unregistered receiving numbers, and for an unknown sender"
       ],
       "evidence_required": [
         "Merged PR with official WhatsApp webhook handler",
@@ -677,7 +692,7 @@
       ],
       "rollback": "Disable the WhatsApp webhook and return to copy-ready WhatsApp summaries.",
       "evidence": [
-        "PR #16 — Implemented Meta challenge and signature verification and capped Graph API downloads. Routing uses the receiving phone_number_id. Sender authorization and sandbox download evidence remain pending."
+        "PR #16 — Implemented Meta challenge and signature verification and capped Graph API downloads. Routing uses the receiving phone_number_id. Unknown-sender test and sandbox download evidence remain pending."
       ],
       "blocked_reason": ""
     },
@@ -691,18 +706,20 @@
       "gates": [],
       "status": "todo",
       "pr_url": "",
-      "context": "Mexican counter RFQs often arrive as noisy es-MX voice notes or photos of handwritten lists. Extraction may recover raw qty, uom, and description text only.",
+      "context": "Mexican counter RFQs often arrive as noisy es-MX voice notes or photos of handwritten lists. Extraction may recover raw qty, uom, and description text only. In a local signed test, a reader response that works on the web failed on WhatsApp (\"La imagen no produjo partidas\"): the WhatsApp path expects {text} and the web reader returns {lines}.",
       "decision": "VoltQuote Data & AI scope is extraction ONLY of raw qty/uom/description. Zero LLM Math stays intact: matching, UoM conversion, IVA, FX, copper TTL, and QO vs QP safety stay deterministic in services/ai-matching and packages/pricing.",
       "acceptance": [
         "Voice-note STT and handwritten photo extraction emit raw qty, uom, and description text only.",
         "LLMs never compute money, converted quantities, tax, FX, stock, or eligibility.",
         "Matching, UoM, IVA, FX, 48h copper TTL, and Square D QO vs Siemens QP / ABB SH200 / Eaton BR safety stay in services/ai-matching and packages/pricing.",
-        "Unsafe mount/series swaps remain 0%; NOM-001-SEDE is never guaranteed on substitutes."
+        "Unsafe mount/series swaps remain 0%; NOM-001-SEDE is never guaranteed on substitutes.",
+        "WhatsApp photos and PDFs use the same reader and reading_note checks as the web upload."
       ],
       "tests": [
         "Extractor fixtures that assert raw qty/uom/description output only",
         "npm run eval",
-        "Regression that extracted qty still prices through packages/pricing"
+        "Regression that extracted qty still prices through packages/pricing",
+        "The same photo gives the same lines through web upload and WhatsApp"
       ],
       "evidence_required": [
         "Merged PR with es-MX voice and photo extraction fixtures",
@@ -745,20 +762,20 @@
     },
     {
       "id": "UX-LIVE-01",
-      "title": "Live auto-refreshing RFQ inbox and source evidence drawer",
+      "title": "Live auto-refreshing inbox with the original source beside the lines",
       "phase": "W2",
       "track": "web",
       "effort": "L",
-      "depends_on": ["EM-03", "WA-03", "WA-04"],
+      "depends_on": ["EM-03"],
       "gates": [],
       "status": "todo",
       "pr_url": "",
-      "context": "Counter reps need to see inbound email and WhatsApp RFQs arrive without a manual refresh, then inspect the original evidence beside Traffic-Light lines.",
-      "decision": "Poll or stream the inbox every 3-5 seconds. Toast arrivals in Spanish, for example \"Nuevo RFQ por WhatsApp · Nota de voz\". Show playable audio plus transcript, or the original email preview, beside Traffic-Light lines. Surface API errors; never fail silently.",
+      "context": "Counter reps need to see inbound email and WhatsApp RFQs arrive without a manual refresh, then inspect the original evidence beside Traffic-Light lines. The inbox still needs a manual reload. Email already arrives, so this no longer waits for WhatsApp voice.",
+      "decision": "Poll or stream the inbox every 3-5 seconds while the tab is visible. Toast arrivals in Spanish, for example \"Nueva solicitud por correo\". Show the original email, photo, or PDF beside the lines. Voice playback arrives with CONV-UI. Surface API errors; never fail silently.",
       "acceptance": [
-        "Inbox auto-refreshes every 3-5 seconds by polling or SSE and shows newly arrived email and WhatsApp RFQs.",
-        "Arrival toasts use actionable Spanish copy such as \"Nuevo RFQ por WhatsApp · Nota de voz\".",
-        "The evidence drawer plays the voice note with transcript, or previews the original email, beside Traffic-Light lines.",
+        "Inbox auto-refreshes every 3-5 seconds by polling or SSE and shows newly arrived requests from any channel.",
+        "Arrival toasts use actionable Spanish copy and name the channel.",
+        "The original email, photo, or PDF opens beside the Traffic-Light lines.",
         "Failed inbox refresh or media load shows a Spanish error state or toast."
       ],
       "tests": [
@@ -767,7 +784,7 @@
       ],
       "evidence_required": [
         "Merged PR with Fresh-Eyes notes on the live inbox",
-        "Production-parity screenshot or recording of an arrived WhatsApp voice RFQ"
+        "Production-parity screenshot or recording of a request arriving without a reload"
       ],
       "rollback": "Disable auto-refresh and the evidence drawer; restore the previous static inbox.",
       "evidence": [],
@@ -779,7 +796,7 @@
       "phase": "W2",
       "track": "web",
       "effort": "M",
-      "depends_on": ["UX-LIVE-01"],
+      "depends_on": ["UX-LIVE-01", "WA-03", "WA-04"],
       "gates": [],
       "status": "todo",
       "pr_url": "",
@@ -813,13 +830,18 @@
       "gates": [],
       "status": "active",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/55",
-      "context": "Counter reps skip green lines. In a local production build, \"1 transformador 45 kva\" matched a junction box as GREEN 100% and was approved with no gate; \"pastillas qo 1p 20a x 6\" became 1 piece GREEN; \"1,500 m cable 12\" became 500 m plus a phantom line.",
-      "decision": "GREEN requires a recognised product category (or exact MPN/SKU) that agrees with the match, plus an explicit quantity. Anything assumed is flagged for confirmation.",
+      "context": "Counter reps skip green lines. In a local production build, \"1 transformador 45 kva\" matched a junction box as GREEN 100% and was approved with no gate; \"pastillas qo 1p 20a x 6\" became 1 piece GREEN; \"1,500 m cable 12\" became 500 m plus a phantom line. Retested on main 0417fbd: the quantity phrases are fixed. Still wrong: \"50 mt tubo de media\" matches 1-1/2 in PVC and \"tubo conduit de media pared delgada\" matches 2 in (media is 1/2 in); \"100 m cable thw 12\" finds nothing while \"cable 12 thw\" works; \"centro de carga qo 12 espacios\" finds nothing; \"gracias, mándenlo al whatsapp\" and \"porfa para la obra de Apodaca\" become red lines. In the product owner's example message, \"me urge pa mañana\" becomes a red line, \"si no hay cal 12 mándame cal 10\" becomes an extra cable line, \"tubos conduit pared delgada 3/4 con coples\" loses the match that the same text without \"con coples\" gets, and unmatched pliers are offered 2 AWG cable as alternatives.",
+      "decision": "GREEN requires a recognised product category (or exact MPN/SKU) that agrees with the match, plus an explicit quantity. Anything assumed is flagged for confirmation. A stated size that the matcher cannot read is never replaced by another size.",
       "acceptance": [
         "No GREEN without a recognised category or exact MPN/SKU match.",
         "No GREEN when the quantity was assumed; trailing counts, thousands separators, and fractions parse correctly.",
         "Greetings, phone numbers, and delivery chat do not become BOM lines, and possible products are never dropped silently.",
-        "Unsafe mount swaps remain 0%."
+        "Unsafe mount swaps remain 0%.",
+        "\"de media\", \"de tres cuartos\", and similar spoken sizes resolve to the right trade size, or stay unmatched.",
+        "Gauge and type match in either order (\"thw 12\", \"12 thw\").",
+        "Urgency and \"si no hay...\" sentences never become product lines; they stay visible as notes on the quote.",
+        "\"Con coples\" keeps the pipe line and adds a coupling line with no assumed quantity.",
+        "Alternatives of an unrelated product type are not offered."
       ],
       "tests": [
         "Regression test per reported phrase",
@@ -829,7 +851,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Revert the matcher PR; keep the regression phrases as known failures.",
-      "evidence": [],
+      "evidence": [
+        "PR #55 — merged to main (b131a0c) with CI Gate green and qa-approved. Stays active: the phrases retested in the context still fail its acceptance."
+      ],
       "blocked_reason": ""
     },
     {
@@ -840,7 +864,7 @@
       "effort": "S",
       "depends_on": ["W1-MATCH"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/53",
       "context": "packages/sandbox strips the slash from gauges, so 10 AWG and 1/0 share SKU ids and \"35 m cable 10\" was priced as 1/0. Filler SKUs named LOTE n win matches on bare numbers.",
       "decision": "Seed ids are unique and the generator fails on duplicates. Filler cannot win on a bare number.",
@@ -857,7 +881,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Revert the seed change and reseed the demo tenant.",
-      "evidence": [],
+      "evidence": [
+        "PR #53 — merged to main (f1d8fee) with CI Gate green and qa-approved."
+      ],
       "blocked_reason": ""
     },
     {
@@ -868,7 +894,7 @@
       "effort": "M",
       "depends_on": ["W2-UX"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/56",
       "context": "Lines with POLES_UNCONFIRMED, AMBIGUOUS_MATCH, MISSING_SPEC, or LOW_STOCK show no reason and do not block approval. The discount label shows the contract discount as if it were the maximum.",
       "decision": "Each flag shows one Spanish reason and one action. The server blocks approval until a person confirms or changes the line; confirmations are audited and reset when SKU or quantity changes.",
@@ -886,7 +912,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Revert the added gates; copper, PIN, and reading_note gates stay.",
-      "evidence": [],
+      "evidence": [
+        "PR #56 — merged to main (ced0076) with CI Gate green and qa-approved."
+      ],
       "blocked_reason": ""
     },
     {
@@ -897,7 +925,7 @@
       "effort": "S",
       "depends_on": ["W2-UX"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/56",
       "context": "A customer in EN_REVISION was approved with no alert. P2-CREDIT keeps full ERP credit exposure and AR; the warning is needed before a pilot.",
       "decision": "Use only the credit status already stored. Approval requires an explicit audited acknowledgement. No balances are invented.",
@@ -912,7 +940,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Remove the acknowledgement gate and keep the visible warning.",
-      "evidence": [],
+      "evidence": [
+        "PR #56 — merged to main (ced0076) with CI Gate green and qa-approved."
+      ],
       "blocked_reason": ""
     },
     {
@@ -923,7 +953,7 @@
       "effort": "M",
       "depends_on": ["EM-02"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/54",
       "context": "Quotes without a chosen buyer silently use one default customer and its discounts, and the buyer cannot be changed.",
       "decision": "Assign only on an explicit choice or one unique exact phone/email match in the tenant. Otherwise the quote is \"Cliente sin asignar\", at list price, and cannot be approved.",
@@ -940,7 +970,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Revert to requiring a manual customer choice; do not restore the silent default.",
-      "evidence": [],
+      "evidence": [
+        "PR #54 — merged to main (5cadae5) with CI Gate green and qa-approved."
+      ],
       "blocked_reason": ""
     },
     {
@@ -951,7 +983,7 @@
       "effort": "S",
       "depends_on": ["EM-02"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/54",
       "context": "Two CSVs plus pasted text produced a quote from the first CSV only, with no warning.",
       "decision": "Combine supported sources into one BOM, or name what was not used in a visible Spanish warning. Every upload cap still applies per file.",
@@ -966,7 +998,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Accept one source per quote and reject the rest with a clear error.",
-      "evidence": [],
+      "evidence": [
+        "PR #54 — merged to main (5cadae5) with CI Gate green and qa-approved."
+      ],
       "blocked_reason": ""
     },
     {
@@ -977,7 +1011,7 @@
       "effort": "L",
       "depends_on": ["W2-WON"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/57",
       "context": "Imported SKUs live only in memory and vanished after a restart. Nonstandard headers give zero valid rows with no way to map them.",
       "decision": "Persist imports per tenant under RLS following the Postgres BFF invariant. Unrecognised headers open a mapping step. price_updated_at is never overwritten by synced_at.",
@@ -995,7 +1029,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Disable commit on /catalog/import and keep the last persisted snapshot.",
-      "evidence": [],
+      "evidence": [
+        "PR #57 — merged to main (c90b54f) with CI Gate green and qa-approved."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1006,7 +1042,7 @@
       "effort": "M",
       "depends_on": ["W1-WEB"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/52",
       "context": "The buyer-facing WhatsApp text has no line items and can tell the buyer to approve the quote. The PDF prints the internal customer segment and lacks distributor identity.",
       "decision": "Buyer output contains only buyer information. Branding and bank details come from validated configuration and are omitted when missing.",
@@ -1022,7 +1058,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Revert the templates; keep the removal of internal text.",
-      "evidence": [],
+      "evidence": [
+        "PR #52 — merged to main (dd1a3d9) with CI Gate green and qa-approved."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1033,7 +1071,7 @@
       "effort": "M",
       "depends_on": ["W2-UX"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/51",
       "context": "The 3-minute SLA badge keeps counting on closed quotes, and nothing lists sent quotes without an answer or about to expire. \"Marcar como enviada\" is hidden under loss tracking.",
       "decision": "One deterministic rule decides what needs follow-up. SLA runs only while a first response is pending. VoltQuote never messages the buyer automatically.",
@@ -1050,7 +1088,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Remove the follow-up view and restore the previous navigation.",
-      "evidence": [],
+      "evidence": [
+        "PR #51 — merged to main (5c187a0) with CI Gate green and qa-approved."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1061,8 +1101,8 @@
       "effort": "S",
       "depends_on": ["UX-BUYER"],
       "gates": [],
-      "status": "active",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/58",
       "context": "Inbound quotes are assigned only on one exact phone or email match. Existing customers have no contact data and cannot be edited, so inbound quotes arrive as \"Cliente sin asignar\".",
       "decision": "Reps edit contact fields only. Discounts, credit, price list, and ERP ids stay read-only. Audit events name the changed fields, never their values.",
       "acceptance": [
@@ -1078,7 +1118,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Hide the edit form; inbound quotes stay unassigned until a rep chooses a customer.",
-      "evidence": [],
+      "evidence": [
+        "PR #58 — merged to main through PR #62 (0417fbd), qa-approved, with CI green on PR #62 and on main after the merge."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1089,8 +1131,8 @@
       "effort": "M",
       "depends_on": ["UX-YELLOW", "UX-OUTPUT"],
       "gates": [],
-      "status": "active",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/59",
       "context": "Zero-stock lines can only be unpriced or discarded, although the screen asks the rep to confirm a delivery time that cannot be entered.",
       "decision": "The rep enters a delivery time (\"sobre pedido, 3-5 días\") that clears the stock block and reaches the PDF and WhatsApp text. VoltQuote never invents a delivery time.",
       "acceptance": [
@@ -1104,7 +1146,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Hide the field and restore the zero-stock block.",
-      "evidence": [],
+      "evidence": [
+        "PR #59 — merged to main through PR #62 (0417fbd), qa-approved, with CI green on PR #62 and on main after the merge."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1115,8 +1159,8 @@
       "effort": "L",
       "depends_on": ["UX-YELLOW", "UX-BUYER"],
       "gates": [],
-      "status": "active",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/60",
       "context": "Reps cannot add a line, and an approved quote cannot be revised when a buyer asks for two more.",
       "decision": "Drafts accept new lines. Revising an approved quote creates a new revision that repeats every gate; the approved revision stays immutable.",
       "acceptance": [
@@ -1132,7 +1176,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Disable revisions and keep approved quotes locked.",
-      "evidence": [],
+      "evidence": [
+        "PR #60 — merged to main through PR #62 (0417fbd), qa-approved, with CI green on PR #62 and on main after the merge."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1143,8 +1189,8 @@
       "effort": "M",
       "depends_on": ["UX-YELLOW", "UX-BUYER", "UX-FOLLOWUP"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/61",
       "context": "Competing primary buttons, English and internal jargon, demo tools in the daily inbox, and repeated totals confuse a first-time rep. On a phone the line items are squeezed out of view.",
       "decision": "Each state has one primary action. Golden RFQs and sandbox labels appear only in demo mode. Phones use line cards.",
       "acceptance": [
@@ -1161,7 +1207,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Revert the layout PR; keep copy corrections.",
-      "evidence": [],
+      "evidence": [
+        "PR #61 — merged to main through PR #62 (0417fbd), qa-approved, with CI green on PR #62 and on main after the merge."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1194,12 +1242,806 @@
       "blocked_reason": ""
     },
     {
+      "id": "UX-SEND",
+      "title": "Open the buyer's WhatsApp with the quote ready",
+      "phase": "W3",
+      "track": "web",
+      "effort": "S",
+      "depends_on": ["UX-CONTACTS", "UX-OUTPUT"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "After approval the seller copies the text, downloads the PDF, finds the buyer in WhatsApp, and returns to mark the quote as sent. This last step can shrink now, without the Cloud API.",
+      "decision": "On a phone, use the system share sheet with the PDF and text. Elsewhere, open the official wa.me link with the saved number and text. The seller sends from their own WhatsApp, so WHATSAPP-CLOUD is not involved. VoltQuote cannot see that send, so the seller confirms it before the quote becomes SENT.",
+      "acceptance": [
+        "An approved quote offers one \"Enviar por WhatsApp\" action to the buyer's saved number.",
+        "Without a saved number, the action asks for one instead of failing.",
+        "On a phone that supports file sharing, the PDF and text are shared together; elsewhere the seller is told the PDF must be attached.",
+        "The quote becomes SENT only after the seller confirms."
+      ],
+      "tests": [
+        "Link tests for Mexican number formats and accents",
+        "Playwright spec at 390 px width",
+        "Draft and unassigned quotes cannot open the action"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Hide the action and keep Copiar para WhatsApp and Descargar PDF.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "FND-ERRORS",
+      "title": "Log unexpected errors without customer data",
+      "phase": "W3",
+      "track": "web",
+      "effort": "S",
+      "depends_on": ["W1-WEB"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Unknown errors return a 500 and are not logged. In a local test with two app instances, 7 of 120 edits returned an unexplained 500 and the cause could not be found.",
+      "decision": "Every unexpected error gets one structured log entry with a reference that the seller also sees. Never log message text, names, phones, prices, PINs, or headers.",
+      "acceptance": [
+        "Each unexpected 500 logs route, error type, stack, and reference.",
+        "The Spanish error shown to the seller includes the same reference.",
+        "A test proves customer data and secrets are absent from the log."
+      ],
+      "tests": [
+        "Unit test on toErrorResponse for known and unknown errors",
+        "Redaction test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Remove the log call; responses stay the same.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "AI-EVAL",
+      "title": "Test set of real counter language",
+      "phase": "W3",
+      "track": "matching",
+      "effort": "M",
+      "depends_on": ["WA-04"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "The current scorecard passes at 100%, yet a review list of 40 realistic phrases found 25 products and missed 15. The product owner's example message has six products: main 0417fbd gets the cable right, asks correctly about the outlet grade, misses the conduit with couplings, and cannot match three products that the demo catalog does not carry. It also adds two false lines.",
+      "decision": "Write at least 150 invented messages in the style of the product owner's example, then have a counter seller check them. Include greetings, urgency, brand options, \"si no hay...\", two products in one line, missing data, and orders split across messages. Add common counter products missing from the demo catalog: boxes, screws, tape, and hand tools. No real customer messages. Hold back a third that developers do not tune on.",
+      "acceptance": [
+        "The product owner's example is case 1: \"Buen día inge 🙌 me urge pa mañana: / – 10 rollos cable THW cal 12 negro (condumex o kobrex) / – 5 cajas chalupa reforzada / – 20 contactos dúplex marfil / – 6 tubos conduit p/delgada 3/4 con coples / – 2 pinzas d electricista klein / – 1 caja tornillos autorroscantes 8x1 / si no hay cal 12 mándame cal 10 y me pasas precio porfa 🙏\"",
+        "Case 1 expects six product lines plus couplings as a question, urgency as a note, and gauge 10 as an alternative on the cable line. The boxes of chalupas and screws, the outlet grade, and the coupling quantity are questions.",
+        "At least 150 messages have the expected product, quantity, unit, notes, and questions, and a counter seller has checked them.",
+        "The scorecard reports found, wrong, false, and correctly doubtful lines, and wrong greens separately.",
+        "The first score on current rules is recorded, including failures.",
+        "No personal or customer data is in the repository."
+      ],
+      "tests": [
+        "npm run eval",
+        "Data check for phones, emails, and tax ids in fixtures"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Baseline scorecard"
+      ],
+      "rollback": "Remove the new set from the gates and keep it as a report.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "UX-TRIM",
+      "title": "Remove what a seller does not need",
+      "phase": "W3",
+      "track": "web",
+      "effort": "S",
+      "depends_on": ["UX-CLARITY"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "The 2026-12-23 commercial reviews named clutter that is still on main after PR #62: Aprobar Verdes, the match percentage, the 3-minute first-response badge, j/k and Ctrl+Enter shortcuts, and Cargar catálogo as a highlighted menu item. Owner dashboard dates follow the browser language, so they can read mm/dd/yyyy.",
+      "decision": "Keep one action per state. Catalog import and results move to an owner menu. Replace the percentage with the Spanish reason that is already computed. Waiting time is shown plainly, without an alarm.",
+      "acceptance": [
+        "Approving a quote accepts its green lines; there is no separate Aprobar Verdes step, and every existing gate still applies.",
+        "No match percentage, 3-minute alarm, or shortcut hints on daily screens.",
+        "Catalog import and results are in an owner menu, not beside Bandeja.",
+        "Dates read dd/mm/aaaa in every browser."
+      ],
+      "tests": [
+        "Playwright spec for the seller menu and approval",
+        "Approval-gate tests still pass unchanged"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Restore the removed controls; no data changes.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "NOT-CARRIED",
+      "title": "Say clearly what we do not sell, and count it",
+      "phase": "W3",
+      "track": "web",
+      "effort": "S",
+      "depends_on": ["UX-CLARITY"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "In the example message, chalupas, pliers, and screws are not in the demo catalog. The seller sees the same red line for \"we do not sell it\" and \"we could not read it\", and lost demand is not recorded.",
+      "decision": "Separate the two cases. For a product that is not carried, one tap adds \"No lo manejamos\" to the buyer's message and lets the rest of the quote continue. Count these requests for the owner, without buyer names.",
+      "acceptance": [
+        "A line says either \"No está en tu catálogo\" or \"No entendí esta línea\".",
+        "A quote can be approved with lines marked as not carried, and the buyer text lists them.",
+        "The owner sees the most requested products that are not sold.",
+        "The seller can still search the catalog and choose a product."
+      ],
+      "tests": [
+        "Approval test with not-carried lines",
+        "Buyer-output test",
+        "Tenant-isolation test on the count"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Return to discarding the line.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "FX-DAILY",
+      "title": "Daily exchange rate instead of a fixed 20.45",
+      "phase": "W3",
+      "track": "pricing",
+      "effort": "M",
+      "depends_on": ["W1-PRICING"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Dollar-priced products use a fixed 20.45 MXN per USD, so their quotes drift from the real cost.",
+      "decision": "Store a dated rate per distributor, loaded daily from the official Banxico FIX rate. The owner can set a different rate or a margin over it. packages/pricing applies it. Each quote keeps the rate it was approved with.",
+      "acceptance": [
+        "Dollar lines show the rate and its date.",
+        "An approved quote never changes when the rate changes.",
+        "If the rate is older than the allowed age, dollar lines need confirmation; the old constant is never used silently.",
+        "Owner changes to the rate are audited."
+      ],
+      "tests": [
+        "Decimal tests for a new, stale, and missing rate",
+        "Approved-quote immutability test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "One week of stored daily rates"
+      ],
+      "rollback": "Let the owner type the rate by hand and stop the daily load.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "PACK-UNITS",
+      "title": "A box holds what the catalog says",
+      "phase": "W3",
+      "track": "pricing",
+      "effort": "M",
+      "depends_on": ["UX-CATALOG"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "packages/pricing turns every \"caja\" into 10 pieces. That is wrong for products such as screws sold in boxes of 100. \"5 cajas chalupa\" may mean five boxes or five pieces, because a chalupa is itself a box. The seller must confirm today, but the proposed amount can be wrong.",
+      "decision": "Read the pack size of each product from the distributor's catalog. packages/pricing converts with that size. Without a stored size, ask how many pieces the box holds and do not price the line. Remove the general assumption of 10.",
+      "acceptance": [
+        "A box of screws stored as 100 pieces is priced as 100 pieces.",
+        "A box without a stored size is a question, never 10 by default.",
+        "The quote shows the box and its contents, for example \"1 caja (100 pzas)\".",
+        "The catalog import accepts pack size and validates it.",
+        "Existing roll, reel, and pipe conversions keep their results."
+      ],
+      "tests": [
+        "Decimal tests for box sizes, missing size, and part boxes",
+        "Regression tests for M, RLL100, CAR1000, and TRM3M",
+        "npm run eval"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Treat every box as a question until the seller types the pieces.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "OPS-REFRESH",
+      "title": "Refresh prices and stock from any ERP export",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["UX-CATALOG"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "ERP sync is deferred because the pilot's ERP is unknown. An Excel or CSV export does not depend on the ERP, and the import already remembers the column mapping.",
+      "decision": "Make the repeat load take one step. Accept the export by upload or as an attachment to a private address per distributor from an approved sender. Show what changed before applying unusual changes. No ERP-specific code.",
+      "acceptance": [
+        "A repeat file with known columns loads without mapping again.",
+        "The owner sees new, changed, and missing products, and the largest price changes.",
+        "Large price jumps or many missing products wait for the owner's confirmation.",
+        "Quotes show price and stock age when they pass the allowed limit.",
+        "A file from an unapproved sender is rejected and recorded."
+      ],
+      "tests": [
+        "Repeat-import comparison tests",
+        "Approved and unapproved sender tests",
+        "price_updated_at preservation test",
+        "npm run test:db conflict-rollback test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Turn off email loading and keep manual upload.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "AI-READ",
+      "title": "AI reader running beside the rules, without changing quotes",
+      "phase": "W3",
+      "track": "matching",
+      "effort": "M",
+      "depends_on": ["AI-EVAL", "UX-GREEN"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Reading uses fixed patterns and a slang dictionary, so new phrasing needs a developer. In a review test, an ordinary eight-item message produced nine red lines.",
+      "decision": "A model turns text, transcripts, and photo text into product, brand options, gauge, color, poles, quantity as written, notes, and \"si no hay...\" conditions. One line may hold two products. Each value must point to words in the message; anything absent stays empty. In this task the result is only compared with the rules in the scorecard. No quote uses it yet.",
+      "acceptance": [
+        "Every returned value is checked against the original text; unsupported values are discarded.",
+        "The model never returns money, converted quantities, tax, exchange rate, stock, or eligibility.",
+        "Instructions written inside a buyer's message cannot change what the reader does.",
+        "The model receives only the message content needed for reading, never the customer record.",
+        "Found, wrong, and false lines, cost, and time per message are reported against the AI-EVAL baseline."
+      ],
+      "tests": [
+        "npm run eval with recorded model responses",
+        "Unsupported-value and prompt-injection tests"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Scorecard against the baseline on the held-back set",
+        "Cost and time per message"
+      ],
+      "rollback": "Remove the reader; quotes are not affected.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "AI-READ-ON",
+      "title": "Quotes use the AI reader; rules still choose and price",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["AI-READ"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Once the reader beats the rules on unseen messages, quotes can use it. Text, voice, photo, email, and WhatsApp need the same reading path.",
+      "decision": "Use the reader for every channel. Fixed rules still parse quantities, match products, check mounts, and price. If the reader and the rules disagree, the line is not green. If the model fails or is slow, the current rules run. A setting turns it off per distributor.",
+      "acceptance": [
+        "On the held-back set, found products improve over the baseline with zero wrong greens.",
+        "Unsafe mount swaps remain 0%.",
+        "A model outage or timeout never blocks a quote.",
+        "The seller sees why a line is doubtful, not that a model was used.",
+        "The product owner's example meets its AI-EVAL expectations."
+      ],
+      "tests": [
+        "npm run eval",
+        "Timeout, outage, and disagreement tests",
+        "One Playwright spec with the example message"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Scorecard before and after on the held-back set"
+      ],
+      "rollback": "Turn off the setting and return to the rules.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "BUYER-ALT",
+      "title": "Follow the buyer's \"si no hay...\" instructions",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["AI-READ-ON"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Buyers often allow a replacement: \"si no hay cal 12 mándame cal 10\", \"condumex o kobrex\". Today the first becomes an extra product line and the second is lost.",
+      "decision": "Keep the instruction on its line. When stock is short, propose the buyer's own alternative with its price, and the seller accepts it with one tap. packages/pricing decides stock and price. VoltQuote never applies it alone, never suggests a different gauge that the buyer did not name, and never promises code compliance.",
+      "acceptance": [
+        "With enough stock, the alternative stays a note and changes nothing.",
+        "With short stock, both options appear with price and stock, and the seller chooses.",
+        "The buyer's words are shown beside the proposal and kept in the audit.",
+        "An alternative with an incompatible mount or series is refused, even if the buyer asked for it.",
+        "Brand options are tried in the order the buyer wrote them, and a brand not carried is stated."
+      ],
+      "tests": [
+        "Enough, short, and no-stock tests",
+        "Mount-safety test on a buyer-named alternative",
+        "Brand-option test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Show the instruction as a note only.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "FND-ROWS-COPY",
+      "title": "Tables for quotes and customers, filled and compared",
+      "phase": "W3",
+      "track": "schema",
+      "effort": "M",
+      "depends_on": ["UX-EDIT", "UX-CONTACTS"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "All quotes, customers, and audit events of a distributor live in one JSON record that is rewritten on every save. In a local test with two app instances editing different quotes, 1 of 120 edits was rejected as a conflict. The canonical rfq, quote, and customer tables exist but the app does not quote from them. The 2026-12-23 reviews both flagged this. Those tables reference distributor(id), which AGENTS.md does not allow for app tables, and lack fields the app now uses, such as delivery time, revisions, and confirmations.",
+      "decision": "Add RLS tables keyed like 006_workspace_snapshot.sql for quotes, lines, customers, and audit, with one version per quote. Copy the existing data and compare. The app keeps reading and writing workspace_snapshot in this task.",
+      "acceptance": [
+        "Every field the app stores today has a place in the new tables.",
+        "The copy can run twice without duplicates.",
+        "A comparison reports counts and totals per quote and stops on any difference.",
+        "Tenant A cannot read or change Tenant B."
+      ],
+      "tests": [
+        "npm run lint:migrations",
+        "npm run test:db",
+        "Copy and comparison test, including a second run"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Comparison output from the demo tenant"
+      ],
+      "rollback": "Drop the new tables; workspace_snapshot is unchanged.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "FND-ROWS",
+      "title": "Quotes save one by one, so two sellers never collide",
+      "phase": "W3",
+      "track": "web",
+      "effort": "L",
+      "depends_on": ["FND-ROWS-COPY"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "FND-ROWS-COPY fills and checks the tables, but the app still rewrites one record per distributor on every save.",
+      "decision": "Switch reads and writes to the new tables. Follow the Postgres BFF invariant: one transaction, and memory changes only after commit. Keep workspace_snapshot for one release.",
+      "acceptance": [
+        "Two people editing different quotes never conflict; the same quote still returns 409.",
+        "Folios, revisions, totals, and audit history match the last comparison.",
+        "The inbox pages through history instead of loading every quote.",
+        "Confirming a line saves in under 1 second at p95 on the hosted app."
+      ],
+      "tests": [
+        "npm run test:db conflict-rollback test per write path",
+        "Two-instance test editing different quotes",
+        "One Playwright spec from request to WON"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Measured save time on the hosted app"
+      ],
+      "rollback": "Switch reads back to workspace_snapshot and replay the quotes saved since the switch.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "FND-USERS",
+      "title": "Each request knows its distributor, person, and role",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["W2-SEC"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Every session resolves to the demo distributor and one seller profile. Supervisor approval uses a shared PIN, so the audit cannot say which person approved a discount.",
+      "decision": "Resolve distributor, person, and role from the verified identity. Missing or unknown identity fails closed. actor_id stays separate from the ERP user id. The PIN stays until WA-07 replaces it.",
+      "acceptance": [
+        "Distributor, person, and role come from the verified identity, never from the request body.",
+        "Roles separate seller, supervisor, and owner on the server.",
+        "A person from Tenant A cannot read or change Tenant B.",
+        "An unknown or inactive person sees the signed-out page and APIs reject them.",
+        "The demo keeps working with its access code, limited to the demo tenant."
+      ],
+      "tests": [
+        "Role and tenant-isolation tests",
+        "npm run test:db",
+        "Signed-out page rendering test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Security review notes on the PR"
+      ],
+      "rollback": "Return to the demo identity on the demo tenant only; never enable it for a real tenant.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "FND-LOGIN",
+      "title": "Personal sign-in and team list",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["FND-USERS"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Hosted access uses one shared demo code. Sellers and supervisors have no account of their own.",
+      "decision": "Sign in with a one-time code sent by email through Supabase Auth, because the database is already on Supabase and VoltQuote then stores no passwords. The owner adds and removes people and sets their role and discount limit.",
+      "acceptance": [
+        "A seller signs in on a phone with their own email and stays signed in for the working day.",
+        "Quotes and audit show each person's name.",
+        "The owner can add a person, change a role, and remove access at once.",
+        "Repeated wrong codes are limited, and codes never appear in logs."
+      ],
+      "tests": [
+        "Sign-in, expiry, removal, and lockout tests",
+        "Playwright spec at 390 px width"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Security review notes on the PR"
+      ],
+      "rollback": "Return to the demo access code on the demo tenant; never use it for a real tenant.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "WA-05",
+      "title": "Accept every WhatsApp message at once and process it safely",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["WA-02"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Messages are processed while Meta waits. In a local signed test \"Hola\" and \"gracias\" returned 400, and photos and voice notes without a token returned 422. Meta retries failed deliveries for up to 7 days, and messages can repeat or arrive out of order.",
+      "decision": "Verify the signature, store the event, answer 200, then process it from a queue with retries. Failures the seller must handle appear in the inbox. Store the sender's number and profile name under RLS so the seller knows who wrote.",
+      "acceptance": [
+        "Any correctly signed message returns 200 once stored; a bad signature is still rejected.",
+        "Greetings, thanks, locations, stickers, and buttons are kept in the conversation and create no quote.",
+        "Repeated and out-of-order messages produce one correct result.",
+        "A message that cannot be read is shown to the seller with the reason.",
+        "Phone numbers never appear in logs."
+      ],
+      "tests": [
+        "Signed fixtures for each message type",
+        "Repeat, out-of-order, and crash-during-processing tests",
+        "npm run test:db conflict-rollback and tenant-isolation tests"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Process inside the request again; stored events stay available for replay.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "CONV-DATA",
+      "title": "Store conversations and their messages",
+      "phase": "W3",
+      "track": "schema",
+      "effort": "S",
+      "depends_on": ["WA-05"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Incoming events are stored to detect repeats, but nothing groups them into a conversation with a buyer.",
+      "decision": "Add RLS tables for conversations and messages, keyed like 006_workspace_snapshot.sql. A conversation belongs to one channel and one contact and can hold several quotes. Message text is customer data: it stays in these tables and never reaches logs.",
+      "acceptance": [
+        "Each stored message belongs to one conversation, in the order the buyer sent it.",
+        "Messages sent by the seller can be stored too.",
+        "Tenant A cannot read or change Tenant B.",
+        "A retention period is defined, and old message content can be deleted without breaking quotes."
+      ],
+      "tests": [
+        "npm run lint:migrations",
+        "npm run test:db conflict-rollback and tenant-isolation tests"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Drop the new tables; inbound events are unchanged.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "CONV-THREAD",
+      "title": "One conversation, one live quote",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["FND-ROWS", "CONV-DATA"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Every WhatsApp message with text creates a new quote. In a local test, one chat produced five, including one for \"ok va, mandamelo\". Email already joins replies.",
+      "decision": "New items join the open draft of the conversation. After approval, a change proposes a new revision through UX-EDIT. If it is unclear whether a message starts another order, the seller decides. Sellers can split or join.",
+      "acceptance": [
+        "Several messages in one chat update one draft and keep the source of each line.",
+        "A message after approval never changes the approved quote; it proposes a revision.",
+        "Edits by the seller survive a new message.",
+        "The seller can split a request into two quotes or join two.",
+        "Conversations are isolated by distributor."
+      ],
+      "tests": [
+        "Multi-message, after-approval, and split and join tests",
+        "npm run test:db conflict-rollback test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Create one quote per message again; stored conversations stay readable.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "CONV-UI",
+      "title": "Chat and quote on one screen",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["CONV-THREAD", "UX-TRIM"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "A nine-line quote is 7,520 px tall on a 390 px phone, and the original message is not the center of the work.",
+      "decision": "Opening a request shows the chat and the quote together: side by side on a computer, two tabs on a phone. Doubts come first as short questions with one-tap answers. Voice notes play beside their transcript.",
+      "acceptance": [
+        "Doubtful lines appear first; clean lines are collapsed to one row each.",
+        "The original message, photo, or voice note behind each line is one tap away.",
+        "The seller can answer every doubt and approve on a 390 px phone without horizontal scrolling.",
+        "Email and pasted requests open on the same screen."
+      ],
+      "tests": [
+        "Playwright specs at 390 px and desktop widths",
+        "Fresh-Eyes walkthrough with a counter seller"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Walkthrough notes"
+      ],
+      "rollback": "Return to the current workbench by configuration.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "CONV-INBOX",
+      "title": "Inbox of people waiting",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["CONV-UI", "UX-LIVE-01"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "The inbox is a table of drafts. On a 390 px phone the first quote starts 1,380 px down, below the paste form.",
+      "decision": "List buyers by who is waiting longest, with one line saying what each needs next. One row per conversation. Paste and upload move behind one button.",
+      "acceptance": [
+        "At 390 px the first waiting buyer is visible without scrolling.",
+        "Each row says what is missing, for example \"Falta 1 respuesta\" or \"Lista para enviar\".",
+        "Paste and upload stay one tap away for requests that arrive elsewhere.",
+        "Quotes due for follow-up appear in the same list."
+      ],
+      "tests": [
+        "Playwright specs at 390 px and desktop widths",
+        "Fresh-Eyes walkthrough with a counter seller"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Walkthrough notes"
+      ],
+      "rollback": "Return to the current inbox by configuration.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "AI-INTENT",
+      "title": "Understand what each reply means",
+      "phase": "W3",
+      "track": "matching",
+      "effort": "M",
+      "depends_on": ["AI-READ-ON", "CONV-THREAD"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "\"Ok va, mándamelo\", \"mejor que sean 20\", and \"¿cuánto tarda?\" need different actions, but today every message is read as a product list.",
+      "decision": "Label each message as new items, change, question, acceptance, rejection, or chat, and propose the next step. The label never changes a quote by itself. A seller confirms WON.",
+      "acceptance": [
+        "Changes are proposed on the right line with the old and new value.",
+        "An acceptance proposes marking WON and quotes the buyer's words; a person confirms.",
+        "Doubtful labels ask the seller.",
+        "No label can approve, send, discount, or export."
+      ],
+      "tests": [
+        "Labeled replies in npm run eval",
+        "Test that every state change needs a person"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Scorecard per label"
+      ],
+      "rollback": "Hide proposals and show messages as plain chat.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "AI-MEMORY",
+      "title": "Learn from corrections and repeat orders",
+      "phase": "W3",
+      "track": "matching",
+      "effort": "M",
+      "depends_on": ["AI-READ-ON", "FND-ROWS"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "When a seller corrects a product, the app stores both versions but learns nothing. \"Lo mismo de la vez pasada\" becomes a red line.",
+      "decision": "Remember corrections first for that customer. Offer them for the whole company only after a supervisor accepts. Memory suggests; it never skips a gate or a mount check. Repeat orders copy products and quantities from a past quote and price them again today.",
+      "acceptance": [
+        "After a correction, the same customer's same phrase proposes that product and says why.",
+        "A company-wide phrase needs supervisor approval and can be removed.",
+        "\"Lo mismo de la vez pasada\" shows the past quote for confirmation, with current prices and stock.",
+        "Memory never crosses distributors and never allows an unsafe mount."
+      ],
+      "tests": [
+        "Correct-then-repeat test",
+        "Mount-safety test on a wrong remembered correction",
+        "npm run test:db tenant-isolation test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Share of lines solved by memory on the demo tenant"
+      ],
+      "rollback": "Turn off suggestions; keep the stored corrections.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "AI-ASK",
+      "title": "Write the question or follow-up for the seller",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["AI-INTENT", "CONV-UI"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "When data is missing, the seller writes the question. When a quote goes quiet, the seller writes the reminder. This is typing, not selling.",
+      "decision": "Draft one short Spanish message that groups every open doubt, and a follow-up when Seguimiento says one is due. The seller edits and sends. Prices, dates, and delivery times are inserted from stored data, never written by the model.",
+      "acceptance": [
+        "All doubts of a quote fit in one message in counter language.",
+        "The buyer's answer resolves the matching doubts as proposals.",
+        "Follow-ups name the quote and its real validity date.",
+        "Nothing is sent without the seller's action."
+      ],
+      "tests": [
+        "Draft tests that reject any amount or date not in stored data",
+        "Reply-to-doubt test"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Sample drafts reviewed by a counter seller"
+      ],
+      "rollback": "Hide drafts and keep the plain list of doubts.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "WA-06",
+      "title": "Approve and send on the same chat",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["CONV-UI"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "There is no outbound WhatsApp. Buyer text uses ERP descriptions and shows no unit prices.",
+      "decision": "One button approves and sends the text and PDF through the official Cloud API. APPROVED and SENT stay separate events, and SENT needs Meta's message id. Outside Meta's 24-hour window, use an approved template or say that the seller must write from their phone. Only Meta test recipients until WHATSAPP-CLOUD is confirmed.",
+      "acceptance": [
+        "One tap sends the text and PDF to the buyer's chat and records the message id.",
+        "If sending fails, the quote stays approved and the seller can retry without a duplicate.",
+        "Delivered, read, and failed states are visible.",
+        "The text uses counter descriptions, quantity, unit price, and total formatted from packages/pricing.",
+        "The server refuses any non-test recipient while the gate is pending."
+      ],
+      "tests": [
+        "Send, timeout, retry, and duplicate tests against a stub",
+        "Closed-window test",
+        "Test that a non-test recipient is refused"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Message id from a send to a Meta test recipient"
+      ],
+      "rollback": "Turn off sending and return to UX-SEND.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "WA-07",
+      "title": "Discount approval on the supervisor's WhatsApp",
+      "phase": "W3",
+      "track": "web",
+      "effort": "M",
+      "depends_on": ["FND-LOGIN", "WA-06"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "A discount that needs approval requires a supervisor to type a shared PIN in the seller's session. The sale waits for that person.",
+      "decision": "Send the supervisor the buyer, discount, resulting margin, and Approve and Reject buttons. The answer counts only from that supervisor's verified number, once, before it expires, and for that exact quote version. The web approval stays as a fallback. Remove the shared PIN after this works.",
+      "acceptance": [
+        "Approval names the person, time, quote version, and amounts in the audit.",
+        "A forwarded, repeated, expired, or wrong-number answer changes nothing.",
+        "Any change to the quote cancels the pending request.",
+        "packages/pricing decides whether approval is needed and computes the margin."
+      ],
+      "tests": [
+        "Wrong-number, repeated, expired, and changed-quote tests",
+        "Role test on the web fallback"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate",
+        "Security review notes on the PR"
+      ],
+      "rollback": "Turn off WhatsApp approvals and use the web approval.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
+      "id": "W3-SIGNOFF",
+      "title": "Messy WhatsApp list to sent quote in under three minutes",
+      "phase": "W3",
+      "track": "web",
+      "effort": "S",
+      "depends_on": ["W2-SIGNOFF", "CONV-INBOX", "BUYER-ALT", "NOT-CARRIED", "AI-ASK", "AI-MEMORY", "WA-07"],
+      "gates": [],
+      "status": "todo",
+      "pr_url": "",
+      "context": "The 2026-12-23 reviews share one outcome: the seller handles exceptions, not data entry.",
+      "decision": "Time counter sellers on Meta's test number with messages they have not seen. This does not authorize live buyers; WHATSAPP-CLOUD stays pending.",
+      "acceptance": [
+        "At least 20 unseen messages, in text, voice, and photo, go from arrival to sent quote; the median is under three minutes.",
+        "Zero wrong products or quantities reach a sent quote without a warning.",
+        "Zero unsafe mount swaps.",
+        "Seller taps, typing, and corrections per quote are recorded."
+      ],
+      "tests": [
+        "Timed walkthrough on the production build",
+        "npm run test:e2e"
+      ],
+      "evidence_required": [
+        "Timed results per message, including failures",
+        "Seller notes"
+      ],
+      "rollback": "Reopen the task that caused the delay; do not start P1-WA.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
       "id": "P1-TENANT",
       "title": "Provision the first live distributor tenant",
       "phase": "P1",
       "track": "schema",
       "effort": "M",
-      "depends_on": ["W2-SIGNOFF"],
+      "depends_on": ["W2-SIGNOFF", "FND-ROWS", "FND-LOGIN", "FND-ERRORS"],
       "gates": ["PILOT-DISTRIBUTOR"],
       "status": "todo",
       "pr_url": "",
@@ -1224,20 +2066,21 @@
     },
     {
       "id": "P1-CATALOG",
-      "title": "Import the real Microsip, CONTPAQi, or Aspel SAE catalog",
+      "title": "Import the pilot distributor's real catalog from an Excel or CSV export",
       "phase": "P1",
       "track": "connectors",
       "effort": "L",
-      "depends_on": ["P1-TENANT"],
+      "depends_on": ["P1-TENANT", "OPS-REFRESH", "FX-DAILY", "PACK-UNITS"],
       "gates": ["PILOT-DISTRIBUTOR"],
       "status": "todo",
       "pr_url": "",
       "context": "Pilot quoting is only meaningful on the distributor's real SKUs, prices, and stock. Sandbox 2,500-SKU fixtures are not a substitute.",
-      "decision": "Use /catalog/import or the Windows sync agent for a one-hop ingest. SKU codes with leading zeros stay strings. price_updated_at comes from the ERP observation, never from synced_at.",
+      "decision": "Use /catalog/import with an Excel or CSV export, which does not depend on which ERP the pilot runs. Do not install the Windows sync agent; ERP sync is deferred to P1-SYNC. SKU codes with leading zeros stay strings. price_updated_at comes from the ERP observation, never from synced_at.",
       "acceptance": [
-        "Pilot catalog loads through Microsip, CONTPAQi, or Aspel SAE mapping.",
+        "Pilot catalog loads from the distributor's own export through column mapping.",
         "Leading-zero SKU codes survive round-trip as strings.",
-        "Unsafe mount/series pairs remain unswappable after enrichment."
+        "Unsafe mount/series pairs remain unswappable after enrichment.",
+        "The ERP name and version are recorded in the PILOT-ERP gate."
       ],
       "tests": [
         "Catalog import regression with leading-zero SKUs",
@@ -1256,7 +2099,7 @@
       "phase": "P1",
       "track": "matching",
       "effort": "L",
-      "depends_on": ["P1-CATALOG"],
+      "depends_on": ["P1-CATALOG", "AI-READ-ON"],
       "gates": ["PILOT-DISTRIBUTOR"],
       "status": "todo",
       "pr_url": "",
@@ -1265,7 +2108,8 @@
       "acceptance": [
         "At least 50 real contractor RFQs are shadow-quoted on the pilot catalog.",
         "Unsafe mount swaps remain 0%.",
-        "Money totals match packages/pricing; LLMs do not compute IVA, FX, or discounts."
+        "Money totals match packages/pricing; LLMs do not compute IVA, FX, or discounts.",
+        "Seller minutes and manual corrections per quote are recorded, so time saved is measured."
       ],
       "tests": [
         "Shadow-quote scorecard: recall, Top-1, UoM, unsafe mounts, pricing arithmetic",
@@ -1286,7 +2130,7 @@
       "track": "connectors",
       "effort": "M",
       "depends_on": ["P1-SHADOW"],
-      "gates": ["PILOT-DISTRIBUTOR", "ERP-HOMOLOGATION"],
+      "gates": ["PILOT-DISTRIBUTOR", "PILOT-ERP", "ERP-HOMOLOGATION"],
       "status": "todo",
       "pr_url": "",
       "context": "Sandbox Pedido templates are not proof that the distributor's live ERP will import the file.",
@@ -1309,17 +2153,48 @@
       "blocked_reason": ""
     },
     {
+      "id": "P1-NUMBER",
+      "title": "Connect the distributor's own WhatsApp number",
+      "phase": "P1",
+      "track": "connectors",
+      "effort": "M",
+      "depends_on": ["P1-TENANT"],
+      "gates": ["PILOT-DISTRIBUTOR", "WHATSAPP-CLOUD"],
+      "status": "todo",
+      "pr_url": "",
+      "context": "Sellers already work in the WhatsApp Business app, and buyers already have that number. Meta's coexistence keeps the app and the Cloud API on one number: messages sent from the app reach VoltQuote as echoes. Meta's page does not state whether it is available in Mexico, and groups are not included.",
+      "decision": "Confirm availability with Meta for the pilot's number before committing. Use Embedded Signup v4; v2 and v3 were deprecated on 2026-10-15. Do not import past chats until the distributor agrees and Legal has reviewed it.",
+      "acceptance": [
+        "Meta's answer on availability for the pilot's number is recorded.",
+        "The seller keeps using the app, and those replies appear in the VoltQuote conversation.",
+        "Disconnecting the number leaves the app working.",
+        "Past chats are not imported without the recorded agreement."
+      ],
+      "tests": [
+        "Echo-message fixtures",
+        "Connect and disconnect rehearsal on a non-buyer number"
+      ],
+      "evidence_required": [
+        "WHATSAPP-CLOUD gate record",
+        "Meta's answer on availability",
+        "Rehearsal notes"
+      ],
+      "rollback": "Disconnect the number from the Cloud API and use UX-SEND.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
       "id": "P1-WA",
       "title": "Buyer-facing WhatsApp Cloud API live channel",
       "phase": "P1",
       "track": "web",
       "effort": "L",
-      "depends_on": ["P1-SHADOW"],
+      "depends_on": ["P1-SHADOW", "P1-NUMBER", "W3-SIGNOFF"],
       "gates": ["PILOT-DISTRIBUTOR", "WHATSAPP-CLOUD"],
       "status": "todo",
       "pr_url": "",
-      "context": "MVP WhatsApp is copy-ready text only. Live buyer send requires the official Meta Cloud API and a confirmed channel gate.",
-      "decision": "Use the official Meta WhatsApp Business Cloud API only. No personal-WhatsApp QR scrapers. Do not send live buyer messages until WHATSAPP-CLOUD is confirmed.",
+      "context": "Until this task, sellers send from their own WhatsApp. Live buyer send requires the official Meta Cloud API and a confirmed channel gate.",
+      "decision": "Turn on the loop proven in W3 for the pilot's own number. Use the official Meta WhatsApp Business Cloud API only. No personal-WhatsApp QR scrapers. Do not send live buyer messages until WHATSAPP-CLOUD is confirmed.",
       "acceptance": [
         "Inbound RFQ and outbound quote summary travel through the Cloud API webhook.",
         "Quote totals in the message are formatted from packages/pricing results.",
@@ -1364,6 +2239,36 @@
       "rollback": "Leave PILOT-CONTINUITY pending and keep P2 tasks gated.",
       "evidence": [],
       "blocked_reason": ""
+    },
+    {
+      "id": "P1-SYNC",
+      "title": "Automatic read-only sync with the pilot's ERP",
+      "phase": "P1",
+      "track": "connectors",
+      "effort": "L",
+      "depends_on": ["P1-CATALOG"],
+      "gates": ["PILOT-DISTRIBUTOR", "PILOT-ERP"],
+      "status": "blocked",
+      "pr_url": "",
+      "context": "The pilot's ERP is unknown. The Windows agent is a scaffold: its ERP views are unverified, and the web app has no route to receive its data.",
+      "decision": "Do not build yet. OPS-REFRESH covers prices and stock from an export. When the ERP is known, compare sync with that export and build one connector only. Not required to close the pilot.",
+      "acceptance": [
+        "The PILOT-ERP record names the ERP and version before work starts.",
+        "One read-only connector keeps prices, stock, and customers current.",
+        "price_updated_at is never overwritten by synced_at.",
+        "Nothing is written to the ERP."
+      ],
+      "tests": [
+        "Read-only test against a copy of the pilot's ERP",
+        "Go tests and Windows build if the agent is used"
+      ],
+      "evidence_required": [
+        "PILOT-ERP gate record",
+        "Read-only sync log"
+      ],
+      "rollback": "Stop the connector and return to OPS-REFRESH.",
+      "evidence": [],
+      "blocked_reason": "Deferred by the product owner on 2026-12-23 until the pilot distributor's ERP is known."
     },
     {
       "id": "P2-COTEJO",
