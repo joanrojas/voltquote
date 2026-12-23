@@ -419,9 +419,18 @@ export async function extractWhatsAppBom(
     if (!caption && !extracted) {
       throw new ApiError(400, "VALIDATION_ERROR", "La imagen no produjo partidas");
     }
-    if (!caption) return { pasted_text: extracted, files: [] };
     const mime = message.mime ?? media.mime;
-    return { pasted_text: caption, files: [{ name: "foto de WhatsApp", mime, buffer: media.buffer, text: extracted }] };
+    // Keep the original photo bytes. Put extracted text on the file so the BOM is not duplicated.
+    if (!caption) {
+      return {
+        pasted_text: "",
+        files: [{ name: "foto-whatsapp.jpg", mime, buffer: media.buffer, text: extracted }],
+      };
+    }
+    return {
+      pasted_text: caption,
+      files: [{ name: "foto de WhatsApp", mime, buffer: media.buffer, text: extracted }],
+    };
   }
 
   const filename = message.filename ?? media.filename ?? "documento.bin";

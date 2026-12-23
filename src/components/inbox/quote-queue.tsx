@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ExamplePicker, type DemoExample } from "@/components/demo/example-picker";
 import { FollowUpList } from "@/components/inbox/follow-up-list";
 import { IntakePanel, type IntakeCreatePayload } from "@/components/inbox/intake-panel";
@@ -14,6 +14,12 @@ import { StatusBadge, quoteStatusTone } from "@/components/ui/status-badge";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { inboxItemHasExceptions } from "@/lib/exception-review";
 import { formatElapsed } from "@/lib/follow-up";
+import {
+  INBOX_POLL_MS,
+  arrivalNotice,
+  inboxRefreshError,
+  newInboxArrivals,
+} from "@/lib/inbox-live";
 import { copperTtlLabel } from "@/lib/money";
 import { requestTitle } from "@/lib/plain-copy";
 import type { CustomerView, RfqListItem, RfqWorkspaceResponse } from "@/lib/types";
@@ -97,10 +103,15 @@ export function prioritizeInbox(items: RfqListItem[], now = Date.now()): RfqList
 export function QuoteQueue({ demoMode }: { demoMode: boolean }) {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
+  const [arrivalToast, setArrivalToast] = useState<{ tone: "notice" | "error"; text: string } | null>(null);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const [tabVisible, setTabVisible] = useState(true);
   const [statusFilter, setStatusFilter] = useState("");
   const [inboxView, setInboxView] = useState<"exceptions" | "all" | "follow-up">("exceptions");
   const [buyerFilter, setBuyerFilter] = useState("");
   const [obraQuery, setObraQuery] = useState("");
+  const knownIds = useRef<Set<string> | null>(null);
+  const toastedRefreshError = useRef<string | null>(null);
 
   const customers = useQuery({
     queryKey: ["customers"],
@@ -119,6 +130,9 @@ export function QuoteQueue({ demoMode }: { demoMode: boolean }) {
   const inbox = useQuery({
     queryKey: ["rfqs", statusFilter, buyerFilter, obraQuery],
     queryFn: () => api<{ items: RfqListItem[] }>(inboxParams),
+    refetchInterval: tabVisible ? INBOX_POLL_MS : false,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const goldens = useQuery({
     queryKey: ["golden"],
@@ -181,6 +195,42 @@ export function QuoteQueue({ demoMode }: { demoMode: boolean }) {
     },
   });
 
+  useEffect(() => {
+    const syncVisibility = () => setTabVisible(document.visibilityState === "visible");
+    syncVisibility();
+    document.addEventListener("visibilitychange", syncVisibility);
+    return () => document.removeEventListener("visibilitychange", syncVisibility);
+  }, []);
+
+  useEffect(() => {
+    if (!tabVisible) return;
+    void inbox.refetch();
+  }, [tabVisible]);
+
+  useEffect(() => {
+    knownIds.current = null;
+  }, [inboxParams]);
+
+  useEffect(() => {
+    if (!inbox.data) return;
+    const arrivals = newInboxArrivals(knownIds.current, inbox.data.items);
+    knownIds.current = new Set(inbox.data.items.map((item) => item.rfq.id));
+    const noticeText = arrivalNotice(arrivals);
+    if (noticeText) setArrivalToast({ tone: "notice", text: noticeText });
+    setRefreshError(null);
+    toastedRefreshError.current = null;
+  }, [inbox.data, inbox.dataUpdatedAt]);
+
+  useEffect(() => {
+    if (!inbox.error) return;
+    const message = inboxRefreshError(inbox.error);
+    setRefreshError(message);
+    if (toastedRefreshError.current !== message) {
+      toastedRefreshError.current = message;
+      setArrivalToast({ tone: "error", text: message });
+    }
+  }, [inbox.error, inbox.errorUpdatedAt]);
+
   const items = inbox.data?.items ?? [];
   const visibleItems = useMemo(() => {
     const filtered =
@@ -221,7 +271,11 @@ export function QuoteQueue({ demoMode }: { demoMode: boolean }) {
         onNotice={setNotice}
       />
 
-      <section className="min-w-0 rounded-xl border border-slate-200 bg-white shadow-panel" data-testid="quote-queue">
+      <section
+        className="min-w-0 rounded-xl border border-slate-200 bg-white shadow-panel"
+        data-testid="quote-queue"
+        data-live-poll-ms={INBOX_POLL_MS}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div>
             <h2 className="text-lg font-semibold">Bandeja de solicitudes</h2>
@@ -293,9 +347,14 @@ export function QuoteQueue({ demoMode }: { demoMode: boolean }) {
             onChange={(e) => setObraQuery(e.target.value)}
           />
         </div>
-        {inbox.error ? (
-          <div className="px-4 py-3">
-            <AlertBanner>{(inbox.error as Error).message}</AlertBanner>
+        {arrivalToast ? (
+          <div className="px-4 py-3" data-testid="inbox-arrival-toast">
+            <AlertBanner tone={arrivalToast.tone === "error" ? "error" : "notice"}>{arrivalToast.text}</AlertBanner>
+          </div>
+        ) : null}
+        {refreshError || inbox.error ? (
+          <div className="px-4 py-3" data-testid="inbox-refresh-error">
+            <AlertBanner>{refreshError || inboxRefreshError(inbox.error)}</AlertBanner>
           </div>
         ) : null}
         {inboxView === "follow-up" ? <FollowUpList customerId={buyerFilter} project={obraQuery.trim()} /> : null}

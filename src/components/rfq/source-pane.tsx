@@ -8,14 +8,34 @@ export function SourcePane({
   preview,
   active,
   onSelectLine,
+  originalMedia,
 }: {
   rfqId: string;
   preview: RfqWorkspaceResponse["source_preview"];
   active: WorkspaceQuoteLine | null;
   onSelectLine: (lineNumber: number) => void;
+  originalMedia?: { name: string; mime: string } | null;
 }) {
   if (preview.kind === "DOCUMENT") {
     return <DocumentSourcePane rfqId={rfqId} preview={preview} active={active} onSelectLine={onSelectLine} />;
+  }
+  if (originalMedia) {
+    return (
+      <div className="grid gap-3">
+        <DocumentSourcePane
+          rfqId={rfqId}
+          preview={{
+            ...preview,
+            kind: "DOCUMENT",
+            mime: originalMedia.mime,
+            file_name: originalMedia.name,
+          }}
+          active={active}
+          onSelectLine={onSelectLine}
+        />
+        <SourcePane rfqId={rfqId} preview={preview} active={active} onSelectLine={onSelectLine} />
+      </div>
+    );
   }
   if (preview.kind === "MULTI") {
     return (
