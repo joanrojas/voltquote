@@ -548,6 +548,7 @@ function priceRfqLine(args: {
     reading_note: preserve.reading_note ?? null,
     reading_confirmed_by_user_id: preserve.reading_confirmed_by_user_id ?? null,
     review_confirmation: preserve.review_confirmation ?? null,
+    delivery_time: preserve.delivery_time ?? null,
     approval_snapshot: preserve.approval_snapshot ?? null,
   };
   if (priced.uom_error && !pricedLine.flags.includes("UOM_ERROR")) {
@@ -1626,6 +1627,35 @@ export async function patchQuoteLine(
     updated.requested_uom !== current.requested_uom
   ) {
     updated.review_confirmation = null;
+    updated.delivery_time =
+      skuChanged || !updated.delivery_time ? null : { ...updated.delivery_time, confirmation: null };
+  }
+
+  if (body.delivery_time !== undefined && (body.delivery_time || updated.delivery_time)) {
+    if (body.delivery_time && !updated.matched_sku_id) {
+      throw new ApiError(422, "VALIDATION_ERROR", "Elige un SKU antes de indicar el tiempo de entrega");
+    }
+    updated.delivery_time = body.delivery_time
+      ? {
+          text: body.delivery_time,
+          confirmation: {
+            user_id: tenant.user.id,
+            confirmed_at: new Date().toISOString(),
+            sku_code: updated.matched_sku_id!,
+            quantity: updated.requested_qty,
+            uom: updated.requested_uom,
+            zero_stock: updated.flags.includes("ZERO_STOCK"),
+          },
+        }
+      : null;
+    audit(tenant, body.delivery_time ? "SET_DELIVERY_TIME" : "CLEAR_DELIVERY_TIME", updated.id, {
+      before: before.delivery_time?.text ?? null,
+      after: body.delivery_time,
+      matched_sku_id: updated.matched_sku_id,
+      requested_qty: updated.requested_qty,
+      requested_uom: updated.requested_uom,
+      qty_available_total: updated.qty_available_total,
+    });
   }
 
   if (body.confirm_uom) {

@@ -110,6 +110,18 @@ export interface WorkspaceQuoteLine extends Omit<QuoteLine, "candidate_alternati
     uom: string;
     flags: QuoteLineFlag[];
   } | null;
+  /** Written by the rep, never derived. A null confirmation must be confirmed again. */
+  delivery_time?: {
+    text: string;
+    confirmation: {
+      user_id: string;
+      confirmed_at: string;
+      sku_code: string;
+      quantity: number;
+      uom: string;
+      zero_stock: boolean;
+    } | null;
+  } | null;
   approval_snapshot?: {
     sku_code: string | null;
     quantity: number;
@@ -125,6 +137,7 @@ export interface ApprovalGateResult {
     | "UNACKNOWLEDGED_UOM"
     | "UNCONFIRMED_READING"
     | "UNCONFIRMED_LINE_REVIEW"
+    | "UNCONFIRMED_DELIVERY_TIME"
     | "CREDIT_HOLD"
     | "UNCONFIRMED_EQUIVALENT"
     | "EXPIRED_COPPER_TTL"
@@ -289,6 +302,8 @@ export interface PatchQuoteLineRequest {
   confirm_uom?: boolean;
   confirm_reading?: boolean;
   confirm_review?: boolean;
+  /** Text sets or reconfirms it for the current SKU, quantity and unit; null removes it. */
+  delivery_time?: string | null;
   confirm_equivalent_nom_disclaimer?: boolean;
   confirm_stale_copper?: boolean;
   copper_confirm_note?: string;

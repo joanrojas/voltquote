@@ -1,5 +1,11 @@
 import { trafficLightFor } from "@voltquote/pricing";
 import type { MatchType, QuoteLineFlag, TrafficLight } from "@voltquote/schema";
+import {
+  confirmedDeliveryTime,
+  deliveryTimeCoversZeroStock,
+  hasMountConflict,
+  needsDeliveryReconfirm,
+} from "./delivery-time";
 import type { WorkspaceQuoteLine } from "./types";
 
 export function isDiscardedLine(line: Pick<WorkspaceQuoteLine, "status_override">): boolean {
@@ -46,7 +52,7 @@ const FLAG_REASONS: Record<QuoteLineFlag, { reason: string; action: string }> = 
   },
   ZERO_STOCK: {
     reason: "No hay existencia en ninguna sucursal.",
-    action: "Elige otro SKU o márcala Por Cotizar.",
+    action: "Escribe el tiempo de entrega para cotizarla con precio, elige otro SKU o márcala Por Cotizar.",
   },
   EQUIVALENT_SUGGESTED: {
     reason: "Se propone una marca o serie distinta a la solicitada.",
@@ -125,6 +131,25 @@ export function lineAttentionReasons(line: WorkspaceQuoteLine): LineAttentionRea
       action: "Compárala con el original y confirma la lectura.",
     });
   }
+  if (needsDeliveryReconfirm(line)) {
+    reasons.push({
+      code: "DELIVERY_TIME_RECONFIRM",
+      reason: "El tiempo de entrega se indicó para otra cantidad, unidad o existencia.",
+      action: "Reconfírmalo, cámbialo o quítalo.",
+    });
+  } else if (deliveryTimeCoversZeroStock(line)) {
+    reasons.push({
+      code: "ZERO_STOCK_WITH_DELIVERY",
+      reason: "Sin existencia: se cotiza con el tiempo de entrega indicado.",
+      action: "No bloquea la aprobación.",
+    });
+  } else if (flags.has("ZERO_STOCK") && confirmedDeliveryTime(line) && hasMountConflict(line)) {
+    reasons.push({
+      code: "MOUNT_CONFLICT",
+      reason: "El tiempo de entrega no resuelve la incompatibilidad de montaje.",
+      action: "Elige otro SKU o márcala Por Cotizar.",
+    });
+  }
   return reasons;
 }
 
@@ -142,6 +167,7 @@ export function resolvedFlags(line: WorkspaceQuoteLine): QuoteLineFlag[] {
     if ((flag === "UOM_CONVERTED" || flag === "UOM_ROUNDING") && line.uom_confirmed_by_user_id) {
       return false;
     }
+    if (flag === "ZERO_STOCK" && deliveryTimeCoversZeroStock(line)) return false;
     if (flag === "STALE_COPPER" && line.copper_price_confirmed_at) return false;
     if (flag === "BELOW_MARGIN_FLOOR" && line.margin_approved_by_user_id) return false;
     if (flag === "EQUIVALENT_SUGGESTED" && line.equivalent_confirmed_by_user_id) return false;
@@ -180,7 +206,9 @@ export function effectiveTrafficLight(line: WorkspaceQuoteLine): TrafficLight {
   const uomError = lineUomError(line);
   if (uomError) return "RED";
   const light = trafficLightFor(resolvedFlags(line), trafficMatchType(line), uomError);
-  return light === "GREEN" && needsReadingReview(line) ? "YELLOW" : light;
+  const needsAttention =
+    needsReadingReview(line) || needsDeliveryReconfirm(line) || line.flags.includes("ZERO_STOCK");
+  return light === "GREEN" && needsAttention ? "YELLOW" : light;
 }
 
 export function applyEffectiveTrafficLight(line: WorkspaceQuoteLine): WorkspaceQuoteLine {
