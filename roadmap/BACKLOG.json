@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-23T12:59:09Z"
+    "updated_at": "2026-12-23T16:40:00Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -641,8 +641,8 @@
       "effort": "S",
       "depends_on": ["IN-01"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "https://github.com/joanrojas/voltquote/pull/66",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/40",
       "context": "The $0 demo can use Meta's official WhatsApp Business Cloud API test phone number. Live pilot send remains gated on WHATSAPP-CLOUD. Personal-WhatsApp QR scrapers stay forbidden.",
       "decision": "Configure the official Meta Cloud API sandbox with the $0 test phone number, VERIFY_TOKEN, and APP_SECRET. Use the official WhatsApp Business Cloud API only. Completing this sandbox task does not confirm WHATSAPP-CLOUD or authorize buyer-facing send.",
       "acceptance": [
@@ -661,7 +661,8 @@
       "rollback": "Remove sandbox webhook credentials and keep WhatsApp intake on copy-paste summaries.",
       "evidence": [
         "Official Meta WhatsApp Business Cloud API sandbox is configured with test number +1 (555) 634-7164. Production has WHATSAPP_VERIFY_TOKEN, WHATSAPP_APP_SECRET, WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID. GET hub verification on https://voltquote-hazel.vercel.app/api/webhooks/whatsapp succeeds. Secrets omitted.",
-        "WHATSAPP-CLOUD remains pending. Sandbox setup does not authorize live buyer send."
+        "WHATSAPP-CLOUD remains pending. Sandbox setup does not authorize live buyer send.",
+        "PR #70 is a leftover open PR that only marks WA-01 done and updates the matching test. It conflicts with main and was not merged or closed on 2026-12-23."
       ],
       "blocked_reason": ""
     },
@@ -1433,7 +1434,7 @@
       ],
       "rollback": "Let the owner type the rate by hand and stop the daily load.",
       "evidence": [],
-      "blocked_reason": "Deferred by the product owner on 2026-12-23: Joan does not think a daily exchange rate is needed."
+      "blocked_reason": "Deferred by the product owner on 2026-12-23: Joan does not think a daily exchange rate is needed. The fixed 20.45 MXN per USD rate stays."
     },
     {
       "id": "PACK-UNITS",
@@ -1476,7 +1477,7 @@
       "effort": "M",
       "depends_on": ["UX-CATALOG"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/79",
       "context": "ERP sync is deferred because the pilot's ERP is unknown. An Excel or CSV export does not depend on the ERP, and the import already remembers the column mapping.",
       "decision": "Make the repeat load take one step. Accept the export by upload or as an attachment to a private address per distributor from an approved sender. Show what changed before applying unusual changes. No ERP-specific code.",
@@ -1497,7 +1498,10 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Turn off email loading and keep manual upload.",
-      "evidence": [],
+      "evidence": [
+        "PR #79 — merged to main (4406397). Repeat catalog loads reuse known columns, show new/changed/missing products, wait for confirmation on large jumps, and reject unapproved senders.",
+        "Migration 014_catalog_refresh.sql is in the repo. Production Supabase voltquote-demo still ends at 012_catalog_import as of 2026-12-23; 014 is not applied. Do not apply it from an agent."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1508,8 +1512,8 @@
       "effort": "M",
       "depends_on": ["AI-EVAL", "UX-GREEN"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/78",
       "context": "Reading uses fixed patterns and a slang dictionary, so new phrasing needs a developer. In a review test, an ordinary eight-item message produced nine red lines.",
       "decision": "A model turns text, transcripts, and photo text into product, brand options, gauge, color, poles, quantity as written, notes, and \"si no hay...\" conditions. One line may hold two products. Each value must point to words in the message; anything absent stays empty. In this task the result is only compared with the rules in the scorecard. No quote uses it yet.",
       "acceptance": [
@@ -1529,7 +1533,10 @@
         "Cost and time per message"
       ],
       "rollback": "Remove the reader; quotes are not affected.",
-      "evidence": [],
+      "evidence": [
+        "PR #78 — merged to main (bba7490). Shadow reader only; quotes still use the rules. Scorecard: services/ai-matching/READER_SCORECARD.md.",
+        "Held-back set: AI reader found 64/81 lines, 8 wrong, 9 missed, 1 false line, 0 wrong greens. Cost $0.0093 per message; time 2.5 s mean, 2.4 s median, 4.1 s p95."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1636,7 +1643,7 @@
       "effort": "L",
       "depends_on": ["FND-ROWS-COPY"],
       "gates": [],
-      "status": "todo",
+      "status": "blocked",
       "pr_url": "",
       "context": "FND-ROWS-COPY fills and checks the tables, but the app still rewrites one record per distributor on every save.",
       "decision": "Switch reads and writes to the new tables. Follow the Postgres BFF invariant: one transaction, and memory changes only after commit. Keep workspace_snapshot for one release.",
@@ -1657,7 +1664,7 @@
       ],
       "rollback": "Switch reads back to workspace_snapshot and replay the quotes saved since the switch.",
       "evidence": [],
-      "blocked_reason": ""
+      "blocked_reason": "Held until migration 013_workspace_rows.sql is applied to production Supabase. As of 2026-12-23, voltquote-demo has migrations through 012_catalog_import; 013 and 014 are not applied. The app still reads and writes workspace_snapshot. Do not apply migrations to production from an agent."
     },
     {
       "id": "FND-USERS",
