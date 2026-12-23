@@ -1,5 +1,5 @@
 import { renderApprovedQuotePdf } from "@/lib/pdf/render-quote-pdf";
-import { requireIdempotencyKey, withTenant } from "@/lib/http";
+import { readExpectedRevision, requireIdempotencyKey, withTenant } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -9,7 +9,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   return withTenant(request, async (tenant) => {
     const { id } = await context.params;
     const idempotency = requireIdempotencyKey(request);
-    const pdf = await renderApprovedQuotePdf(tenant, id, idempotency);
+    const pdf = await renderApprovedQuotePdf(tenant, id, idempotency, await readExpectedRevision(request));
     return new Response(new Uint8Array(pdf.buffer), {
       status: 200,
       headers: {

@@ -6,6 +6,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { api, newIdempotencyKey } from "@/lib/api-client";
+import { quoteLabel } from "@/lib/quote-revision-view";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 
 export function pricedOrderLineCount(workspace: RfqWorkspaceResponse): number {
@@ -45,6 +46,7 @@ export function ConfirmOrderAction({
       await api(`/api/rfqs/${rfqId}/won`, {
         method: "POST",
         headers: { "Idempotency-Key": newIdempotencyKey() },
+        body: JSON.stringify({ expected_revision: workspace.revision }),
       });
       setOpen(false);
       await onChanged();
@@ -85,7 +87,7 @@ export function ConfirmOrderAction({
           <dt>Comprador</dt>
           <dd>{workspace.customer?.legal_name ?? "Sin identificar"}</dd>
           <dt>Folio</dt>
-          <dd>{workspace.quote.folio}</dd>
+          <dd>{quoteLabel(workspace.quote.folio, workspace.revision)}</dd>
           <dt>Partidas incluidas</dt>
           <dd>{pricedOrderLineCount(workspace)}</dd>
           <dt>Total</dt>
