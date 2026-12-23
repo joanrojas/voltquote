@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { normalizeUom } from "@voltquote/pricing";
 import type { RfqSourceRef } from "@voltquote/schema";
 import { parseMexicanElectricalQuery } from "./slang.js";
-import { isChatFiller } from "./chat.js";
+import { isChatFiller, isQuoteNote } from "./chat.js";
 import { normalizeMpn, stripAccents } from "./normalize.js";
 import { productNoun } from "./products.js";
 import { normalizeFractionQuantities, normalizeGroupedNumbers } from "./quantity.js";
@@ -14,7 +14,13 @@ import {
   stripPriceAnnotations,
 } from "./preprocess.js";
 
-export { isChatFiller } from "./chat.js";
+export { isChatFiller, isQuoteNote } from "./chat.js";
+
+export interface WhatsAppIntake {
+  lines: ExtractedLine[];
+  /** Urgency, delivery chat, and "si no hay..." sentences kept off the BOM. */
+  notes: string[];
+}
 
 export interface ExtractedLine {
   line_number: number;
@@ -60,7 +66,13 @@ interface ColumnMap {
 }
 
 export function extractWhatsAppLines(message: string): ExtractedLine[] {
-  return extractPreparedLines(message, (raw) => splitRfqProse(raw));
+  return extractWhatsAppIntake(message).lines;
+}
+
+export function extractWhatsAppIntake(message: string): WhatsAppIntake {
+  const notes: string[] = [];
+  const lines = extractPreparedLines(message, (raw) => splitRfqProse(raw, notes), notes);
+  return { lines, notes: [...new Set(notes.map((note) => note.trim()).filter(Boolean))] };
 }
 
 export function extractVoiceTranscriptLines(message: string): ExtractedLine[] {
@@ -72,7 +84,11 @@ export function extractHandwrittenPhotoLines(message: string): ExtractedLine[] {
   return linesFromChunks(splitHandwrittenTranscript(message));
 }
 
-function extractPreparedLines(message: string, splitLine: (raw: string) => string[]): ExtractedLine[] {
+function extractPreparedLines(
+  message: string,
+  splitLine: (raw: string) => string[],
+  notes: string[] = [],
+): ExtractedLine[] {
   const lines: ExtractedLine[] = [];
   const rawLines = message.split(/\r?\n/);
   let n = 0;
@@ -80,22 +96,44 @@ function extractPreparedLines(message: string, splitLine: (raw: string) => strin
     const chunks = splitLine(raw);
     for (const chunk of chunks) {
       const text = stripPriceAnnotations(chunk).trim().replace(/[.;:]+$/g, "").trim();
-      if (!text || isChatFiller(text) || looksLikeHeaderOrFooter(text)) continue;
-      n += 1;
-      const parsed = parseMexicanElectricalQuery(text);
-      lines.push({
-        line_number: n,
-        raw_text: text,
-        source_ref: { message_line: idx + 1 },
-        parsed_qty: parsed.qty,
-        parsed_uom: parsed.uom,
-        parsed_brand: parsed.brand,
-        parsed_mpn: explicitMpn(text, parsed.mpn_guess),
-        parsed_sku: null,
-      });
+      if (!text || looksLikeHeaderOrFooter(text)) continue;
+      if (isChatFiller(text) || isQuoteNote(text)) {
+        notes.push(text);
+        continue;
+      }
+      for (const item of expandCouplingCompanion(text)) {
+        n += 1;
+        const parsed = parseMexicanElectricalQuery(item);
+        lines.push({
+          line_number: n,
+          raw_text: item,
+          source_ref: { message_line: idx + 1 },
+          parsed_qty: parsed.qty,
+          parsed_uom: parsed.uom,
+          parsed_brand: parsed.brand,
+          parsed_mpn: explicitMpn(item, parsed.mpn_guess),
+          parsed_sku: null,
+        });
+      }
     }
   });
   return lines;
+}
+
+/** "tubos ... con coples" keeps the pipe and adds a coupling line with no assumed quantity. */
+export function expandCouplingCompanion(text: string): string[] {
+  const folded = text.normalize("NFD").replace(/\p{M}/gu, "");
+  if (!/\bcon\s+coples?\b/i.test(folded)) return [text];
+  if (!/\b(?:tubos?|conduit)\b/i.test(folded)) return [text];
+  const pipe = text.replace(/\s*\bcon\s+coples?\b/gi, "").replace(/\s+/g, " ").trim();
+  const size = parseMexicanElectricalQuery(pipe).specs.conduit_inches;
+  const wall = /\b(?:pared\s+delgada|p\s*\/\s*delgada|pdg)\b/i.test(folded)
+    ? " pared delgada"
+    : /\b(?:pared\s+gruesa|p\s*\/\s*gruesa|pgg)\b/i.test(folded)
+      ? " pared gruesa"
+      : "";
+  const coupling = size ? `coples${wall} ${size}` : `coples${wall}`.trim();
+  return [pipe, coupling];
 }
 
 function linesFromChunks(chunks: string[]): ExtractedLine[] {
@@ -142,14 +180,29 @@ const SPEC_OR_COLOR =
 const COUNT_WORDS =
   /\d+(?:[.,/]\d+)?|\b(?:pzas?|pzs?|pz|piezas?|rollos?|rllo?s?|carretes?|metros?|mts?|m|tramos?|cajas?|paquetes?|de|del|son|y)\b/gi;
 
-export function splitRfqProse(raw: string): string[] {
+export function splitRfqProse(raw: string, notes: string[] = []): string[] {
   let text = raw.trim();
-  if (!text || isChatFiller(text)) return [];
+  if (!text) return [];
+  if (isChatFiller(text) || isQuoteNote(text)) {
+    notes.push(stripPriceAnnotations(text).trim());
+    return [];
+  }
   text = stripGreetingAndClosing(text);
-  if (!text || isChatFiller(text)) return [];
+  if (!text) return [];
+  if (isChatFiller(text) || isQuoteNote(text)) {
+    notes.push(text);
+    return [];
+  }
   return splitItems(text)
     .map((part) => stripGreetingAndClosing(part).trim())
-    .filter((part) => part && !isChatFiller(part));
+    .filter((part) => {
+      if (!part) return false;
+      if (isChatFiller(part) || isQuoteNote(part)) {
+        notes.push(part);
+        return false;
+      }
+      return true;
+    });
 }
 
 /** Splits only where a new item starts, so "6 pastillas qo, 2 polos, 30 amp" stays one line. */
