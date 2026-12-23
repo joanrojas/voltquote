@@ -88,7 +88,7 @@ test.describe("Quote workbench redesign", () => {
     const created = await apiJson<{ rfq: { id: string } }>(request, "/api/rfqs", {
       method: "POST",
       headers: { "Idempotency-Key": `e2e-workbench-error-${Date.now()}`, "content-type": "application/json" },
-      data: { pasted_text: "3 pastillas QO 1P 20A" },
+      data: { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" },
     });
     expect(created.status).toBe(201);
 

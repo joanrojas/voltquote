@@ -20,7 +20,11 @@ const reviewGate = (gates: Array<{ code: string; blocked: boolean }>) =>
 /** Sets the matcher doubt directly so these tests do not depend on matcher wording rules. */
 async function draftWithFlag(flag: WorkspaceQuoteLine["flags"][number]) {
   const tenant = await sandboxTenant();
-  const created = await createRfq(tenant, { pasted_text: CLEAR_TEXT }, `ux-${crypto.randomUUID()}`);
+  const created = await createRfq(
+    tenant,
+    { pasted_text: CLEAR_TEXT, customer_erp_id: "CLI-0482" },
+    `ux-${crypto.randomUUID()}`,
+  );
   const stored = getStore(tenant.distributor_id).rfqs.get(created.rfq.id)!;
   stored.quote_lines[0]!.flags = [flag];
   await persistStore(tenant.distributor_id);
@@ -73,7 +77,7 @@ describe("yellow lines and credit hold on the server", () => {
 
   it("blocks more units than the stock until someone confirms or lowers the quantity", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: CLEAR_TEXT }, "ux-stock");
+    const created = await createRfq(tenant, { pasted_text: CLEAR_TEXT, customer_erp_id: "CLI-0482" }, "ux-stock");
     const line = created.quote_lines[0]!;
     expect(line.qty_available_total).toBeGreaterThan(3);
     const short = await patchQuoteLine(tenant, created.rfq.id, line.id, {
@@ -91,7 +95,7 @@ describe("yellow lines and credit hold on the server", () => {
 
   it("rejects a confirmation when the line has no doubts", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: CLEAR_TEXT }, "ux-none");
+    const created = await createRfq(tenant, { pasted_text: CLEAR_TEXT, customer_erp_id: "CLI-0482" }, "ux-none");
     await expect(
       patchQuoteLine(tenant, created.rfq.id, created.quote_lines[0]!.id, {
         expected_quote_version: created.quote.version,
@@ -146,7 +150,7 @@ describe("yellow lines and credit hold on the server", () => {
 
   it("reports the same maximum discount that the server enforces", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: CLEAR_TEXT }, "ux-discount");
+    const created = await createRfq(tenant, { pasted_text: CLEAR_TEXT, customer_erp_id: "CLI-0482" }, "ux-discount");
     const max = created.max_discount_pct!;
     const line = created.quote_lines[0]!;
     expect(max).toBeGreaterThan(line.discount_ceiling_pct);

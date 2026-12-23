@@ -12,6 +12,7 @@ import {
   type InboundChannel,
 } from "./idempotency";
 import { resolveLiveInboundEmailDistributor } from "./channel-routes";
+import type { RfqSourceFileInput } from "./rfq-sources";
 import {
   extractWhatsAppBom,
   parseWhatsAppWebhook,
@@ -37,8 +38,9 @@ async function acceptInbound(args: {
   providerMessageId: string;
   inReplyTo: string | null;
   pasted_text: string;
-  files: Array<{ name: string; mime: string; buffer: Buffer }>;
+  files: RfqSourceFileInput[];
   title: string;
+  contact: { phone?: string | null; email?: string | null };
 }): Promise<InboundAcceptResult> {
   const existing = await lookupInboundMessage(args.channel, args.distributorId, args.providerMessageId);
   if (existing) {
@@ -66,6 +68,7 @@ async function acceptInbound(args: {
         pasted_text: args.pasted_text || undefined,
         files: args.files,
         title: args.title,
+        contact: args.contact,
       },
       `${args.channel}:${args.providerMessageId}`,
       args.channel,
@@ -131,6 +134,7 @@ export async function handleInboundEmail(
     pasted_text: bom.pasted_text,
     files: bom.files,
     title: "RFQ email",
+    contact: { email: email.sender },
   });
 }
 
@@ -176,6 +180,7 @@ export async function handleInboundWhatsApp(
         pasted_text: bom.pasted_text,
         files: bom.files,
         title: "RFQ WhatsApp",
+        contact: { phone: message.from ? `+${message.from.replace(/^\+/, "")}` : null },
       }),
     );
   }

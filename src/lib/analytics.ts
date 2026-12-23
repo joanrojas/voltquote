@@ -6,7 +6,7 @@ import {
 } from "@voltquote/schema";
 import { D, marginPct, type Decimal } from "@voltquote/pricing";
 import { analyticsWindow, type AnalyticsDetail, type AnalyticsQuery } from "./analytics-schemas";
-import { resolveStoredCustomer } from "./customer-service";
+import { resolveStoredCustomer, UNASSIGNED_CUSTOMER_LABEL } from "./customer-service";
 import { ApiError } from "./errors";
 import { aggregateLostSales, countedLostSaleEvents, snapshotPesosToCentavos } from "./lost-sales";
 import { ensureSeededInbox } from "./quote-service";
@@ -375,7 +375,7 @@ export async function loadOwnerDashboard(
     if (stored.rfq.distributor_id !== tenant.distributor_id) continue;
     const buyer = resolveStoredCustomer(tenant.distributor_id, stored.rfq.customer_id);
     if (customer && buyer?.id !== customer.id) continue;
-    quotes.push({ stored, customer_name: buyer?.commercial_name ?? stored.rfq.customer_id ?? "Mostrador" });
+    quotes.push({ stored, customer_name: buyer?.commercial_name ?? stored.rfq.customer_id ?? UNASSIGNED_CUSTOMER_LABEL });
   }
   const events = store.lostSaleEvents.filter(
     (event) =>

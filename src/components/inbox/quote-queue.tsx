@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ExamplePicker, type DemoExample } from "@/components/demo/example-picker";
+import { FollowUpList } from "@/components/inbox/follow-up-list";
 import { IntakePanel, type IntakeCreatePayload } from "@/components/inbox/intake-panel";
 import { ActionButton } from "@/components/ui/action-button";
 import { AlertBanner, EmptyState } from "@/components/ui/feedback";
@@ -47,6 +48,9 @@ const STATUS_LABEL: Record<string, string> = {
   LOST: "Perdida",
 };
 
+/** The demo examples are priced for this seeded buyer. */
+const EXAMPLE_CUSTOMER_ID = "cust-CLI-0482";
+
 export const INBOX_SLA_MINUTES = 3;
 
 export function slaSnapshot(receivedAt: string, now = Date.now()) {
@@ -68,15 +72,20 @@ export function slaSnapshot(receivedAt: string, now = Date.now()) {
   };
 }
 
+/** Only a draft still owes the buyer a first response. Other statuses have no live SLA. */
+export function quoteSla(status: RfqListItem["quote_status"], receivedAt: string, now = Date.now()) {
+  return status === "DRAFT" ? slaSnapshot(receivedAt, now) : null;
+}
+
 function exceptionScore(item: RfqListItem): number {
   return item.traffic.red * 100 + item.traffic.yellow * 10 + item.traffic.por_cotizar;
 }
 
 export function prioritizeInbox(items: RfqListItem[], now = Date.now()): RfqListItem[] {
   return [...items].sort((a, b) => {
-    const slaA = slaSnapshot(a.rfq.received_at, now);
-    const slaB = slaSnapshot(b.rfq.received_at, now);
-    if (slaA.breached !== slaB.breached) return slaA.breached ? -1 : 1;
+    const breachedA = quoteSla(a.quote_status, a.rfq.received_at, now)?.breached ?? false;
+    const breachedB = quoteSla(b.quote_status, b.rfq.received_at, now)?.breached ?? false;
+    if (breachedA !== breachedB) return breachedA ? -1 : 1;
     const scoreDiff = exceptionScore(b) - exceptionScore(a);
     if (scoreDiff !== 0) return scoreDiff;
     return new Date(a.rfq.received_at).getTime() - new Date(b.rfq.received_at).getTime();
@@ -87,7 +96,7 @@ export function QuoteQueue() {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("");
-  const [inboxView, setInboxView] = useState<"exceptions" | "all">("exceptions");
+  const [inboxView, setInboxView] = useState<"exceptions" | "all" | "follow-up">("exceptions");
   const [buyerFilter, setBuyerFilter] = useState("");
   const [obraQuery, setObraQuery] = useState("");
 
@@ -117,8 +126,8 @@ export function QuoteQueue() {
   const create = useMutation({
     mutationFn: async (payload: IntakeCreatePayload) => {
       if (payload.files?.length) {
-        const unsupported = payload.files.find((file) => !isSupportedRfqUploadName(file.name));
-        if (unsupported) {
+        // With at least one readable source the server creates the quote and names the rest.
+        if (!payload.pasted_text && !payload.files.some((file) => isSupportedRfqUploadName(file.name))) {
           throw new Error(UNSUPPORTED_RFQ_UPLOAD_MESSAGE);
         }
         const tooLarge = payload.files.find((file) => file.size > MAX_UPLOAD_BYTES);
@@ -132,10 +141,14 @@ export function QuoteQueue() {
             `El archivo ${oversized.name} supera 4 MB. Reduce el archivo o pega el texto.`,
           );
         }
+        if (files.reduce((total, file) => total + file.size, 0) > CLIENT_UPLOAD_GUARD_BYTES) {
+          throw new Error("Los archivos juntos superan 4 MB. Divídelos en varias cotizaciones.");
+        }
         const form = new FormData();
         files.forEach((file) => form.append("files", file));
         if (payload.pasted_text) form.append("pasted_text", payload.pasted_text);
         if (payload.customer_id) form.append("customer_id", payload.customer_id);
+        if (payload.customer_unassigned) form.append("customer_unassigned", "true");
         if (payload.project_name) form.append("project_name", payload.project_name);
         return api<RfqWorkspaceResponse>("/api/rfqs", {
           method: "POST",
@@ -150,6 +163,7 @@ export function QuoteQueue() {
           golden_rfq_id: payload.golden_rfq_id,
           pasted_text: payload.pasted_text,
           customer_id: payload.customer_id,
+          customer_unassigned: payload.customer_unassigned,
           project_name: payload.project_name,
         }),
       });
@@ -166,7 +180,12 @@ export function QuoteQueue() {
 
   const items = inbox.data?.items ?? [];
   const visibleItems = useMemo(() => {
-    const filtered = inboxView === "all" ? items : items.filter((item) => inboxItemHasExceptions(item.traffic));
+    const filtered =
+      inboxView === "exceptions"
+        ? items.filter(
+            (item) => inboxItemHasExceptions(item.traffic) || (!item.customer_id && item.quote_status === "DRAFT"),
+          )
+        : items;
     return prioritizeInbox(filtered);
   }, [inboxView, items]);
   const counts = useMemo(
@@ -181,6 +200,7 @@ export function QuoteQueue() {
   function loadExample(example: DemoExample) {
     create.mutate({
       pasted_text: example.pastedText,
+      customer_id: EXAMPLE_CUSTOMER_ID,
       project_name: example.projectName,
     });
   }
@@ -203,8 +223,10 @@ export function QuoteQueue() {
           <div>
             <h2 className="text-lg font-semibold">Bandeja de RFQs</h2>
             <p className="text-sm text-slate-500">
-              {counts.total} {counts.total === 1 ? "solicitud" : "solicitudes"} · {counts.review} en borrador
-              {inboxView === "exceptions" ? " · solo excepciones (Rojo, Amarillo, Por Cotizar)" : ""}
+              {inboxView === "follow-up"
+                ? "Cotizaciones por dar seguimiento hoy"
+                : `${counts.total} ${counts.total === 1 ? "solicitud" : "solicitudes"} · ${counts.review} en borrador`}
+              {inboxView === "exceptions" ? " · solo excepciones (Rojo, Amarillo, Por Cotizar, Sin cliente)" : ""}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
@@ -229,7 +251,14 @@ export function QuoteQueue() {
           >
             Todos
           </ActionButton>
-          {STATUS_FILTERS.map(([value, label]) => (
+          <ActionButton
+            variant={inboxView === "follow-up" ? "primary" : "secondary"}
+            className="px-2 py-1 text-xs"
+            onClick={() => setInboxView("follow-up")}
+          >
+            Por dar seguimiento
+          </ActionButton>
+          {(inboxView === "follow-up" ? [] : STATUS_FILTERS).map(([value, label]) => (
             <ActionButton
               key={label}
               variant={statusFilter === value ? "primary" : "secondary"}
@@ -264,7 +293,8 @@ export function QuoteQueue() {
             <AlertBanner>{(inbox.error as Error).message}</AlertBanner>
           </div>
         ) : null}
-        <div className="max-w-full overflow-x-auto">
+        {inboxView === "follow-up" ? <FollowUpList customerId={buyerFilter} project={obraQuery.trim()} /> : null}
+        <div className="max-w-full overflow-x-auto" hidden={inboxView === "follow-up"}>
           {inbox.isLoading ? (
             <TableSkeleton rows={6} columns={6} />
           ) : (
@@ -299,7 +329,7 @@ export function QuoteQueue() {
                   </tr>
                 ) : (
                   visibleItems.map((item) => {
-                    const sla = slaSnapshot(item.rfq.received_at);
+                    const sla = quoteSla(item.quote_status, item.rfq.received_at);
                     return (
                       <tr key={item.rfq.id} className="border-t border-slate-100 hover:bg-orange-50/40">
                         <td className="px-3 py-2">
@@ -309,7 +339,11 @@ export function QuoteQueue() {
                           <div className="mt-1 text-[11px] text-slate-500">{item.line_count} líneas</div>
                         </td>
                         <td className="px-3 py-2">
-                          <div className="font-medium">{item.customer_name}</div>
+                          {item.customer_id ? (
+                            <div className="font-medium">{item.customer_name}</div>
+                          ) : (
+                            <StatusBadge tone="sla-warn">Cliente sin asignar</StatusBadge>
+                          )}
                           {item.title && item.title !== item.project_name ? (
                             <div className="text-xs text-slate-500">{item.title}</div>
                           ) : null}
@@ -332,11 +366,13 @@ export function QuoteQueue() {
                               <StatusBadge tone="neutral">PC {item.traffic.por_cotizar}</StatusBadge>
                             ) : null}
                           </div>
-                          <div className="mt-1">
-                            <StatusBadge tone={sla.tone} title="SLA de primera respuesta: 3 minutos">
-                              {sla.label}
-                            </StatusBadge>
-                          </div>
+                          {sla ? (
+                            <div className="mt-1">
+                              <StatusBadge tone={sla.tone} title="SLA de primera respuesta: 3 minutos">
+                                {sla.label}
+                              </StatusBadge>
+                            </div>
+                          ) : null}
                         </td>
                         <td className="px-3 py-2">
                           <StatusBadge tone={quoteStatusTone(item.quote_status)}>

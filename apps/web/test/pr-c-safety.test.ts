@@ -143,7 +143,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
 
   it("blocks unmatched and two-step QO to QP manual swaps", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20" }, "idem-mount-qo");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "idem-mount-qo");
     const line = created.quote_lines[0]!;
     expect(line.sku?.busbar_family).toBe("QO");
 
@@ -173,7 +173,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
 
     const unmatched = await createRfq(
       tenant,
-      { pasted_text: "xyzzy partida sin catalogo QO 20A tablero" },
+      { pasted_text: "xyzzy partida sin catalogo QO 20A tablero", customer_erp_id: "CLI-0482" },
       "idem-mount-unmatched",
     );
     const unmatchedLine = unmatched.quote_lines[0]!;
@@ -190,7 +190,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(
       tenant,
-      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m" },
+      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m", customer_erp_id: "CLI-0482" },
       "idem-nom-manual",
     );
     const line = created.quote_lines[0]!;
@@ -218,7 +218,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(
       tenant,
-      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m" },
+      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m", customer_erp_id: "CLI-0482" },
       "idem-nom-exact-bypass",
     );
     const line = created.quote_lines[0]!;
@@ -236,7 +236,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
 
     const equivalentSource = await createRfq(
       tenant,
-      { pasted_text: "3 pastillas QO de 20" },
+      { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" },
       "idem-nom-eq-source",
     );
     const sourceLine = equivalentSource.quote_lines[0]!;
@@ -261,7 +261,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(
       tenant,
-      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m" },
+      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m", customer_erp_id: "CLI-0482" },
       "idem-nom-export",
     );
     const line = created.quote_lines[0]!;
@@ -295,7 +295,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
     const tenant = await sandboxTenant();
     const created = await createRfq(
       tenant,
-      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m" },
+      { pasted_text: "100 metros del cable 12 negro THW Condumex rollo 100m", customer_erp_id: "CLI-0482" },
       "idem-exception-react",
     );
     const before = partitionExceptionReview(created.quote_lines);
@@ -339,7 +339,7 @@ describe("PR C safety, clock, PIN, uploads, and exception review", () => {
 
   it("sets valid_until from the real clock so it is never before issuedAt", async () => {
     const tenant = await sandboxTenant();
-    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A" }, "idem-clock");
+    const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A", customer_erp_id: "CLI-0482" }, "idem-clock");
     const today = new Date().toISOString().slice(0, 10);
     expect(created.quote.valid_until >= today).toBe(true);
     expect(created.quote.valid_until).toBe(recommendedValidUntil(false, new Date()));

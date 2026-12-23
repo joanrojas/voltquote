@@ -129,6 +129,7 @@ export interface ApprovalGateResult {
     | "UNCONFIRMED_EQUIVALENT"
     | "EXPIRED_COPPER_TTL"
     | "BELOW_MARGIN_FLOOR"
+    | "UNASSIGNED_CUSTOMER"
     | "INCOMPLETE_QUOTE_HEADER"
     | "NO_PRICED_LINES"
     | "DISCOUNT_CEILING";
@@ -170,14 +171,18 @@ export interface SourcePreviewLine {
 }
 
 export interface SourcePreview {
-  kind: "EXCEL" | "CSV" | "TEXT" | "DOCUMENT";
+  kind: "EXCEL" | "CSV" | "TEXT" | "DOCUMENT" | "MULTI";
   sheet?: string;
   headers?: string[];
-  rows?: Array<{ row: number; cells: string[] }>;
+  rows?: Array<{ row: number; cells: string[]; line_number?: number }>;
   text?: string;
   file_name?: string;
   mime?: string;
   lines?: SourcePreviewLine[];
+  /** Every source of a MULTI preview, in BOM order. */
+  parts?: SourcePreview[];
+  /** What was attached and VoltQuote could not use, in Spanish. */
+  warnings?: string[];
 }
 
 export const COMMERCIAL_TERMS = ["CONTADO", "CREDITO_15D", "CREDITO_30D", "EN_REVISION"] as const;
@@ -193,6 +198,8 @@ export interface StoredCustomer {
   default_discount_pct: number;
   contact_name: string | null;
   whatsapp_phone: string | null;
+  /** Absent on customers stored before inbound contact matching. */
+  email?: string | null;
   segment: string;
   price_list_code: string;
   brand_discounts: Record<string, number>;
@@ -212,6 +219,7 @@ export interface CustomerView {
   discount_ceiling_pct: number;
   contact_name: string | null;
   whatsapp_phone: string | null;
+  email: string | null;
   payment_terms_days: number;
   credit_status: string;
   source: "SANDBOX" | "MANUAL";
@@ -307,6 +315,8 @@ export interface StoredRfq {
     actor_id: string;
     acknowledged_at: string;
   } | null;
+  /** When the rep marked the quote as sent. Missing on quotes sent before this field existed. */
+  sent_at?: string;
 }
 
 /** Original upload of a photo/PDF RFQ. Stored outside the workspace snapshot. */

@@ -3,7 +3,10 @@ import { readFileSync } from "node:fs";
 import { normalizeUom } from "@voltquote/pricing";
 import type { RfqSourceRef } from "@voltquote/schema";
 import { parseMexicanElectricalQuery } from "./slang.js";
+import { isChatFiller } from "./chat.js";
 import { normalizeMpn, stripAccents } from "./normalize.js";
+import { productNoun } from "./products.js";
+import { normalizeFractionQuantities, normalizeGroupedNumbers } from "./quantity.js";
 import {
   looksLikeHeaderOrFooter,
   splitHandwrittenTranscript,
@@ -11,10 +14,13 @@ import {
   stripPriceAnnotations,
 } from "./preprocess.js";
 
+export { isChatFiller } from "./chat.js";
+
 export interface ExtractedLine {
   line_number: number;
   raw_text: string;
   source_ref: RfqSourceRef;
+  /** Null when the text states no quantity. Never a silent 1. */
   parsed_qty: number | null;
   parsed_uom: string | null;
   parsed_brand: string | null;
@@ -39,12 +45,6 @@ const HEADER_HINTS = [
   "PARTE",
   "CATALOGO",
 ];
-
-const PRODUCT_HINT =
-  /\b(cable|cables|cab|thw|xhhw|pastilla|pastillas|pastillitas|interruptor|breaker|qo|qp|qod|qob|tubo|tubos|conduit|poliducto|contacto|contactos|duplex|rollo|rollos|centro|tablero|canaleta|calibre|cal|contactor|fusible|gabinete|luminaria|lampara)\b/i;
-
-const CHATTER_ONLY =
-  /^(hola|hey|buenas?|buen(?:os)?(?:\s+d[ií]as|\s+tardes|\s+noches)?|inge|ingeniero|gracias|saludos|porfa|por favor|urgente|me cotizas?n?|cot[ií]zame|[eé]chame|echame|ok|vale|listo)[:\s!¡¿?.,]*$/i;
 
 const FOOTER_ROW =
   /^(sub)?total\b|^suma\b|^iva\b|^gran total\b|favor de cotizar|existencia y tiempo|condiciones de pago|tiempo de entrega/i;
@@ -105,7 +105,8 @@ function linesFromChunks(chunks: string[]): ExtractedLine[] {
     if (!text || isChatFiller(text) || looksLikeHeaderOrFooter(text)) return;
     if (
       !/\d/.test(text) &&
-      !/\b(cable|pastilla|rollo|poliducto|conduit|contacto|fusible|gabinete|luminaria|qo|thw|codo|cople|tubo)\b/i.test(text)
+      !/\b(cable|pastilla|rollo|poliducto|conduit|contacto|fusible|gabinete|luminaria|qo|thw|codo|cople|tubo)\b/i.test(text) &&
+      !productNoun(text)
     ) {
       return;
     }
@@ -132,43 +133,75 @@ export function looksLikeCommentaryNote(text: string): boolean {
   return /^(?:ojo|nota|aviso|cuidado|no usar)\b/.test(folded);
 }
 
-export function isChatFiller(text: string): boolean {
-  const trimmed = text.trim();
-  if (!trimmed) return true;
-  const folded = stripAccents(trimmed).toLowerCase().replace(/[:¡!¿?.,]+$/g, "").trim();
-  if (CHATTER_ONLY.test(trimmed) || CHATTER_ONLY.test(folded)) return true;
-  if (/^(gracias|saludos|quedo atento|quedamos atentos)\b/i.test(folded) && !/\d/.test(folded)) return true;
-  const words = folded.split(/\s+/).filter(Boolean);
-  if (
-    words.length <= 8 &&
-    /^(hola|buen|gracias|saludos|echame|inge|porfa|urgente)\b/.test(folded) &&
-    !/\d/.test(folded) &&
-    !PRODUCT_HINT.test(folded)
-  ) {
-    return true;
-  }
-  return false;
-}
+/** Marks a comma that belongs to a number ("1,500 m", "2,5 rollos"). */
+const NUMBER_COMMA = "\uE000";
+const ITEM_SEPARATOR =
+  /(\s*[,;]\s*(?:y\s+)?|\s+y\s+(?=\d)|(?<=[a-z0-9]{2})(?<!\b(?:aprox|cal|no|num|ref|pza|pzas|mts|col|av))\.\s+(?=\d))/i;
+const SPEC_OR_COLOR =
+  /^(?:a|amps?|amper\w*|v|vca|volts?|w|watts?|kva|kw|ka|kaic|hp|p|polos?|awg|mm|cm|in|pulg\w*|vias?|espacios|circuitos|hilos|fases?|x|y|thw\S*|xhhw\S*|negr[oa]|roj[oa]|blanc[oa]|verdes?|azul(?:es)?|gris(?:es)?|marfil)$/;
+const COUNT_WORDS =
+  /\d+(?:[.,/]\d+)?|\b(?:pzas?|pzs?|pz|piezas?|rollos?|rllo?s?|carretes?|metros?|mts?|m|tramos?|cajas?|paquetes?|de|del|son|y)\b/gi;
 
 export function splitRfqProse(raw: string): string[] {
   let text = raw.trim();
-  if (!text) return [];
-
+  if (!text || isChatFiller(text)) return [];
   text = stripGreetingAndClosing(text);
   if (!text || isChatFiller(text)) return [];
+  return splitItems(text)
+    .map((part) => stripGreetingAndClosing(part).trim())
+    .filter((part) => part && !isChatFiller(part));
+}
 
-  const qtyHits = [...text.matchAll(/(?:^|[,\s]| y )(\d+(?:\.\d+)?)\s+(?=[a-záéíóúñ])/gi)];
-  const hasComma = /,/.test(text);
-  const hasY = /\sy\s+\d+/i.test(text);
-  if (qtyHits.length >= 2 && (hasComma || hasY)) {
-    const parts = text
-      .split(/\s*,\s*|\s+y\s+(?=\d)/i)
-      .map((part) => stripGreetingAndClosing(part).trim())
-      .filter((part) => part && !isChatFiller(part));
-    if (parts.length >= 2) return parts;
+/** Splits only where a new item starts, so "6 pastillas qo, 2 polos, 30 amp" stays one line. */
+function splitItems(text: string): string[] {
+  const masked = maskNumberCommas(text);
+  const pieces = masked.split(ITEM_SEPARATOR);
+  const items: string[] = [];
+  let current = pieces[0] ?? "";
+  for (let i = 1; i < pieces.length; i += 2) {
+    const separator = pieces[i]!;
+    const next = pieces[i + 1] ?? "";
+    if (isBareCount(current) || !startsItem(next, current)) {
+      current += separator + next;
+      continue;
+    }
+    items.push(current);
+    current = next;
   }
+  items.push(current);
+  return items.map((item) => item.replaceAll(NUMBER_COMMA, ","));
+}
 
-  return [text];
+function maskNumberCommas(text: string): string {
+  let out = "";
+  let last = 0;
+  for (const comma of text.matchAll(/(?<=\d),(?=\d)/g)) {
+    const before = text.slice(0, comma.index);
+    const number = /(?:^|[^\d.,/])((?:\d+,)*\d+)$/.exec(before)?.[1];
+    if (!number) continue;
+    const tail = /^,\d+(?:,\d+)*(?:\s*[a-záéíóúñ]+)?/i.exec(text.slice(comma.index))![0];
+    const start = comma.index - number.length;
+    // The same rule that reads the number decides whether its comma separates items.
+    const context = text.slice(0, start).replace(/,/g, " ");
+    const read = normalizeGroupedNumbers(context + number + tail).slice(start);
+    if (!/^\d+(?:\.\d+)?(?![\d,]|\s+\d)/.test(read)) continue;
+    out += text.slice(last, comma.index) + NUMBER_COMMA;
+    last = comma.index + 1;
+  }
+  return out + text.slice(last);
+}
+
+function isBareCount(piece: string): boolean {
+  return !/[a-z]{2,}/i.test(stripAccents(piece).replace(COUNT_WORDS, " "));
+}
+
+function startsItem(piece: string, current: string): boolean {
+  const plain = stripAccents(normalizeFractionQuantities(piece)).toLowerCase().trim();
+  if (isBareCount(plain) && !/^\d+\s+de\s+\d/.test(plain)) return false;
+  const counted = /^\d+(?:[.,\uE000]\d+)?\s*([a-z][\w-]*)/.exec(plain);
+  if (counted) return !SPEC_OR_COLOR.test(counted[1]!);
+  const lead = productNoun(plain.split(/\s+/).slice(0, 2).join(" "));
+  return lead !== null && lead.family !== productNoun(current)?.family;
 }
 
 function stripGreetingAndClosing(text: string): string {

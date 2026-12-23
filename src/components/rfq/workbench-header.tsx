@@ -8,6 +8,7 @@ import { StatusBadge, quoteStatusTone } from "@/components/ui/status-badge";
 import { slaSnapshot } from "@/components/inbox/quote-queue";
 import { copperTtlLabel, formatPct } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
+import { CustomerControl } from "./customer-control";
 import { QUOTE_STATUS_LABEL, bulkGreenShortcut, channelLabel, oldestCopperAgeHours } from "./workbench-utils";
 
 export function WorkbenchHeader({
@@ -68,9 +69,12 @@ export function WorkbenchHeader({
               {sla.label}
             </StatusBadge>
           </div>
-          <h2 className="mt-1 truncate text-lg font-semibold text-ink-950">
-            {data.customer?.legal_name ?? "Comprador sin identificar"}
-          </h2>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            <h2 className="min-w-0 truncate text-lg font-semibold text-ink-950">
+              {data.customer?.legal_name ?? "Cliente sin asignar"}
+            </h2>
+            <CustomerControl data={data} />
+          </div>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-600">
             {data.project_name ? (
               <span className="rounded bg-slate-100 px-2 py-0.5">Obra: {data.project_name}</span>
@@ -142,7 +146,12 @@ export function WorkbenchHeader({
             <ActionButton variant="secondary" disabled={!approved || pdfBusy} busy={pdfBusy} busyLabel="Generando PDF…" onClick={onPdf}>
               Descargar PDF
             </ActionButton>
-            <ActionButton variant="copper" disabled={!data.whatsapp_summary} onClick={onCopyWhatsApp}>
+            <ActionButton
+              variant="copper"
+              disabled={!approved || !data.whatsapp_summary}
+              title={approved ? undefined : "Aprueba la cotización para copiar el mensaje al comprador"}
+              onClick={onCopyWhatsApp}
+            >
               {copied ? "Copiado" : "Copiar para WhatsApp"}
             </ActionButton>
           </div>

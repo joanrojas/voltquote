@@ -1,7 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import type {
   CanonicalCustomerRecord,
   GoldenRfq,
@@ -13,7 +12,7 @@ import type {
   RfqLine,
 } from "@voltquote/schema";
 import { IVA_RATE, SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { decodeCsvText, extractCsvBom, extractExcelBom, extractWhatsAppLines } from "@voltquote/ai-matching";
+import { extractCsvBom, extractExcelBom, extractWhatsAppLines } from "@voltquote/ai-matching";
 import {
   canSendQuote,
   copperAgeHours,
@@ -42,7 +41,9 @@ import {
   recommendedValidUntil,
   runtimeNow,
 } from "./pricing-bridge";
+import { findCatalogSkus } from "./catalog-search";
 import { loadSandboxCatalog, type SandboxCatalog } from "./sandbox-data";
+import { createRunSharer } from "./share-run";
 import {
   assertPinAttemptsAllowed,
   pinAttemptKeys,
@@ -72,13 +73,8 @@ import {
   writeSandboxInboxSeedSnapshot,
   writeWorkspaceSnapshot,
 } from "./store";
-import { readDocumentIntake, type DocumentIntake } from "./inbound/document-intake";
-import {
-  assertSupportedRfqUploadName,
-  assertUploadBuffersWithinCap,
-  isDocumentUploadName,
-  unsupportedRfqUpload,
-} from "./upload-limits";
+import { readRfqSources, type RfqSourceFileInput, type RfqSources } from "./inbound/rfq-sources";
+import { MAX_RFQ_FILES } from "./upload-limits";
 import type { TenantContext } from "./tenant";
 import type {
   AppUser,
@@ -93,21 +89,15 @@ import type {
 } from "./types";
 import { buildWhatsAppSummary } from "./whatsapp-summary";
 import {
+  assertCustomerAssigned,
   customerIdForErp,
   ensureSeededCustomers,
+  findCustomerByContact,
   resolveCustomerRecord,
   resolveStoredCustomer,
+  toCanonicalCustomer,
+  UNASSIGNED_CUSTOMER,
 } from "./customer-service";
-
-const MAX_FILES = 8;
-const MAX_PASTE_CHARS = 200_000;
-
-function safeUploadName(name: string): string {
-  const base = name.replace(/\\/g, "/").split("/").pop() ?? "";
-  const cleaned = base.replace(/[^\w.\- ()[\]]+/g, "_").slice(0, 120);
-  if (!cleaned || cleaned === "." || cleaned === "..") return "upload.bin";
-  return cleaned;
-}
 
 function resolveInside(root: string, relativePath: string): string {
   const resolvedRoot = resolve(root);
@@ -286,6 +276,17 @@ async function resolveCustomer(
   customerId: string | null,
 ): Promise<CanonicalCustomerRecord | null> {
   return resolveCustomerRecord(tenant, catalog, customerId);
+}
+
+async function pricingCustomer(
+  tenant: TenantContext,
+  catalog: SandboxCatalog,
+  stored: StoredRfq,
+): Promise<CanonicalCustomerRecord> {
+  if (!stored.rfq.customer_id) return UNASSIGNED_CUSTOMER;
+  const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
+  if (!customer) throw new ApiError(422, "INCOMPLETE_QUOTE_HEADER", "Selecciona un cliente");
+  return customer;
 }
 
 function oldestCopperAgeHours(lines: WorkspaceQuoteLine[]): number | null {
@@ -868,7 +869,8 @@ async function persistNewRfq(args: {
   tenant: TenantContext;
   channel: RfqChannel;
   customer: CanonicalCustomerRecord;
-  customer_id?: string;
+  /** Null is an explicit "Cliente sin asignar". */
+  customer_id: string | null;
   extracted: Array<{
     line_number: number;
     raw_text: string;
@@ -904,7 +906,7 @@ async function persistNewRfq(args: {
   const rfq: Rfq = {
     id: rfqId,
     distributor_id: args.tenant.distributor_id,
-    customer_id: args.customer_id ?? customerIdFor(args.customer.erp_customer_id),
+    customer_id: args.customer_id,
     assigned_user_id: args.tenant.user.id,
     channel: args.channel,
     status: "IN_REVIEW",
@@ -1018,6 +1020,10 @@ async function seedInboxInMemory(tenant: TenantContext): Promise<boolean> {
   return true;
 }
 
+// One seed check per tenant and instance: waiting on the advisory lock would
+// hold a pool connection for as long as the first seed takes.
+const shareSeed = createRunSharer<void>();
+
 async function seedInboxWithPostgresLock(tenant: TenantContext): Promise<void> {
   const distributorId = tenant.distributor_id;
   await withSeedLock(distributorId, async (client) => {
@@ -1043,7 +1049,7 @@ async function seedInboxWithPostgresLock(tenant: TenantContext): Promise<void> {
 
 export async function ensureSeededInbox(tenant: TenantContext): Promise<void> {
   if (postgresStoreEnabled()) {
-    await seedInboxWithPostgresLock(tenant);
+    await shareSeed(tenant.distributor_id, () => seedInboxWithPostgresLock(tenant));
     return;
   }
   await hydrateStore(tenant.distributor_id);
@@ -1153,19 +1159,23 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
     stored.quote_lines,
     catalog.distributor,
     tenant.user,
+    stored.rfq.customer_id,
     creditHold,
   );
   const totals = totalsView(stored);
-  const summary = buildWhatsAppSummary({
-    folio: stored.quote.folio,
-    distributorName: catalog.distributor.legal_name,
-    customerName: customer?.legal_name ?? "Cliente",
-    projectName: stored.project_name ?? stored.title,
-    quote: stored.quote,
-    totals,
-    lines: stored.quote_lines,
-    pdfAttached: Boolean(stored.quote.pdf_url),
-  });
+  // The rep pastes this summary to the buyer, so it also waits for a customer.
+  const summary = stored.rfq.customer_id
+    ? buildWhatsAppSummary({
+        folio: stored.quote.folio,
+        distributorName: catalog.distributor.legal_name,
+        customerName: customer?.legal_name ?? "Cliente",
+        projectName: stored.project_name,
+        quote: stored.quote,
+        totals,
+        lines: stored.quote_lines,
+        pdfAttached: Boolean(stored.quote.pdf_url),
+      })
+    : null;
 
   return {
     rfq: stored.rfq,
@@ -1219,20 +1229,11 @@ async function extractGoldenLines(
   return extractWhatsAppLines(golden.raw_message ?? golden.lines.map((l) => l.raw_text).join("\n"));
 }
 
-function bomExtractionError(error: unknown): never {
-  if (error instanceof ApiError) throw error;
-  throw new ApiError(
-    400,
-    "VALIDATION_ERROR",
-    "No se pudo leer el BOM. Incluye encabezados Cantidad, U.M. y Descripción, o un CSV simple cantidad,unidad,descripción.",
-  );
-}
-
 async function resolveCreateCustomer(
   tenant: TenantContext,
   catalog: SandboxCatalog,
   input: { customer_id?: string; customer_erp_id?: string },
-): Promise<{ customer: CanonicalCustomerRecord; customer_id: string }> {
+): Promise<{ customer: CanonicalCustomerRecord; customer_id: string | null }> {
   await ensureSeededCustomers(tenant);
   if (input.customer_id) {
     const stored = resolveStoredCustomer(tenant.distributor_id, input.customer_id);
@@ -1242,16 +1243,11 @@ async function resolveCreateCustomer(
     }
     return { customer: canonical, customer_id: stored.id };
   }
-  const erpId = input.customer_erp_id ?? "CLI-0482";
-  const stored = resolveStoredCustomer(tenant.distributor_id, erpId);
-  const canonical =
-    (stored ? await resolveCustomer(tenant, catalog, stored.id) : null) ??
-    catalog.customerByErpId.get(erpId) ??
-    catalog.customers[0]!;
-  return {
-    customer: canonical,
-    customer_id: stored?.id ?? customerIdFor(canonical.erp_customer_id),
-  };
+  if (!input.customer_erp_id) return { customer: UNASSIGNED_CUSTOMER, customer_id: null };
+  const canonical = await resolveCustomer(tenant, catalog, input.customer_erp_id);
+  if (!canonical) throw new ApiError(404, "NOT_FOUND", "Comprador no encontrado");
+  const stored = resolveStoredCustomer(tenant.distributor_id, input.customer_erp_id);
+  return { customer: canonical, customer_id: stored?.id ?? customerIdFor(canonical.erp_customer_id) };
 }
 
 export async function createRfq(
@@ -1261,6 +1257,7 @@ export async function createRfq(
     pasted_text?: string;
     customer_erp_id?: string;
     customer_id?: string;
+    customer_unassigned?: boolean;
     project_name?: string;
     files?: Array<{ name: string; mime: string; buffer: Buffer }>;
   },
@@ -1274,9 +1271,15 @@ export async function createRfq(
     throw new ApiError(403, "TENANT_FORBIDDEN", "El tenant B no puede crear RFQs del sandbox");
   }
 
-  const document = await readUploadedDocument(input);
-  if (document) {
-    // Reading a photo takes seconds: reload so parallel edits do not make this write stale.
+  if ((input.files?.length ?? 0) > MAX_RFQ_FILES) {
+    throw new ApiError(400, "VALIDATION_ERROR", `Máximo ${MAX_RFQ_FILES} archivos por RFQ`);
+  }
+  if (input.golden_rfq_id && (input.files?.length || input.pasted_text?.trim())) {
+    throw new ApiError(400, "VALIDATION_ERROR", "Un Golden RFQ no se combina con archivos ni texto pegado.");
+  }
+  const sources = input.golden_rfq_id ? null : await readRfqSources(input, { allowDocument: true });
+  if (sources) {
+    // Reading files can take seconds: reload so parallel edits do not make this write stale.
     await hydrateStore(tenant.distributor_id);
     const finished = readIdempotent(tenant.distributor_id, "POST /api/rfqs", idempotency);
     if (finished) return finished as RfqWorkspaceResponse;
@@ -1296,7 +1299,7 @@ export async function createRfq(
   const selected = await resolveCreateCustomer(tenant, catalog, input);
   const customer = selected.customer;
 
-  if (input.golden_rfq_id) {
+  if (!sources) {
     const golden = catalog.goldens.find((g) => g.id === input.golden_rfq_id);
     if (!golden) throw new ApiError(404, "NOT_FOUND", "Golden RFQ no encontrada");
     const extractedRaw = await extractGoldenLines(catalog, golden);
@@ -1315,11 +1318,11 @@ export async function createRfq(
       catalog,
       tenant,
       channel: golden.channel,
-      customer: input.customer_id || input.customer_erp_id
+      customer: input.customer_id || input.customer_erp_id || input.customer_unassigned
         ? customer
         : (catalog.customerByErpId.get(golden.customer_erp_id) ?? customer),
       customer_id:
-        input.customer_id || input.customer_erp_id
+        input.customer_id || input.customer_erp_id || input.customer_unassigned
           ? selected.customer_id
           : customerIdFor(golden.customer_erp_id),
       extracted,
@@ -1344,34 +1347,14 @@ export async function createRfq(
     catalog,
     customer,
     customer_id: selected.customer_id,
-    input,
-    document,
+    sources,
+    pasted_text: input.pasted_text,
     idempotency,
     route: "POST /api/rfqs",
     channel: "WEB",
     titleFallback: "RFQ web",
     project_name: input.project_name?.trim() || null,
   });
-}
-
-/** One photo or 1-page PDF per RFQ. Mixed uploads would hide which source a line came from. */
-async function readUploadedDocument(input: {
-  golden_rfq_id?: string;
-  pasted_text?: string;
-  files?: Array<{ name: string; mime: string; buffer: Buffer }>;
-}): Promise<DocumentIntake | null> {
-  const files = input.files ?? [];
-  const file = files.find((candidate) => isDocumentUploadName(candidate.name));
-  if (!file) return null;
-  assertUploadBuffersWithinCap(files);
-  if (files.length > 1 || input.pasted_text?.trim() || input.golden_rfq_id) {
-    throw new ApiError(
-      400,
-      "VALIDATION_ERROR",
-      "Sube una sola foto o PDF por cotización, sin otros archivos ni texto pegado.",
-    );
-  }
-  return readDocumentIntake({ name: safeUploadName(file.name), buffer: file.buffer });
 }
 
 export async function getRfqSourceFile(tenant: TenantContext, rfqId: string): Promise<RfqSourceFile> {
@@ -1384,119 +1367,34 @@ export async function getRfqSourceFile(tenant: TenantContext, rfqId: string): Pr
 
 async function persistExtractedRfq(args: {
   tenant: TenantContext;
-  catalog: Awaited<ReturnType<typeof loadSandboxCatalog>>;
+  catalog: SandboxCatalog;
   customer: CanonicalCustomerRecord;
-  customer_id?: string;
-  input: {
-    pasted_text?: string;
-    files?: Array<{ name: string; mime: string; buffer: Buffer }>;
-    title?: string;
-  };
-  document?: DocumentIntake | null;
+  customer_id: string | null;
+  sources: RfqSources;
+  pasted_text?: string;
+  title?: string;
   idempotency: string;
   route: string;
   channel: RfqChannel;
   titleFallback: string;
   project_name?: string | null;
 }): Promise<RfqWorkspaceResponse> {
-  const files = (args.input.files ?? []).map((file) => ({
-    ...file,
-    name: safeUploadName(file.name),
-  }));
-  if (files.length > MAX_FILES) {
-    throw new ApiError(400, "VALIDATION_ERROR", `Máximo ${MAX_FILES} archivos por RFQ`);
-  }
-  if ((args.input.pasted_text?.length ?? 0) > MAX_PASTE_CHARS) {
-    throw new ApiError(400, "VALIDATION_ERROR", "El texto pegado excede el límite permitido");
-  }
-  assertUploadBuffersWithinCap(files);
-  for (const file of files) {
-    assertSupportedRfqUploadName(file.name);
-    // Email and WhatsApp do not send photos or PDFs through this path in v1.
-    if (!args.document && isDocumentUploadName(file.name)) throw unsupportedRfqUpload(file.name);
-  }
-
-  let extracted: Array<{
-    line_number: number;
-    raw_text: string;
-    source_ref: RfqLine["source_ref"];
-    parsed_qty: number | null;
-    parsed_uom: string | null;
-    extraction_confidence?: number;
-    reading_note?: string | null;
-  }> = [];
-  let preview: SourcePreview = { kind: "TEXT", text: args.input.pasted_text ?? "" };
-  const source_files: Rfq["source_files"] = files.map((f) => ({ name: f.name, mime: f.mime }));
-
-  const excel = files.find((f) => /\.xlsx$/i.test(f.name));
-  const csv = files.find((f) => /\.csv$/i.test(f.name));
-  if (args.document) {
-    extracted = args.document.lines;
-    preview = {
-      kind: "DOCUMENT",
-      text: args.document.preview_lines.map((line) => line.text).join("\n"),
-      file_name: args.document.name,
-      mime: args.document.mime,
-      lines: args.document.preview_lines,
-    };
-  } else if (excel) {
-    const dir = mkdtempSync(join(tmpdir(), "vq-"));
-    try {
-      const path = resolveInside(dir, "upload.xlsx");
-      writeFileSync(path, excel.buffer);
-      try {
-        extracted = await extractExcelBom(path);
-      } catch (error) {
-        bomExtractionError(error);
-      }
-      preview = {
-        kind: "EXCEL",
-        sheet: extracted[0]?.source_ref.sheet,
-        headers: ["Cant", "U.M.", "Descripción"],
-        rows: extracted.map((line) => ({
-          row: line.source_ref.row ?? line.line_number,
-          cells: [String(line.parsed_qty ?? ""), line.parsed_uom ?? "", line.raw_text],
-        })),
-        file_name: excel.name,
-      };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  } else if (csv) {
-    try {
-      extracted = extractCsvBom(csv.buffer, { file: csv.name });
-    } catch (error) {
-      bomExtractionError(error);
-    }
-    preview = { kind: "CSV", text: decodeCsvText(csv.buffer), file_name: csv.name };
-  } else if (args.input.pasted_text?.trim()) {
-    extracted = extractWhatsAppLines(args.input.pasted_text);
-    preview = { kind: "TEXT", text: args.input.pasted_text };
-  } else if (files.length > 0) {
-    throw unsupportedRfqUpload(files[0]?.name);
-  } else {
-    throw new ApiError(400, "VALIDATION_ERROR", "Envía una foto, PDF, texto pegado, CSV, Excel o un Golden RFQ");
-  }
-
-  if (extracted.length === 0) {
-    throw new ApiError(400, "VALIDATION_ERROR", "No se extrajeron partidas del RFQ");
-  }
-
+  const { lines, preview, source_files, document } = args.sources;
   const stored = await persistNewRfq({
     catalog: args.catalog,
     tenant: args.tenant,
     channel: args.channel,
     customer: args.customer,
     customer_id: args.customer_id,
-    extracted,
-    raw_message: args.input.pasted_text ?? preview.text ?? null,
+    extracted: lines,
+    raw_message: args.pasted_text ?? preview.text ?? null,
     source_files,
     source_preview: preview,
-    title: args.project_name || args.input.title || files[0]?.name || args.titleFallback,
+    title: args.project_name || args.title || source_files[0]?.name || args.titleFallback,
     project_name: args.project_name ?? null,
     golden_rfq_id: null,
-    source_file: args.document
-      ? { file_name: args.document.name, mime: args.document.mime, content: args.document.buffer }
+    source_file: document
+      ? { file_name: document.name, mime: document.mime, content: document.buffer }
       : undefined,
   });
   const workspace = await getWorkspace(args.tenant, stored.rfq.id);
@@ -1509,8 +1407,12 @@ export async function createInboundRfq(
   tenant: TenantContext,
   input: {
     pasted_text?: string;
-    files?: Array<{ name: string; mime: string; buffer: Buffer }>;
+    files?: RfqSourceFileInput[];
+    /** Attachments the channel could not fetch, in Spanish. */
+    warnings?: string[];
     title?: string;
+    /** Channel sender. Personal data: never log it. */
+    contact?: { phone?: string | null; email?: string | null };
   },
   idempotency: string,
   channel: Extract<RfqChannel, "EMAIL" | "WHATSAPP">,
@@ -1520,14 +1422,22 @@ export async function createInboundRfq(
   const cached = readIdempotent(tenant.distributor_id, route, idempotency);
   if (cached) return cached as RfqWorkspaceResponse;
 
+  const sources = await readRfqSources(input, { allowDocument: false });
+  await hydrateStore(tenant.distributor_id);
+  const finished = readIdempotent(tenant.distributor_id, route, idempotency);
+  if (finished) return finished as RfqWorkspaceResponse;
+
   const catalog = await loadSandboxCatalog();
   await ensureSeededInbox(tenant);
-  const customer = catalog.customerByErpId.get("CLI-0482") ?? catalog.customers[0]!;
+  const matched = findCustomerByContact(tenant.distributor_id, input.contact ?? {});
   return persistExtractedRfq({
     tenant,
     catalog,
-    customer,
-    input,
+    customer: matched ? toCanonicalCustomer(matched) : UNASSIGNED_CUSTOMER,
+    customer_id: matched?.id ?? null,
+    sources,
+    pasted_text: input.pasted_text,
+    title: input.title,
     idempotency,
     route,
     channel,
@@ -1620,8 +1530,7 @@ export async function patchQuoteLine(
   requireDraft(stored);
   assertVersion(stored, body.expected_quote_version);
   const catalog = await loadSandboxCatalog();
-  const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
-  if (!customer) throw new ApiError(422, "INCOMPLETE_QUOTE_HEADER", "Selecciona un cliente");
+  const customer = await pricingCustomer(tenant, catalog, stored);
 
   const idx = stored.quote_lines.findIndex((l) => l.id === lineId);
   if (idx < 0) throw new ApiError(404, "NOT_FOUND", "Línea no encontrada");
@@ -1649,6 +1558,9 @@ export async function patchQuoteLine(
   let discountManualSkuId = current.discount_manual_sku_id ?? null;
   let discount: number | undefined;
   if (body.discount_pct !== undefined) {
+    if (body.discount_pct > 0 && !stored.rfq.customer_id) {
+      throw new ApiError(422, "CUSTOMER_UNASSIGNED", "Asigna un cliente antes de aplicar un descuento.");
+    }
     assertRequestedDiscount(customer, body.discount_pct, tenant);
     discount = body.discount_pct;
     discountIsManual = true;
@@ -1828,6 +1740,7 @@ export async function patchQuoteLine(
     stored.quote_lines,
     catalog.distributor,
     tenant.user,
+    stored.rfq.customer_id,
     creditHoldView(stored, customer),
   );
   await persistStore(tenant.distributor_id);
@@ -1874,8 +1787,7 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
   requireDraft(stored);
   assertVersion(stored, expectedVersion);
   const catalog = await loadSandboxCatalog();
-  const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
-  if (!customer) throw new ApiError(422, "INCOMPLETE_QUOTE_HEADER", "Selecciona un cliente");
+  const customer = await pricingCustomer(tenant, catalog, stored);
 
   stored.quote_lines = stored.quote_lines.map((line) => {
     const rfqLine = stored.rfq_lines.find((l) => l.id === line.rfq_line_id)!;
@@ -1904,6 +1816,96 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
   return getWorkspace(tenant, rfqId);
 }
 
+/** Matcher findings about the request itself. Pricing does not derive them, so repricing must carry them over. */
+const REQUEST_FLAGS: QuoteLineFlag[] = ["MISSING_SPEC", "POLES_UNCONFIRMED", "AMBIGUOUS_MATCH"];
+
+/**
+ * Assigns or changes the buyer of a draft and reprices every line with that
+ * buyer's contract terms. Negotiated discounts and the approvals that depended
+ * on the old price are dropped: they were agreed for another customer.
+ */
+export async function assignQuoteCustomer(
+  tenant: TenantContext,
+  rfqId: string,
+  input: { expected_quote_version: number; customer_id: string },
+): Promise<RfqWorkspaceResponse> {
+  await hydrateStore(tenant.distributor_id);
+  await ensureSeededInbox(tenant);
+  const catalog = await loadSandboxCatalog();
+  const store = getStore(tenant.distributor_id);
+  const stored = assertTenant(store.rfqs.get(rfqId), tenant.distributor_id);
+  requireDraft(stored);
+  assertVersion(stored, input.expected_quote_version);
+  const next = resolveStoredCustomer(tenant.distributor_id, input.customer_id);
+  if (!next) throw new ApiError(404, "NOT_FOUND", "Comprador no encontrado");
+  const previousCustomerId = stored.rfq.customer_id;
+  if (resolveStoredCustomer(tenant.distributor_id, previousCustomerId)?.id === next.id) {
+    return getWorkspace(tenant, rfqId);
+  }
+
+  const customer = toCanonicalCustomer(next);
+  // cloneStore is shallow, so the draft itself is copied for the rollback.
+  const before = structuredClone(stored);
+  const auditBefore = [...store.audit];
+  const droppedDiscounts = stored.quote_lines.filter((line) => line.discount_is_manual).map((line) => line.id);
+  try {
+    stored.quote_lines = stored.quote_lines.map((line) => {
+      // Only the match itself carries over. The old prices belong to the previous buyer.
+      const candidates = line.candidate_alternatives.map(({ erp_sku_id, score, reason }) => ({
+        erp_sku_id,
+        score,
+        reason,
+      }));
+      const repriced = priceRfqLine({
+        catalog,
+        customer,
+        quoteId: stored.quote.id,
+        rfqLine: stored.rfq_lines.find((entry) => entry.id === line.rfq_line_id)!,
+        requested_qty: line.requested_qty,
+        requested_uom: line.requested_uom,
+        matched_sku_id: line.matched_sku_id,
+        match_type: line.match_type,
+        match_confidence: line.match_confidence,
+        extra_flags: line.flags.filter((flag) => REQUEST_FLAGS.includes(flag)),
+        candidates,
+        ai_original_sku_id: line.ai_original_sku_id,
+        preserve: {
+          ...line,
+          candidate_alternatives: enrichCandidates(
+            catalog,
+            customer,
+            candidates,
+            line.requested_qty,
+            line.requested_uom,
+          ),
+          discount_is_manual: false,
+          discount_manual_sku_id: null,
+          green_confirmed_by_user_id: null,
+        },
+      });
+      clearLineApprovals(repriced);
+      return applyEffectiveTrafficLight(repriced);
+    });
+    stored.rfq = { ...stored.rfq, customer_id: next.id };
+    stored.credit_hold_ack = null;
+    bumpVersion(stored);
+    recomputeQuote(stored, catalog);
+    audit(tenant, "ASSIGN_CUSTOMER", stored.quote.id, {
+      previous_customer_id: previousCustomerId,
+      customer_id: next.id,
+      dropped_manual_discount_line_ids: droppedDiscounts,
+      version: stored.quote.version,
+    });
+    await persistStore(tenant.distributor_id);
+  } catch (error) {
+    // Nothing was committed, so the new buyer and prices must not stay in memory.
+    store.rfqs.set(rfqId, before);
+    store.audit = auditBefore;
+    throw error;
+  }
+  return getWorkspace(tenant, rfqId);
+}
+
 export async function approveQuote(
   tenant: TenantContext,
   rfqId: string,
@@ -1924,6 +1926,7 @@ export async function approveQuote(
   }
   requireDraft(stored);
   assertVersion(stored, expectedVersion);
+  assertCustomerAssigned(stored.rfq.customer_id);
   const catalog = await loadSandboxCatalog();
   revalidateCopperTtl(stored, catalog);
   stored.quote_lines.forEach((line) => applyEffectiveTrafficLight(invalidateStaleApprovals(line)));
@@ -1934,6 +1937,7 @@ export async function approveQuote(
     stored.quote_lines,
     catalog.distributor,
     tenant.user,
+    stored.rfq.customer_id,
     creditHold && { ...creditHold, acknowledged: creditHold.status === acknowledgedCreditStatus },
   );
   if (!gatesAreClear(gates)) {
@@ -1991,45 +1995,10 @@ export async function approveQuote(
   return workspace;
 }
 
-const SEARCH_ALIASES: Record<string, string[]> = {
-  roj: ["rj", "rojo"],
-  rojo: ["rj", "roj"],
-  rj: ["rojo", "roj"],
-  ng: ["negro"],
-  negro: ["ng"],
-  bl: ["blanco"],
-  blanco: ["bl"],
-  thw: ["thwls", "thw-ls", "thw2ls"],
-  cable: ["cab"],
-  cab: ["cable"],
-};
-
-function searchTokens(q: string): string[] {
-  return q
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLowerCase()
-    .split(/[^a-z0-9/]+/i)
-    .map((t) => t.trim())
-    .filter((t) => t.length > 0);
-}
-
-function tokenHits(blob: string, token: string): boolean {
-  if (blob.includes(token)) return true;
-  return (SEARCH_ALIASES[token] ?? []).some((alias) => blob.includes(alias));
-}
-
 export async function searchCatalog(tenant: TenantContext, q: string) {
   if (tenant.distributor_id !== SANDBOX_DISTRIBUTOR_ID) return [];
   const catalog = await loadSandboxCatalog();
-  const tokens = searchTokens(q);
-  const hits = catalog.skus
-    .filter((sku) => {
-      if (tokens.length === 0) return true;
-      const blob =
-        `${sku.erp_sku_id} ${sku.erp_code} ${sku.manufacturer_part_number} ${sku.raw_description} ${sku.canonical_brand} ${sku.brand_raw} ${sku.selling_uom} ${JSON.stringify(sku.structured_specs)}`.toLowerCase();
-      return tokens.every((token) => tokenHits(blob, token));
-    })
+  const hits = findCatalogSkus(catalog.skus, q)
     .slice(0, 20)
     .map((sku) => {
       const stock = catalog.stockBySku.get(sku.erp_sku_id) ?? [];
@@ -2095,6 +2064,7 @@ export async function requireApprovedQuote(tenant: TenantContext, rfqId: string)
   if (!stored.quote.approved_by_user_id) {
     throw new ApiError(422, "APPROVAL_GATE_BLOCKED", "La cotización requiere approved_by_user_id");
   }
+  assertCustomerAssigned(stored.rfq.customer_id);
   return stored;
 }
 

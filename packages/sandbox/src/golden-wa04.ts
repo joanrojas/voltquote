@@ -249,7 +249,7 @@ export async function generateWa04GoldenRfqs(input: GoldenBuildInput): Promise<W
       lines: [
         line("8 pzas Q0120 SQD", 8, "PZA", qo20),
         line("4 pzas QO 2x30", 4, "PZA", qo230),
-        line("1 car 1000m cable 1/O negro THW Condumex", 1, "CAR1000", sku("CDMX-THW10-NG-CAR1000")),
+        line("1 car 1000m cable 1/O negro THW Condumex", 1, "CAR1000", sku("CDMX-THW1CERO-NG-CAR1000")),
       ],
     },
     {

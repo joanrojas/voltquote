@@ -1,69 +1,84 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { newIdempotencyKey } from "@/lib/api-client";
+import { useRef, useState } from "react";
+import { api, newIdempotencyKey } from "@/lib/api-client";
+import {
+  CATALOG_CURRENCIES,
+  CATALOG_FIELDS,
+  CATALOG_UOMS,
+  catalogFieldLabel,
+  type CatalogFieldKey,
+  type CatalogImportPreview,
+  type CatalogImportSummary,
+  type CatalogIssue,
+  type CatalogMapping,
+} from "@/lib/catalog-fields";
 
-interface ColumnMapping {
-  canonical: string;
-  label: string;
-  source: string | null;
-  detected: boolean;
+const FIXED_PREFIX = "fijo:";
+const FIXED_OPTIONS: Partial<Record<CatalogFieldKey, ReadonlyArray<{ value: string; label: string }>>> = {
+  currency: CATALOG_CURRENCIES,
+  selling_uom: CATALOG_UOMS,
+};
+const MAX_SHOWN_ISSUES = 50;
+
+function uploadForm(file: File, mapping: CatalogMapping | null): FormData {
+  const form = new FormData();
+  form.append("file", file);
+  if (mapping) form.append("mapping", JSON.stringify(mapping));
+  return form;
 }
 
-interface PreviewResponse {
-  filename: string;
-  preset: string;
-  erp_type: string;
-  detected_encoding: string;
-  detected_delimiter: string;
-  detected_columns: string[];
-  column_mapping: ColumnMapping[];
-  sample_rows: Array<Record<string, string>>;
-  total_rows: number;
-  valid_rows: number;
-  error_rows: number;
-  warning_rows: number;
-  errors: Array<{ row_number: number; column: string; error_code: string; message: string }>;
-  warnings: Array<{ row_number: number; column: string; error_code: string; message: string }>;
-  diff_summary: { new_skus: number; updated_skus: number; unchanged_skus: number };
+function selectedValue(mapping: CatalogMapping, key: CatalogFieldKey): string {
+  const column = mapping.columns[key];
+  if (column) return `col:${column}`;
+  if (key === "currency" && mapping.currency) return FIXED_PREFIX + mapping.currency;
+  if (key === "selling_uom" && mapping.selling_uom) return FIXED_PREFIX + mapping.selling_uom;
+  return "";
 }
 
-interface ImportSummary {
-  skus_created: number;
-  skus_updated: number;
-  errors_omitted: number;
-  message: string;
+function withSelection(mapping: CatalogMapping, key: CatalogFieldKey, value: string): CatalogMapping {
+  const next = { ...mapping, columns: { ...mapping.columns } };
+  delete next.columns[key];
+  if (key === "currency") delete next.currency;
+  if (key === "selling_uom") delete next.selling_uom;
+  if (value.startsWith("col:")) next.columns[key] = value.slice(4);
+  else if (value && (key === "currency" || key === "selling_uom")) {
+    Object.assign(next, { [key]: value.slice(FIXED_PREFIX.length) });
+  }
+  return next;
 }
 
 export default function CatalogImportPage() {
   const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [preview, setPreview] = useState<PreviewResponse | null>(null);
-  const [summary, setSummary] = useState<ImportSummary | null>(null);
+  const [preview, setPreview] = useState<CatalogImportPreview | null>(null);
+  const [mapping, setMapping] = useState<CatalogMapping>({ columns: {} });
+  const [mappingChanged, setMappingChanged] = useState(false);
+  const [summary, setSummary] = useState<CatalogImportSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // One key per reviewed file: retrying after a lost response does not import twice.
+  const importKey = useRef("");
 
-  async function runPreview(next: File) {
+  async function runPreview(next: File, choice: CatalogMapping | null) {
     setBusy(true);
     setError(null);
     setSummary(null);
-    setPreview(null);
+    if (!choice) setPreview(null);
     setFile(next);
     try {
       if (next.size > 5 * 1024 * 1024) {
         throw new Error("El archivo excede el límite de 5 MB");
       }
-      const form = new FormData();
-      form.append("file", next);
-      const response = await fetch("/api/catalog/import/preview", { method: "POST", body: form });
-      const payload = (await response.json().catch(() => null)) as
-        | (PreviewResponse & { error?: { message?: string } })
-        | null;
-      if (!response.ok) {
-        throw new Error(payload?.error?.message ?? "No se pudo leer el catálogo");
-      }
-      setPreview(payload);
+      const result = await api<CatalogImportPreview>("/api/catalog/import/preview", {
+        method: "POST",
+        body: uploadForm(next, choice),
+      });
+      setPreview(result);
+      setMapping(result.mapping);
+      setMappingChanged(false);
+      importKey.current = newIdempotencyKey();
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo leer el catálogo");
     } finally {
@@ -72,30 +87,27 @@ export default function CatalogImportPage() {
   }
 
   async function commitImport() {
-    if (!file) return;
+    if (!file || !preview) return;
     setBusy(true);
     setError(null);
     try {
-      const form = new FormData();
-      form.append("file", file);
-      const response = await fetch("/api/catalog/import/commit", {
+      // A recognized format is not a choice to remember, so it goes without mapping.
+      const choice = preview.mapping_source === "RECOGNIZED" ? null : mapping;
+      const result = await api<CatalogImportSummary>("/api/catalog/import/commit", {
         method: "POST",
-        headers: { "Idempotency-Key": newIdempotencyKey() },
-        body: form,
+        headers: { "Idempotency-Key": importKey.current },
+        body: uploadForm(file, choice),
       });
-      const payload = (await response.json().catch(() => null)) as
-        | (ImportSummary & { error?: { message?: string } })
-        | null;
-      if (!response.ok) {
-        throw new Error(payload?.error?.message ?? "No se pudo importar el catálogo");
-      }
-      setSummary(payload);
+      setSummary(result);
     } catch (err) {
       setError(err instanceof Error ? err.message : "No se pudo importar el catálogo");
     } finally {
       setBusy(false);
     }
   }
+
+  const missing = CATALOG_FIELDS.filter((field) => field.required && !selectedValue(mapping, field.key));
+  const mustReview = Boolean(preview && (preview.needs_mapping || mappingChanged));
 
   return (
     <main className="mx-auto max-w-5xl space-y-4 px-4 py-6">
@@ -106,8 +118,8 @@ export default function CatalogImportPage() {
           </Link>
           <h2 className="text-2xl font-semibold">Cargar catálogo</h2>
           <p className="text-sm text-slate-500">
-            Importación guiada en 2 minutos. CSV, Excel .xlsx o Microsip .txt. Lectura de solo lectura: VoltQuote
-            no escribe al ERP.
+            Sube tu lista de productos en Excel (.xlsx), CSV o el .txt de Microsip. VoltQuote solo lee el archivo: no
+            cambia nada en tu ERP.
           </p>
         </div>
         <a
@@ -120,7 +132,7 @@ export default function CatalogImportPage() {
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <p className="text-xs uppercase tracking-wide text-slate-500">Paso 1</p>
-        <h3 className="font-semibold">Sube el archivo del ERP</h3>
+        <h3 className="font-semibold">Sube tu archivo</h3>
         <label
           className={`mt-3 flex h-32 cursor-pointer items-center justify-center rounded-lg border-2 border-dashed text-sm ${
             dragOver ? "border-orange-500 bg-orange-50" : "border-slate-300 bg-slate-50"
@@ -134,19 +146,22 @@ export default function CatalogImportPage() {
             e.preventDefault();
             setDragOver(false);
             const next = e.dataTransfer.files[0];
-            if (next) void runPreview(next);
+            if (next && !busy) void runPreview(next, null);
           }}
         >
           <input
             type="file"
             className="hidden"
             accept=".xlsx,.csv,.txt"
+            disabled={busy}
             onChange={(e) => {
               const next = e.target.files?.[0];
-              if (next) void runPreview(next);
+              // Clearing the input lets the user pick the same corrected file again.
+              e.target.value = "";
+              if (next) void runPreview(next, null);
             }}
           />
-          {file ? file.name : "Arrastra .xlsx, .csv o Microsip .txt, o haz clic para elegir"}
+          {file ? file.name : "Arrastra tu archivo aquí o haz clic para elegirlo"}
         </label>
         <p className="mt-2 text-xs text-slate-500">Tamaño máximo: 5 MB.</p>
       </section>
@@ -154,86 +169,131 @@ export default function CatalogImportPage() {
       {preview ? (
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs uppercase tracking-wide text-slate-500">Paso 2</p>
-          <h3 className="font-semibold">Mapeo de columnas y validación</h3>
-          <p className="mt-1 text-sm text-slate-600">
-            Preset {preview.preset} · {preview.erp_type} · {preview.detected_encoding} ·{" "}
-            {preview.detected_delimiter} · {preview.valid_rows} filas válidas
+          <h3 className="font-semibold">Revisa las columnas</h3>
+          <p
+            className={`mt-1 text-sm ${preview.needs_mapping ? "text-amber-900" : "text-slate-600"}`}
+            data-testid="mapping-status"
+          >
+            {mappingStatus(preview)}
           </p>
-          <div className="mt-3 overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-                <tr>
-                  <th className="px-2 py-2">Campo VoltQuote</th>
-                  <th className="px-2 py-2">Columna detectada</th>
-                  <th className="px-2 py-2">Estado</th>
-                </tr>
-              </thead>
-              <tbody>
-                {preview.column_mapping.map((col) => (
-                  <tr key={col.canonical} className="border-t">
-                    <td className="px-2 py-2">{col.label}</td>
-                    <td className="px-2 py-2">{col.source ?? "—"}</td>
-                    <td className="px-2 py-2">{col.detected ? "Detectada" : "Valor por defecto / ausente"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {preview.sample_rows.length > 0 ? (
-            <div className="mt-4 overflow-x-auto">
-              <p className="mb-2 text-sm font-medium">Muestra de filas</p>
-              <table className="min-w-full text-left text-xs">
-                <thead className="bg-slate-50 uppercase text-slate-500">
-                  <tr>
-                    {preview.detected_columns.map((col) => (
-                      <th key={col} className="px-2 py-2">
-                        {col}
-                      </th>
+
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {CATALOG_FIELDS.map((field) => {
+              const value = selectedValue(mapping, field.key);
+              return (
+                <label key={field.key} className="block text-sm">
+                  <span className="font-medium">
+                    {field.label}
+                    {field.required ? <span className="text-rose-700"> (obligatorio)</span> : null}
+                  </span>
+                  {field.hint ? <span className="ml-1 text-xs text-slate-500">{field.hint}</span> : null}
+                  <select
+                    className={`mt-1 w-full rounded border bg-white px-2 py-1.5 ${
+                      field.required && !value ? "border-amber-500" : "border-slate-300"
+                    }`}
+                    value={value}
+                    disabled={busy}
+                    data-testid={`map-${field.key}`}
+                    onChange={(e) => {
+                      setMapping(withSelection(mapping, field.key, e.target.value));
+                      setMappingChanged(true);
+                      setSummary(null);
+                    }}
+                  >
+                    <option value="">{field.required ? "Elige una columna" : "Mi archivo no lo trae"}</option>
+                    {preview.detected_columns.map((column) => (
+                      <option key={column} value={`col:${column}`}>
+                        {column}
+                      </option>
                     ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {preview.sample_rows.map((row, idx) => (
-                    <tr key={idx} className="border-t">
-                      {preview.detected_columns.map((col) => (
-                        <td key={col} className="px-2 py-2">
-                          {row[col] ?? ""}
-                        </td>
-                      ))}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+                    {(FIXED_OPTIONS[field.key] ?? []).map((option) => (
+                      <option key={option.value} value={FIXED_PREFIX + option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              );
+            })}
+          </div>
+
+          {mustReview ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                className="rounded bg-ink-950 px-3 py-2 text-sm text-white disabled:opacity-40"
+                disabled={busy || missing.length > 0}
+                onClick={() => file && void runPreview(file, mapping)}
+              >
+                Revisar con estas columnas
+              </button>
+              {missing.length > 0 ? (
+                <p className="text-sm text-amber-900">
+                  Falta elegir: {missing.map((field) => catalogFieldLabel(field.key)).join(", ")}.
+                </p>
+              ) : null}
             </div>
           ) : null}
-          {preview.warnings.length > 0 || preview.errors.length > 0 ? (
-            <ul className="mt-3 space-y-1 text-sm text-amber-800">
-              {[...preview.errors, ...preview.warnings].slice(0, 12).map((issue, idx) => (
-                <li key={`${issue.row_number}-${idx}`}>
-                  Fila {issue.row_number}: {issue.message}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-3 text-sm text-emerald-800">Sin advertencias de validación en la muestra.</p>
-          )}
-          <p className="mt-2 text-xs text-slate-500">
-            Altas nuevas: {preview.diff_summary.new_skus} · Actualizaciones: {preview.diff_summary.updated_skus}
-          </p>
+
+          {preview.sample_rows.length > 0 ? (
+            <SampleTable
+              title="Primeras filas de tu archivo"
+              headers={preview.detected_columns}
+              rows={preview.sample_rows.map((row) => preview.detected_columns.map((column) => row[column] ?? ""))}
+            />
+          ) : null}
+          {!mustReview && preview.interpreted_rows.length > 0 ? (
+            <SampleTable
+              title="Así se van a guardar"
+              headers={["SKU", "Descripción", "Marca", "Precio de lista", "Unidad"]}
+              rows={preview.interpreted_rows.map((row) => [
+                row.erp_sku_id,
+                row.raw_description,
+                row.brand_raw,
+                row.list_price === null
+                  ? "Sin precio"
+                  : `${row.list_price.toLocaleString("es-MX", { maximumFractionDigits: 6 })} ${row.currency ?? ""}`,
+                row.selling_uom,
+              ])}
+            />
+          ) : null}
         </section>
       ) : null}
 
-      {preview ? (
+      {preview && !mustReview ? (
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs uppercase tracking-wide text-slate-500">Paso 3</p>
-          <h3 className="font-semibold">Importar al catálogo del tenant</h3>
+          <h3 className="font-semibold">Importa los productos</h3>
           <p className="mt-1 text-sm text-slate-600">
-            Se usa la ruta canónica de un salto. `price_updated_at` se conserva y nunca se sustituye por
-            `synced_at`.
+            {preview.valid_rows} productos listos: {preview.diff_summary.new_skus} nuevos,{" "}
+            {preview.diff_summary.updated_skus} con cambios en descripción o unidad y{" "}
+            {preview.diff_summary.unchanged_skus} que ya tenías.
           </p>
+          <p className="mt-1 text-sm text-slate-600">
+            Si el precio de un producto no cambió, conservamos la fecha de precio que ya tenía.
+          </p>
+          {preview.notices.map((notice) => (
+            <p key={notice} className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-sm text-amber-950">
+              {notice}
+            </p>
+          ))}
+          <IssueList
+            title={`${preview.error_rows} filas no se van a importar`}
+            issues={preview.errors}
+            total={preview.error_rows}
+            className="text-rose-800"
+          />
+          <IssueList
+            title={`${preview.warning_rows} avisos por revisar`}
+            issues={preview.warnings}
+            total={preview.warning_rows}
+            className="text-amber-900"
+          />
+          {preview.error_rows === 0 && preview.warning_rows === 0 ? (
+            <p className="mt-3 text-sm text-emerald-800">Todas las filas están bien.</p>
+          ) : null}
           <button
             className="mt-3 rounded bg-ink-950 px-3 py-2 text-sm text-white disabled:opacity-40"
-            disabled={busy}
+            disabled={busy || preview.valid_rows === 0 || summary !== null}
             onClick={() => void commitImport()}
           >
             Importar al catálogo
@@ -243,11 +303,87 @@ export default function CatalogImportPage() {
 
       {busy ? <p className="text-sm text-slate-500">Procesando…</p> : null}
       {summary ? (
-        <p className="rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
-          {summary.message} Los SKUs importados ya se pueden buscar y cotizar en RFQs nuevas.
+        <p className="rounded border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900" role="status">
+          {summary.message} Ya puedes buscarlos y usarlos en cotizaciones nuevas.
         </p>
       ) : null}
-      {error ? <p className="text-sm text-rose-700">{error}</p> : null}
+      {error ? (
+        <p className="text-sm text-rose-700" role="alert">
+          {error}
+        </p>
+      ) : null}
     </main>
+  );
+}
+
+function mappingStatus(preview: CatalogImportPreview): string {
+  if (preview.needs_mapping) {
+    return "No reconocimos todas las columnas de tu archivo. Dinos cuál corresponde a cada dato.";
+  }
+  if (preview.mapping_source === "SAVED") return "Usamos las columnas que elegiste la última vez con este formato.";
+  if (preview.mapping_source === "MANUAL") return "Usamos las columnas que elegiste.";
+  return preview.format_label
+    ? `Reconocimos un archivo de ${preview.format_label}.`
+    : "Reconocimos las columnas de tu archivo.";
+}
+
+function SampleTable({ title, headers, rows }: { title: string; headers: string[]; rows: string[][] }) {
+  return (
+    <div className="mt-4 overflow-x-auto">
+      <p className="mb-2 text-sm font-medium">{title}</p>
+      <table className="min-w-full text-left text-xs">
+        <thead className="bg-slate-50 text-slate-500">
+          <tr>
+            {headers.map((header) => (
+              <th key={header} className="px-2 py-2">
+                {header}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, idx) => (
+            <tr key={idx} className="border-t">
+              {row.map((value, col) => (
+                <td key={col} className="px-2 py-2">
+                  {value}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function IssueList({
+  title,
+  issues,
+  total,
+  className,
+}: {
+  title: string;
+  issues: CatalogIssue[];
+  total: number;
+  className: string;
+}) {
+  if (issues.length === 0) return null;
+  const shown = issues.slice(0, MAX_SHOWN_ISSUES);
+  return (
+    <div className={`mt-3 text-sm ${className}`}>
+      <p className="font-medium">{title}</p>
+      <ul className="mt-1 space-y-1">
+        {shown.map((issue, idx) => (
+          <li key={idx}>
+            {[issue.row_number ? `Fila ${issue.row_number}` : null, issue.erp_sku_id ? `SKU ${issue.erp_sku_id}` : null]
+              .filter(Boolean)
+              .join(", ")}
+            : {issue.message}
+          </li>
+        ))}
+      </ul>
+      {total > shown.length ? <p className="mt-1">Y {total - shown.length} más.</p> : null}
+    </div>
   );
 }

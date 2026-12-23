@@ -7,7 +7,7 @@ import {
 import { D, money2 } from "@voltquote/pricing";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
-import { ensureSeededCustomers, resolveStoredCustomer } from "./customer-service";
+import { assertCustomerAssigned, ensureSeededCustomers, resolveStoredCustomer } from "./customer-service";
 import { ensureSeededInbox, revalidateCopperTtl } from "./quote-service";
 import { loadSandboxCatalog } from "./sandbox-data";
 import {
@@ -234,9 +234,11 @@ export async function markQuoteSent(tenant: TenantContext, rfqId: string, idempo
     throw new ApiError(
       422,
       "QUOTE_NOT_APPROVED",
-      "Solo una cotización aprobada puede marcarse como enviada. APPROVED, SENT, WON, LOST y ERP_EXPORTED son eventos distintos.",
+      "Solo una cotización aprobada puede marcarse como enviada.",
     );
   }
+
+  assertCustomerAssigned(stored.rfq.customer_id);
 
   const catalog = await loadSandboxCatalog();
   revalidateCopperTtl(stored, catalog);
@@ -285,7 +287,9 @@ export async function markQuoteSent(tenant: TenantContext, rfqId: string, idempo
     );
   }
 
+  const sentAt = new Date().toISOString();
   stored.quote = { ...stored.quote, status: "SENT", version: stored.quote.version + 1 };
+  stored.sent_at = sentAt;
   appendAudit({
     id: newId(),
     distributor_id: tenant.distributor_id,
@@ -301,7 +305,7 @@ export async function markQuoteSent(tenant: TenantContext, rfqId: string, idempo
       actor_id: tenant.actor_id,
       viewer_mode: tenant.viewer_mode,
     },
-    created_at: new Date().toISOString(),
+    created_at: sentAt,
   });
   const payload = sentPayload(stored);
   writeIdempotent(tenant.distributor_id, route, idempotency, 200, payload);
@@ -353,7 +357,7 @@ export async function recordLostSale(
       throw new ApiError(
         422,
         "QUOTE_NOT_SENT",
-        "Solo una cotización enviada (SENT) puede marcarse como perdida. APPROVED, SENT, WON, LOST y ERP_EXPORTED no se mezclan.",
+        "Marca la cotización como enviada antes de registrarla como perdida.",
       );
     }
 
@@ -419,7 +423,7 @@ export async function recordLostSale(
     throw new ApiError(
       422,
       "QUOTE_NOT_OPEN_FOR_LINE_LOSS",
-      "Las pérdidas de línea se registran solo en cotizaciones SENT o WON.",
+      "Las partidas perdidas se registran solo en cotizaciones enviadas o ganadas.",
     );
   }
   const line = stored.quote_lines.find((entry) => entry.id === body.line_id);

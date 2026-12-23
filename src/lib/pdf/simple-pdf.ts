@@ -1,7 +1,14 @@
 import { CFDI_NOTICE, COPPER_VALIDITY_DISCLAIMER, NOM_EQUIVALENT_DISCLAIMER } from "../approval-gates";
-import { requiresNomDisclaimer } from "../exception-review";
 import { formatMxn, importeConLetra } from "../money";
-import type { QuotePdfModel } from "./quote-document";
+import {
+  creditTerms,
+  formatDateEsMx,
+  formatQty,
+  isUnpricedLine,
+  lineDescription,
+  substitutionLabel,
+} from "../quote-output";
+import { bankAccountText, fxNote, type QuotePdfModel } from "./quote-document";
 
 function pdfEscape(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)").replace(/[^\x20-\x7E]/g, (ch) => {
@@ -21,6 +28,10 @@ function pdfEscape(text: string): string {
       ü: "u",
       "¿": "?",
       "¡": "!",
+      "·": "-",
+      "—": "-",
+      "÷": "/",
+      "\u00a0": " ",
     };
     return map[ch] ?? "?";
   });
@@ -56,25 +67,33 @@ function pageStream(lines: string[]): string {
 /** Minimal PDF 1.4 writer used when @react-pdf/renderer cannot run on the host. */
 export function renderSimpleQuotePdf(model: QuotePdfModel): Buffer {
   const rows: string[] = [];
+  const { customer, profile, projectName, salesperson } = model;
+  const terms = creditTerms(customer);
+  if (profile?.trade_name) rows.push(profile.trade_name);
   rows.push(model.distributor.legal_name);
-  rows.push(`RFC ${model.distributor.rfc}  Folio ${model.quote.folio}  v${model.quote.version}`);
-  rows.push(`Emision ${model.issuedAt}  Vigencia ${model.quote.valid_until}`);
-  rows.push(`Cliente: ${model.customer?.legal_name ?? "Cliente por confirmar"}`);
-  rows.push(`RFC ${model.customer?.rfc ?? "-"}  ${model.customer?.segment ?? ""}`);
-  rows.push(`Moneda: ${model.quote.currency}  TC USD ${model.totals.fx_rate_applied} MXN/USD`);
+  rows.push(`RFC ${model.distributor.rfc}`);
+  if (profile?.address) rows.push(profile.address);
+  if (profile?.phone) rows.push(`Tel. ${profile.phone}`);
+  if (profile?.email) rows.push(profile.email);
+  rows.push("");
+  rows.push(`Cotización ${model.quote.folio}`);
+  rows.push(`Emisión: ${model.issuedAt}  Vigencia: ${formatDateEsMx(model.quote.valid_until)}`);
+  if (customer) rows.push(`Cliente: ${customer.legal_name}${customer.rfc ? `  RFC ${customer.rfc}` : ""}`);
+  if (terms) rows.push(terms);
+  if (projectName) rows.push(`Obra / Proyecto: ${projectName}`);
+  if (salesperson) {
+    rows.push(`Atendido por: ${[salesperson.name, salesperson.phone, salesperson.email].filter(Boolean).join("  ")}`);
+  }
+  rows.push(`Moneda: ${model.quote.currency}  ${fxNote(model)}`);
   rows.push("");
   rows.push("#  Codigo            Cant  UM      P.Neto        Importe");
   for (const line of model.lines.filter((l) => l.status_override !== "DISCARDED")) {
-    const pending = line.status_override === "POR_COTIZAR";
-    const substituteTag = requiresNomDisclaimer(line)
-      ? line.match_type === "MANUAL"
-        ? " · Cambio de marca"
-        : " · Equivalente"
-      : "";
-    const desc = `${line.sku?.raw_description ?? line.raw_text}${substituteTag}${pending ? " · Por cotizar / Pendiente" : ""}`;
+    const pending = isUnpricedLine(line);
+    const label = substitutionLabel(line);
+    const desc = `${lineDescription(line)}${label ? ` · ${label}` : ""}${pending ? " · Por cotizar / Pendiente" : ""}`;
     rows.push(
       `${String(line.line_number).padEnd(3)} ${(line.sku?.erp_code ?? "-").padEnd(16)} ${
-        pending ? "-" : String(line.quoted_qty)
+        pending ? "-" : formatQty(line.quoted_qty)
       } ${line.quoted_uom}  ${pending ? "-" : formatMxn(line.unit_net_price, model.quote.currency)}  ${
         pending ? "Pendiente" : formatMxn(line.line_total, model.quote.currency)
       }`,
@@ -86,6 +105,8 @@ export function renderSimpleQuotePdf(model: QuotePdfModel): Buffer {
   rows.push(`IVA 16%   ${formatMxn(model.totals.iva_amount, model.quote.currency)}`);
   rows.push(`Total     ${formatMxn(model.totals.grand_total, model.quote.currency)}`);
   rows.push(importeConLetra(model.totals.grand_total, model.quote.currency));
+  if (profile?.delivery_time) rows.push(`Tiempo de entrega: ${profile.delivery_time}`);
+  if (profile?.bank_accounts.length) rows.push("Datos bancarios", ...profile.bank_accounts.map(bankAccountText));
   if (model.totals.has_copper_indexed_lines) rows.push(COPPER_VALIDITY_DISCLAIMER);
   if (model.totals.has_equivalent_lines) rows.push(NOM_EQUIVALENT_DISCLAIMER);
   rows.push(CFDI_NOTICE);

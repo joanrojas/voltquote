@@ -2,9 +2,16 @@ import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { ensureSeededInbox, listRfqs } from "../src/lib/quote-service";
+import {
+  assignQuoteCustomer,
+  createRfq,
+  ensureSeededInbox,
+  getWorkspace,
+  listRfqs,
+} from "../src/lib/quote-service";
+import * as storeModule from "../src/lib/store";
 import {
   cloneStore,
   getStore,
@@ -200,5 +207,37 @@ describe.skipIf(!canRunPostgresTests())("Postgres workspace seed persistence", (
       `SELECT payload->>'revision' FROM workspace_snapshot WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}';`,
     );
     expect(Number(recovered)).toBe(Number(afterConflict) + 1);
+  });
+
+  it("rolls back a customer assignment that loses a revision conflict, and the retry succeeds", async () => {
+    resetAll();
+    delete process.env.VOLTQUOTE_STORE;
+    const tenant = await sandboxTenant();
+    const draft = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_unassigned: true }, "pg-assign");
+    const input = { expected_quote_version: draft.quote.version, customer_id: "cust-CLI-0482" };
+
+    const persist = storeModule.persistStore;
+    const spy = vi.spyOn(storeModule, "persistStore").mockImplementationOnce(async (...args) => {
+      query(`
+        UPDATE workspace_snapshot
+           SET payload = jsonb_set(payload, '{revision}', to_jsonb(((payload->>'revision')::int + 1)))
+         WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}' AND snapshot_key = 'default';
+      `);
+      return persist(...args);
+    });
+    await expect(assignQuoteCustomer(tenant, draft.rfq.id, input)).rejects.toMatchObject({
+      status: 409,
+      code: "STALE_STORE_REVISION",
+    });
+    spy.mockRestore();
+    expect(getStore(SANDBOX_DISTRIBUTOR_ID).rfqs.get(draft.rfq.id)!.rfq.customer_id).toBeNull();
+    const unchanged = await getWorkspace(tenant, draft.rfq.id);
+    expect(unchanged.rfq.customer_id).toBeNull();
+    expect(unchanged.totals.grand_total).toBe(draft.totals.grand_total);
+
+    const assigned = await assignQuoteCustomer(tenant, draft.rfq.id, input);
+    expect(assigned.rfq.customer_id).toBe("cust-CLI-0482");
+    await hydrateStore(SANDBOX_DISTRIBUTOR_ID);
+    expect(getStore(SANDBOX_DISTRIBUTOR_ID).rfqs.get(draft.rfq.id)!.rfq.customer_id).toBe("cust-CLI-0482");
   });
 });

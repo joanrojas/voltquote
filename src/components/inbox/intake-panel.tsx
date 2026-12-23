@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "@/lib/api-client";
 import type { CustomerView } from "@/lib/types";
+import { isSupportedRfqUploadName, UNSUPPORTED_RFQ_UPLOAD_MESSAGE } from "@/lib/upload-limits";
 import { ActionButton } from "@/components/ui/action-button";
 import { AlertBanner, InlineNotice } from "@/components/ui/feedback";
 
@@ -12,8 +13,11 @@ export interface IntakeCreatePayload {
   pasted_text?: string;
   files?: File[];
   customer_id?: string;
+  customer_unassigned?: boolean;
   project_name?: string;
 }
+
+const UNASSIGNED = "UNASSIGNED";
 
 export function IntakePanel({
   customers,
@@ -47,6 +51,8 @@ export function IntakePanel({
   const [quickDiscount, setQuickDiscount] = useState("4");
   const [quickContact, setQuickContact] = useState("");
   const [quickPhone, setQuickPhone] = useState("");
+  const [quickEmail, setQuickEmail] = useState("");
+  const [choiceMissing, setChoiceMissing] = useState(false);
 
   const createCustomer = useMutation({
     mutationFn: () =>
@@ -59,10 +65,12 @@ export function IntakePanel({
           default_discount_pct: Number(quickDiscount),
           contact_name: quickContact || null,
           whatsapp_phone: quickPhone || null,
+          email: quickEmail || null,
         }),
       }),
     onSuccess: async (created) => {
       setCustomerId(created.id);
+      setChoiceMissing(false);
       setQuickOpen(false);
       setQuickName("");
       onNotice(`Comprador ${created.commercial_name} creado`);
@@ -73,12 +81,23 @@ export function IntakePanel({
     },
   });
 
-  function submitFiles(files: File[]) {
-    onCreate({
-      files,
-      customer_id: customerId || undefined,
+  function buyerFields() {
+    return {
+      customer_id: customerId && customerId !== UNASSIGNED ? customerId : undefined,
+      customer_unassigned: customerId === UNASSIGNED || undefined,
       project_name: projectName.trim() || undefined,
-    });
+    };
+  }
+
+  function submit(files?: File[]) {
+    if (!customerId) {
+      setChoiceMissing(true);
+      if (files && !files.some((file) => isSupportedRfqUploadName(file.name))) {
+        onNotice(UNSUPPORTED_RFQ_UPLOAD_MESSAGE);
+      }
+      return;
+    }
+    onCreate({ files, pasted_text: paste.trim() ? paste : undefined, ...buyerFields() });
   }
 
   return (
@@ -96,15 +115,31 @@ export function IntakePanel({
           id="intake-customer"
           className="mt-1 w-full rounded-lg border border-slate-300 p-2 text-sm"
           value={customerId}
-          onChange={(e) => setCustomerId(e.target.value)}
+          aria-invalid={choiceMissing}
+          aria-describedby={choiceMissing ? "intake-customer-error" : undefined}
+          onChange={(e) => {
+            setCustomerId(e.target.value);
+            setChoiceMissing(false);
+          }}
         >
-          <option value="">Cliente predeterminado del sandbox</option>
+          <option value="">Elige un cliente…</option>
+          <option value={UNASSIGNED}>Cliente sin asignar (precio de lista)</option>
           {customers.map((customer) => (
             <option key={customer.id} value={customer.id}>
               {customer.commercial_name}
             </option>
           ))}
         </select>
+        {choiceMissing ? (
+          <p id="intake-customer-error" role="alert" className="mt-1 text-xs text-rose-700">
+            Elige el cliente o «Cliente sin asignar» antes de crear la cotización.
+          </p>
+        ) : null}
+        {customerId === UNASSIGNED ? (
+          <p className="mt-1 text-xs text-slate-600">
+            Se cotiza a precio de lista, sin descuento. Asigna un cliente antes de aprobar o enviar.
+          </p>
+        ) : null}
         <button
           type="button"
           className="mt-2 text-sm text-copper-700 underline"
@@ -154,6 +189,13 @@ export function IntakePanel({
               value={quickPhone}
               onChange={(e) => setQuickPhone(e.target.value)}
             />
+            <input
+              className="w-full rounded border px-2 py-1 text-sm"
+              type="email"
+              placeholder="Correo (opcional)"
+              value={quickEmail}
+              onChange={(e) => setQuickEmail(e.target.value)}
+            />
             <ActionButton
               className="w-full"
               disabled={!quickName.trim()}
@@ -191,7 +233,7 @@ export function IntakePanel({
             e.preventDefault();
             setDragOver(false);
             const files = [...e.dataTransfer.files];
-            if (files.length && !creating) submitFiles(files);
+            if (files.length && !creating) submit(files);
           }}
         >
           <input
@@ -204,11 +246,15 @@ export function IntakePanel({
               const files = [...(e.target.files ?? [])];
               // Reset so the same file can be retried after an error.
               e.target.value = "";
-              if (files.length) submitFiles(files);
+              if (files.length) submit(files);
             }}
           />
           {creating ? "Leyendo lista…" : "Soltar foto o archivo, o hacer clic"}
         </label>
+        <p className="mt-2 text-xs text-slate-500">
+          Puedes soltar varios Excel o CSV a la vez (máx. 8). Si también pegas texto, hazlo antes de soltarlos: todo
+          entra en una sola cotización. La foto o el PDF va solo.
+        </p>
         <textarea
           className="mt-3 h-28 w-full rounded-lg border border-slate-300 p-2 text-sm"
           placeholder="Pega aquí el BOM o el mensaje del cliente…"
@@ -220,13 +266,7 @@ export function IntakePanel({
           disabled={!paste.trim()}
           busy={creating}
           busyLabel="Creando cotización…"
-          onClick={() =>
-            onCreate({
-              pasted_text: paste,
-              customer_id: customerId || undefined,
-              project_name: projectName.trim() || undefined,
-            })
-          }
+          onClick={() => submit()}
         >
           Crear desde texto
         </ActionButton>
@@ -253,8 +293,7 @@ export function IntakePanel({
           onClick={() =>
             onCreate({
               golden_rfq_id: goldenId,
-              customer_id: customerId || undefined,
-              project_name: projectName.trim() || undefined,
+              ...buyerFields(),
             })
           }
         >

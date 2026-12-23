@@ -64,6 +64,7 @@ export function evaluateApprovalGates(
   lines: WorkspaceQuoteLine[],
   distributor: Distributor,
   _user: AppUser,
+  customerId?: string | null,
   creditHold: CreditHoldView | null = null,
 ): ApprovalGateResult[] {
   const live = activeLines(lines);
@@ -185,6 +186,12 @@ export function evaluateApprovalGates(
           ? `${marginIds.length} línea(s) bajo piso de margen — requieren PIN de supervisor`
           : "Márgenes dentro de piso o autorizados",
       line_ids: marginIds,
+    },
+    {
+      code: "UNASSIGNED_CUSTOMER",
+      blocked: customerId === null,
+      message: customerId === null ? "Cliente sin asignar: elige el cliente para poder aprobar" : "Cliente asignado",
+      line_ids: [],
     },
     {
       code: "INCOMPLETE_QUOTE_HEADER",

@@ -7,8 +7,8 @@ export const runtime = "nodejs";
 export async function POST(request: Request) {
   return withTenant(request, async (tenant) => {
     const idempotency = requireIdempotencyKey(request);
-    const file = await readCatalogUpload(request);
-    const summary = await commitCatalogUpload(tenant, file, idempotency);
+    const { file, mapping } = await readCatalogUpload(request);
+    const summary = await commitCatalogUpload(tenant, file, idempotency, mapping);
     return json(summary);
   });
 }

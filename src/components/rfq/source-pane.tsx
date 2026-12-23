@@ -17,6 +17,18 @@ export function SourcePane({
   if (preview.kind === "DOCUMENT") {
     return <DocumentSourcePane rfqId={rfqId} preview={preview} active={active} onSelectLine={onSelectLine} />;
   }
+  if (preview.kind === "MULTI") {
+    return (
+      <>
+        {(preview.parts ?? []).map((part, idx) => (
+          <section key={idx} className="border-b border-slate-100">
+            <h3 className="px-2 py-1.5 text-xs font-semibold text-slate-700">{part.file_name ?? "Texto pegado"}</h3>
+            <SourcePane rfqId={rfqId} preview={part} active={active} onSelectLine={onSelectLine} />
+          </section>
+        ))}
+      </>
+    );
+  }
   if (preview.kind === "EXCEL" || preview.kind === "CSV") {
     return (
       <table className="min-w-full text-xs">
@@ -31,11 +43,11 @@ export function SourcePane({
         </thead>
         <tbody>
           {(preview.rows ?? []).map((row, idx) => {
-            const lineNumber = idx + 1;
+            const lineNumber = row.line_number ?? idx + 1;
             const highlighted = active?.line_number === lineNumber;
             return (
               <tr
-                key={row.row}
+                key={idx}
                 className={highlighted ? "bg-amber-100" : "hover:bg-slate-50"}
                 onClick={() => onSelectLine(lineNumber)}
               >

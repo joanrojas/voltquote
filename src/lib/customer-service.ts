@@ -25,6 +25,71 @@ export function customerIdForErp(erpId: string): string {
   return `cust-${erpId}`;
 }
 
+export const UNASSIGNED_CUSTOMER_LABEL = "Cliente sin asignar";
+
+/** Prices a quote without a buyer: list price, no contract discount. Never stored as a customer. */
+export const UNASSIGNED_CUSTOMER: CanonicalCustomerRecord = {
+  erp_customer_id: "",
+  rfc: "",
+  legal_name: UNASSIGNED_CUSTOMER_LABEL,
+  segment: "MOSTRADOR",
+  price_list_code: "TIER_MOSTRADOR",
+  default_discount_pct: 0,
+  brand_discounts: {},
+  credit_status: "CASH_ONLY",
+  payment_terms_days: 0,
+};
+
+/** Every step that turns a draft into something the buyer receives calls this. */
+export function assertCustomerAssigned(customerId: string | null): void {
+  if (customerId) return;
+  throw new ApiError(
+    422,
+    "CUSTOMER_UNASSIGNED",
+    "La cotización tiene «Cliente sin asignar». Asigna un cliente antes de aprobarla, enviarla o exportarla.",
+  );
+}
+
+/**
+ * E.164 or null. Without "+" only Mexican numbers are accepted: 10 national
+ * digits or 52 plus those digits. WhatsApp still sends the retired mobile
+ * prefix (+52 1 ...), so that "1" is dropped.
+ */
+export function normalizePhone(raw: string | null | undefined): string | null {
+  const trimmed = raw?.trim() ?? "";
+  if (!/^\+?[\d\s().-]+$/.test(trimmed)) return null;
+  let digits = trimmed.replace(/\D/g, "");
+  if (!trimmed.startsWith("+")) {
+    if (/^[1-9]\d{9}$/.test(digits)) digits = `52${digits}`;
+    else if (!/^521?\d{10}$/.test(digits)) return null;
+  }
+  if (/^521\d{10}$/.test(digits)) digits = `52${digits.slice(3)}`;
+  if (digits.startsWith("52") && digits.length !== 12) return null;
+  return /^[1-9]\d{7,14}$/.test(digits) ? `+${digits}` : null;
+}
+
+export function normalizeEmail(raw: string | null | undefined): string | null {
+  const email = raw?.trim().toLowerCase() ?? "";
+  return /^[^\s@<>]+@[^\s@<>]+$/.test(email) ? email : null;
+}
+
+/** Exact contact match inside one tenant. None or several matches return null: never guess a buyer. */
+export function findCustomerByContact(
+  distributorId: string,
+  contact: { phone?: string | null; email?: string | null },
+): StoredCustomer | null {
+  const phone = normalizePhone(contact.phone);
+  const email = normalizeEmail(contact.email);
+  if (!phone && !email) return null;
+  const matches = [...getStore(distributorId).customers.values()].filter(
+    (customer) =>
+      customer.distributor_id === distributorId &&
+      ((phone !== null && normalizePhone(customer.whatsapp_phone) === phone) ||
+        (email !== null && normalizeEmail(customer.email) === email)),
+  );
+  return matches.length === 1 ? matches[0]! : null;
+}
+
 export function toCanonicalCustomer(customer: StoredCustomer): CanonicalCustomerRecord {
   return {
     erp_customer_id: customer.erp_customer_id,
@@ -103,6 +168,7 @@ function toView(customer: StoredCustomer): CustomerView {
     discount_ceiling_pct: discountCeilingFor(customer),
     contact_name: customer.contact_name,
     whatsapp_phone: customer.whatsapp_phone,
+    email: customer.email ?? null,
     payment_terms_days: customer.payment_terms_days,
     credit_status: customer.credit_status,
     source: customer.source,
@@ -222,6 +288,7 @@ export async function createCustomer(
     default_discount_pct: number;
     contact_name?: string | null;
     whatsapp_phone?: string | null;
+    email?: string | null;
   },
 ): Promise<CustomerView> {
   await ensureSeededCustomers(tenant);
@@ -244,6 +311,7 @@ export async function createCustomer(
     default_discount_pct: 0,
     contact_name: input.contact_name?.trim() ? input.contact_name.trim() : null,
     whatsapp_phone: input.whatsapp_phone?.trim() ? input.whatsapp_phone.trim() : null,
+    email: normalizeEmail(input.email),
     segment: mapped.segment,
     price_list_code: mapped.price_list_code,
     brand_discounts: {},

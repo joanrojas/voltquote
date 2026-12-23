@@ -120,6 +120,11 @@ export default function QuotePreviewPage() {
         </ActionButton>
       </div>
 
+      {!data.rfq.customer_id ? (
+        <AlertBanner>
+          Cliente sin asignar: precios de lista. Vuelve al workspace y asigna un cliente para aprobar, enviar o exportar.
+        </AlertBanner>
+      ) : null}
       {data.credit_hold ? <CreditHoldNotice hold={data.credit_hold} /> : null}
       {!approved ? (
         <AlertBanner tone="info">
@@ -138,7 +143,8 @@ export default function QuotePreviewPage() {
         <p className="text-xs uppercase tracking-wide text-slate-500">{data.distributor.legal_name}</p>
         <h3 className="text-xl font-semibold">Cotización {data.quote.folio}</h3>
         <p className="text-sm text-slate-600">
-          {data.customer?.legal_name} · RFC {data.customer?.rfc} · Vigencia {data.quote.valid_until}
+          {data.customer?.legal_name ?? "Cliente sin asignar"}
+          {data.customer?.rfc ? ` · RFC ${data.customer.rfc}` : ""} · Vigencia {data.quote.valid_until}
         </p>
         <p className="mt-2 text-sm">
           Moneda: {data.quote.currency} · Tipo de cambio aplicado: ${data.totals.fx_rate_applied} MXN/USD
@@ -223,20 +229,17 @@ export default function QuotePreviewPage() {
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
         <h3 className="font-semibold">Resumen para WhatsApp</h3>
         <p className="text-xs text-slate-500">
-          Copia este resumen y pégalo en WhatsApp. VoltQuote no envía el mensaje automáticamente.
+          {!approved
+            ? "Esta cotización no está aprobada. Revisa las excepciones y apruébala para poder copiar el mensaje al comprador."
+            : data.quote.pdf_url
+              ? "Copia el mensaje, pégalo en WhatsApp y adjunta el PDF que descargaste. VoltQuote no lo envía automáticamente."
+              : "Descarga el PDF para adjuntarlo tú en WhatsApp junto con este mensaje. VoltQuote no lo envía automáticamente."}
         </p>
         <textarea
-          className="mt-2 h-48 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs"
+          className="mt-2 h-72 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs"
           readOnly
-          value={
-            pdfError
-              ? (data.whatsapp_summary ?? "").replace(
-                  "Adjuntamos PDF con el desglose completo. Quedamos atentos para confirmar pedido.",
-                  "Quedamos atentos para confirmar pedido.",
-                ) || "Aprueba la cotización para generar el resumen determinístico de WhatsApp."
-              : data.whatsapp_summary ??
-                "Aprueba la cotización para generar el resumen determinístico de WhatsApp."
-          }
+          aria-label="Mensaje de WhatsApp para el comprador"
+          value={data.whatsapp_summary ?? ""}
         />
         {copyError ? (
           <div className="mt-2">
@@ -246,7 +249,7 @@ export default function QuotePreviewPage() {
         <ActionButton
           variant="copper"
           className="mt-2"
-          disabled={!data.whatsapp_summary}
+          disabled={!approved || !data.whatsapp_summary}
           onClick={async () => {
             if (!data.whatsapp_summary) {
               setCopyError("No hay resumen de WhatsApp para copiar");
