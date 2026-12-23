@@ -8,6 +8,7 @@ import { D, marginPct, type Decimal } from "@voltquote/pricing";
 import { analyticsWindow, type AnalyticsDetail, type AnalyticsQuery } from "./analytics-schemas";
 import { resolveStoredCustomer, UNASSIGNED_CUSTOMER_LABEL } from "./customer-service";
 import { ApiError } from "./errors";
+import { isLiveLine, isNotCarriedLine } from "./exception-review";
 import {
   aggregateLostSales,
   countedLostSaleEvents,
@@ -15,6 +16,7 @@ import {
   snapshotPesosToCentavos,
 } from "./lost-sales";
 import { quoteLabel } from "./quote-revision-view";
+import { requestedProduct } from "./requested-product";
 import { ensureSeededInbox } from "./quote-service";
 import { getStore } from "./store";
 import type { TenantContext } from "./tenant";
@@ -46,6 +48,12 @@ export interface TopRow {
   quote_count: number;
   /** Sum of line amounts, before IVA. */
   value_centavos: number;
+}
+
+/** Counts only. No buyer, and no text beyond the product that was asked for. */
+export interface NotCarriedRow {
+  product: string;
+  rfq_count: number;
 }
 
 export interface AnalyticsDetailRow {
@@ -89,6 +97,8 @@ export interface OwnerAnalytics {
   };
   top_skus: TopRow[];
   top_brands: TopRow[];
+  /** What buyers asked for and a rep marked as not sold. Most requested first. */
+  not_carried: NotCarriedRow[];
   detail: {
     kind: AnalyticsDetail;
     value: string | null;
@@ -98,12 +108,11 @@ export interface OwnerAnalytics {
   } | null;
 }
 
-/** Same rule as the quote totals: discarded, por-cotizar and unmatched lines carry no money. */
+/** Same rule as the quote totals: lines outside the quote and unmatched lines carry no money. */
 function pricedLines(stored: StoredRfq): WorkspaceQuoteLine[] {
   return stored.quote_lines.filter(
     (line) =>
-      line.status_override !== "DISCARDED" &&
-      line.status_override !== "POR_COTIZAR" &&
+      isLiveLine(line) &&
       Boolean(line.matched_sku_id) &&
       line.line_subtotal > 0,
   );
@@ -224,6 +233,20 @@ function topRows(
       (a, b) =>
         b.quote_count - a.quote_count || b.value_centavos - a.value_centavos || a.key.localeCompare(b.key),
     )
+    .slice(0, TOP_LIMIT);
+}
+
+function notCarriedRows(quotes: StoredRfq[]): NotCarriedRow[] {
+  const groups = new Map<string, Set<string>>();
+  for (const stored of quotes) {
+    for (const line of stored.quote_lines.filter(isNotCarriedLine)) {
+      const product = requestedProduct(line.raw_text);
+      groups.set(product, (groups.get(product) ?? new Set<string>()).add(stored.rfq.id));
+    }
+  }
+  return [...groups.entries()]
+    .map(([product, rfqs]) => ({ product, rfq_count: rfqs.size }))
+    .sort((a, b) => b.rfq_count - a.rfq_count || a.product.localeCompare(b.product, "es-MX"))
     .slice(0, TOP_LIMIT);
 }
 
@@ -352,6 +375,7 @@ export function aggregateOwnerAnalytics(args: {
     },
     top_skus: topRows(pricedStored, skuKey, (line) => line.sku?.raw_description ?? ""),
     top_brands: topRows(pricedStored, brandKey, brandKey),
+    not_carried: notCarriedRows(inRange.map((entry) => entry.stored)),
     detail: buildDetail({
       query: args.query,
       mxn,

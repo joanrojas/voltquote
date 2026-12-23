@@ -9,6 +9,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { newIdempotencyKey } from "@/lib/api-client";
+import { isLiveLine } from "@/lib/exception-review";
 import { quoteActions } from "@/lib/follow-up";
 import type { RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
@@ -181,8 +182,7 @@ export function LostSaleCapture({
     () =>
       workspace.quote_lines.filter(
         (line) =>
-          line.status_override !== "DISCARDED" &&
-          line.status_override !== "POR_COTIZAR" &&
+          isLiveLine(line) &&
           Boolean(line.matched_sku_id) &&
           line.line_total > 0,
       ),

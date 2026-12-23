@@ -8,7 +8,7 @@ import type {
 import { Bm25Index } from "./bm25.js";
 import { catalogIndexText } from "./enrich.js";
 import { hasCleanMpn, normalizeMpn, normalizeText, specRichness, trigramSimilarity } from "./normalize.js";
-import { leadWordInDescription, productAgrees, productNoun } from "./products.js";
+import { leadWordInDescription, namesProduct, productAgrees, productNoun } from "./products.js";
 import {
   expandQueryForRetrieval,
   parseMexicanElectricalQuery,
@@ -49,6 +49,7 @@ export class HybridSkuMatcher {
   private readonly byMpn = new Map<string, EnrichedSkuRecord[]>();
   private readonly bm25 = new Bm25Index();
   private readonly stockBySku = new Map<string, number>();
+  private readonly carriedFamilies = new Map<string, boolean>();
 
   constructor(
     private readonly catalog: EnrichedSkuRecord[],
@@ -277,6 +278,22 @@ export class HybridSkuMatcher {
       match_type,
       extra_flags,
     });
+  }
+
+  /**
+   * Whether an active product of the kind the text names is in the catalog. Null when the text
+   * names no known product. Only for lines without a match: `false` means the distributor does
+   * not sell it, and anything else means the matcher could not tell which one.
+   */
+  carriesProduct(raw: string): boolean | null {
+    const wanted = productNoun(raw);
+    if (!wanted) return null;
+    let carried = this.carriedFamilies.get(wanted.family);
+    if (carried === undefined) {
+      carried = this.catalog.some((sku) => sku.is_active && namesProduct(wanted, sku.raw_description));
+      this.carriedFamilies.set(wanted.family, carried);
+    }
+    return carried;
   }
 
   totalStock(erpSkuId: string): number {

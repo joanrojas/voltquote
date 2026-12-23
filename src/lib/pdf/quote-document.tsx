@@ -4,15 +4,17 @@ import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/render
 import type { CanonicalCustomerRecord, Distributor, Quote } from "@voltquote/schema";
 import { CFDI_NOTICE, COPPER_VALIDITY_DISCLAIMER, NOM_EQUIVALENT_DISCLAIMER } from "../approval-gates";
 import type { BankAccount, DistributorProfile, Salesperson } from "../distributor-profile";
+import { isNotCarriedLine } from "../exception-review";
 import { formatMxn, importeConLetra } from "../money";
 import {
   creditTerms,
   deliveryLabel,
   formatDateEsMx,
   formatQty,
-  isUnpricedLine,
+  lineCode,
   lineDescription,
   substitutionLabel,
+  unpricedLabel,
 } from "../quote-output";
 import type { QuoteTotalsView, WorkspaceQuoteLine } from "../types";
 
@@ -184,24 +186,24 @@ export function QuotePdfDocument({ model }: { model: QuotePdfModel }) {
           {model.lines
             .filter((line) => line.status_override !== "DISCARDED")
             .map((line) => {
-              const pending = isUnpricedLine(line);
+              const pending = unpricedLabel(line);
               const label = substitutionLabel(line);
               const delivery = deliveryLabel(line);
               return (
                 <View key={line.id} style={styles.row} wrap={false}>
                   <Text style={styles.number}>{line.line_number}</Text>
-                  <Text style={styles.code}>{line.sku?.erp_code ?? "—"}</Text>
+                  <Text style={styles.code}>{lineCode(line) ?? "—"}</Text>
                   <Text style={styles.description} hyphenationCallback={splitLongWords}>
                     {lineDescription(line)}
                     {label ? ` · ${label}` : ""}
-                    {pending ? " · Por cotizar / Pendiente" : ""}
+                    {pending ? ` · ${pending}` : ""}
                     {line.conversion_formula ? ` · ${line.conversion_formula}` : ""}
                     {delivery ? ` · ${delivery}` : ""}
                   </Text>
                   <Text style={styles.qty}>{pending ? "—" : line.pack_display ?? formatQty(line.quoted_qty)}</Text>
                   <Text style={styles.uom}>{pending ? line.quoted_uom : line.pack_display ? "" : line.quoted_uom}</Text>
                   <Text style={styles.money}>{pending ? "—" : formatMxn(line.unit_net_price, currency)}</Text>
-                  <Text style={styles.money}>{pending ? "Pendiente" : formatMxn(line.line_total, currency)}</Text>
+                  <Text style={styles.money}>{pending ? (isNotCarriedLine(line) ? "—" : "Pendiente") : formatMxn(line.line_total, currency)}</Text>
                 </View>
               );
             })}

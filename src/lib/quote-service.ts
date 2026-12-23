@@ -26,6 +26,9 @@ import { creditHoldView, evaluateApprovalGates, gatesAreClear } from "./approval
 import {
   applyEffectiveTrafficLight,
   brandsDiffer,
+  isDiscardedLine,
+  isLiveLine,
+  isNotCarriedLine,
   pendingReviewFlags,
   requestedBrandDiffers,
   requiresNomDisclaimer,
@@ -116,10 +119,6 @@ function pinsMatch(provided: string | undefined, expected: string): boolean {
   const left = createHash("sha256").update(provided).digest();
   const right = createHash("sha256").update(expected).digest();
   return timingSafeEqual(left, right);
-}
-
-function isLiveLine(line: WorkspaceQuoteLine): boolean {
-  return line.status_override !== "POR_COTIZAR" && line.status_override !== "DISCARDED";
 }
 
 export function allowedUomsForSku(sku: { selling_uom: string; base_uom?: string } | null): string[] {
@@ -299,7 +298,7 @@ export async function pricingCustomer(
 
 function oldestCopperAgeHours(lines: WorkspaceQuoteLine[]): number | null {
   const ages = lines
-    .filter((line) => line.is_copper_indexed && line.status_override !== "DISCARDED")
+    .filter((line) => line.is_copper_indexed && !isDiscardedLine(line) && !isNotCarriedLine(line))
     .map((line) => line.copper_age_hours)
     .filter((age): age is number => age !== null);
   if (ages.length === 0) return null;
@@ -687,7 +686,7 @@ export function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void
     pack_display: line.pack_display ?? null,
   }));
   const totals = aggregateActiveLines(pricedLike, ctx);
-  const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "DISCARDED");
+  const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && !isDiscardedLine(l) && !isNotCarriedLine(l));
   stored.quote = {
     ...stored.quote,
     subtotal: totals.subtotal,
@@ -701,7 +700,7 @@ export function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void
 }
 
 export function totalsView(stored: StoredRfq): QuoteTotalsView {
-  const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "DISCARDED");
+  const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && !isDiscardedLine(l) && !isNotCarriedLine(l));
   const hasEq = stored.quote_lines.some((l) => requiresNomDisclaimer(l) && isLiveLine(l));
   return {
     currency: stored.quote.currency,
@@ -1195,7 +1194,11 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
     rfq: stored.rfq,
     rfq_lines: stored.rfq_lines,
     quote: stored.quote,
-    quote_lines: stored.quote_lines,
+    quote_lines: stored.quote_lines.map((line) =>
+      line.matched_sku_id
+        ? line
+        : { ...line, not_in_catalog: catalog.matcher.carriesProduct(line.raw_text) === false },
+    ),
     customer,
     distributor: catalog.distributor,
     actor: tenant.user,
@@ -1588,8 +1591,11 @@ export async function patchQuoteLine(
   const rfqLine = stored.rfq_lines.find((l) => l.id === current.rfq_line_id)!;
   const before = { ...current };
 
+  const previousStatus = current.status_override;
   if (body.discard_line) current.status_override = "DISCARDED";
   else if (body.status_override) current.status_override = body.status_override;
+  // Choosing a product for it means the distributor does sell it.
+  else if (body.matched_sku_id && isNotCarriedLine(current)) current.status_override = "ACTIVE";
 
   const nextSku = body.matched_sku_id === undefined ? current.matched_sku_id : body.matched_sku_id;
   const nextMatchType = resolvePatchedMatchType(current, nextSku, body.match_type);
@@ -1820,6 +1826,13 @@ export async function patchQuoteLine(
       after: { matched_sku_id: body.matched_sku_id },
     });
     updated.equivalent_confirmed_by_user_id = null;
+  }
+
+  if ((previousStatus === "NOT_CARRIED") !== isNotCarriedLine(updated)) {
+    audit(tenant, isNotCarriedLine(updated) ? "MARK_NOT_CARRIED" : "UNMARK_NOT_CARRIED", updated.id, {
+      before: { status_override: previousStatus },
+      after: { status_override: updated.status_override },
+    });
   }
 
   applyEffectiveTrafficLight(updated);

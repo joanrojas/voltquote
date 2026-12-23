@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { BomReviewTable } from "@/components/rfq/bom-review-table";
+import { BomReviewTable, type Lane } from "@/components/rfq/bom-review-table";
 import { CREDIT_ACK_ID, CreditHoldNotice } from "@/components/rfq/credit-hold-notice";
 import { MatchDrawer, type CatalogHit } from "@/components/rfq/match-drawer";
 import { nextStep, pendingGates } from "@/components/rfq/next-step";
@@ -14,7 +14,7 @@ import { ActionButton } from "@/components/ui/action-button";
 import { AlertBanner } from "@/components/ui/feedback";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { api, newIdempotencyKey } from "@/lib/api-client";
-import { partitionExceptionReview } from "@/lib/exception-review";
+import { isLiveLine, partitionExceptionReview } from "@/lib/exception-review";
 import { fetchQuotePdf, saveFile } from "@/lib/quote-pdf-client";
 import { lineElementId, SOURCE_KIND_LABEL } from "@/components/rfq/workbench-utils";
 import {
@@ -23,8 +23,6 @@ import {
   shouldOpenOriginalByDefault,
 } from "@/lib/inbox-live";
 import type { ApprovalGateResult, RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
-
-type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR" | "DISCARDED";
 
 export function QuoteWorkbench() {
   const params = useParams<{ id: string }>();
@@ -68,8 +66,8 @@ export function QuoteWorkbench() {
     }
     if (lane === "ALL") return visibleLines;
     if (lane === "DISCARDED") return lines.filter((line) => line.status_override === "DISCARDED");
-    if (lane === "POR_COTIZAR") return visibleLines.filter((line) => line.status_override === "POR_COTIZAR");
-    return visibleLines.filter((line) => line.traffic_light === lane && line.status_override !== "POR_COTIZAR");
+    if (lane === "POR_COTIZAR" || lane === "NOT_CARRIED") return visibleLines.filter((line) => line.status_override === lane);
+    return visibleLines.filter((line) => line.traffic_light === lane && isLiveLine(line));
   }, [lane, lines, partitioned.exceptions, partitioned.greens, showGreens]);
 
   const active = lines.find((line) => line.id === activeId) ?? visible[0] ?? null;
@@ -98,7 +96,9 @@ export function QuoteWorkbench() {
         kind: "ok",
         text: payload.discard_line
           ? "Línea descartada. Puedes restaurarla en el filtro Descartadas."
-          : "Línea actualizada",
+          : payload.status_override === "NOT_CARRIED"
+            ? "Marcada como «No lo manejamos». El mensaje al cliente lo dirá."
+            : "Línea actualizada",
       });
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
       setBusyLine(null);

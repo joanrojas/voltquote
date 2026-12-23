@@ -16,6 +16,16 @@ export function isPorCotizarLine(line: Pick<WorkspaceQuoteLine, "status_override
   return line.status_override === "POR_COTIZAR";
 }
 
+/** The distributor does not sell what the buyer asked for. */
+export function isNotCarriedLine(line: Pick<WorkspaceQuoteLine, "status_override">): boolean {
+  return line.status_override === "NOT_CARRIED";
+}
+
+/** A line that is part of the quote: it has a price, or it still needs one before approval. */
+export function isLiveLine(line: Pick<WorkspaceQuoteLine, "status_override">): boolean {
+  return !isDiscardedLine(line) && !isPorCotizarLine(line) && !isNotCarriedLine(line);
+}
+
 export function requiresNomDisclaimer(
   line: Pick<WorkspaceQuoteLine, "match_type" | "nom_disclaimer_required">,
 ): boolean {
@@ -113,11 +123,17 @@ export interface LineAttentionReason {
 export function lineAttentionReasons(line: WorkspaceQuoteLine): LineAttentionReason[] {
   if (!line.matched_sku_id || line.match_type === "UNMATCHED") {
     return [
-      {
-        code: "UNMATCHED",
-        reason: "No se identificó un SKU del catálogo.",
-        action: "Búscalo en el catálogo o márcala Por Cotizar.",
-      },
+      line.not_in_catalog
+        ? {
+            code: "NOT_IN_CATALOG",
+            reason: "No está en tu catálogo.",
+            action: "Avísale al cliente con un toque, o búscalo con otro nombre.",
+          }
+        : {
+            code: "UNMATCHED",
+            reason: "No entendí esta línea.",
+            action: "Búscala en el catálogo, pregúntale al cliente o márcala Por Cotizar.",
+          },
     ];
   }
   const flags = new Set(resolvedFlags(line).filter((flag) => flag !== "USD_FX_APPLIED"));
@@ -156,6 +172,7 @@ export function lineAttentionReasons(line: WorkspaceQuoteLine): LineAttentionRea
 export function lineStatusLabel(line: Pick<WorkspaceQuoteLine, "status_override" | "traffic_light">): string {
   if (isDiscardedLine(line)) return "Descartada";
   if (isPorCotizarLine(line)) return "Por cotizar";
+  if (isNotCarriedLine(line)) return "No lo manejamos";
   if (line.traffic_light === "GREEN") return "Verde";
   return line.traffic_light === "YELLOW" ? "Revisar" : "Bloqueada";
 }
@@ -227,7 +244,7 @@ export function applyEffectiveTrafficLight(line: WorkspaceQuoteLine): WorkspaceQ
 export function isExceptionLine(
   line: Pick<WorkspaceQuoteLine, "status_override" | "traffic_light">,
 ): boolean {
-  if (isDiscardedLine(line)) return false;
+  if (isDiscardedLine(line) || isNotCarriedLine(line)) return false;
   if (isPorCotizarLine(line)) return true;
   return line.traffic_light === "RED" || line.traffic_light === "YELLOW";
 }

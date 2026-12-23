@@ -7,6 +7,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { deliveryTimeCoversZeroStock } from "@/lib/delivery-time";
 import {
+  isLiveLine,
+  isNotCarriedLine,
   lineAttentionReasons,
   lineStatusLabel,
   needsReadingReview,
@@ -53,9 +55,9 @@ function isDraft(ctx: LineContext): boolean {
   return ctx.data.quote.status === "DRAFT";
 }
 
-/** Discarded and "Por cotizar" lines have no price to show or edit. */
+/** Discarded, "Por cotizar" and "No lo manejamos" lines have no price to show or edit. */
 function isUnquoted(line: WorkspaceQuoteLine): boolean {
-  return line.status_override === "DISCARDED" || line.status_override === "POR_COTIZAR";
+  return !isLiveLine(line);
 }
 
 export function lineReasons(line: WorkspaceQuoteLine) {
@@ -69,7 +71,7 @@ function needsReview(line: WorkspaceQuoteLine): boolean {
 export function LineStatus({ line }: { line: WorkspaceQuoteLine }) {
   return (
     <div className="flex items-center gap-1">
-      <StatusBadge tone={trafficTone(line.traffic_light)}>{lineStatusLabel(line)}</StatusBadge>
+      <StatusBadge tone={isNotCarriedLine(line) ? "neutral" : trafficTone(line.traffic_light)}>{lineStatusLabel(line)}</StatusBadge>
       <span className="vq-tabular">{line.line_number}</span>
     </div>
   );
@@ -412,12 +414,18 @@ export function LineMargin({ line, ctx }: LinePartProps) {
   );
 }
 
+const NOT_CARRIED_ACTION = "No lo manejamos";
+
 /** Mark as pending, restore and discard. The buttons sit side by side on a phone. */
 export function LineStateActions({ line, ctx }: LinePartProps) {
   if (!isDraft(ctx)) return null;
   const actions: Array<{ label: string; patch: Record<string, unknown> }> = [];
   if (line.traffic_light === "RED" && !isUnquoted(line)) {
     actions.push({ label: "Marcar Por Cotizar", patch: { status_override: "POR_COTIZAR" } });
+  }
+  // A line that is not in the catalog has this as its main button, next to the reason.
+  if (line.traffic_light !== "GREEN" && !isUnquoted(line) && !line.not_in_catalog) {
+    actions.push({ label: NOT_CARRIED_ACTION, patch: { status_override: "NOT_CARRIED" } });
   }
   if (isUnquoted(line)) actions.push({ label: "Restaurar línea", patch: { status_override: "ACTIVE" } });
   if (line.status_override !== "DISCARDED") {
@@ -460,6 +468,19 @@ export function LineReasons({ line, ctx }: LinePartProps) {
           </li>
         ))}
       </ul>
+      {isDraft(ctx) && line.not_in_catalog ? (
+        <ActionButton
+          variant="secondary"
+          className="px-2 py-2 text-xs md:py-1"
+          disabled={ctx.busyLine === line.id}
+          onClick={(event) => {
+            event.stopPropagation();
+            ctx.onPatch({ lineId: line.id, status_override: "NOT_CARRIED" });
+          }}
+        >
+          {NOT_CARRIED_ACTION}
+        </ActionButton>
+      ) : null}
       {isDraft(ctx) && needsReview(line) ? (
         <ActionButton
           variant="secondary"

@@ -221,6 +221,8 @@ export function OwnerDashboardView({ report, customers }: OwnerDashboard) {
           filters={filters}
         />
       </section>
+
+      <NotCarried rows={report.not_carried} />
     </main>
   );
 }
@@ -382,6 +384,27 @@ function Detail({ report }: { report: OwnerAnalytics }) {
   );
 }
 
+function NotCarried({ rows }: { rows: OwnerAnalytics["not_carried"] }) {
+  return (
+    <section className={PANEL} data-testid="tablero-no-manejamos">
+      <h3 className="font-semibold">Lo que piden y no manejas</h3>
+      <p className="text-xs text-slate-500">Por número de solicitudes con partidas marcadas «No lo manejamos».</p>
+      {rows.length === 0 ? (
+        <p className="mt-3 text-sm text-slate-600">Nadie ha marcado productos así en este periodo.</p>
+      ) : (
+        <DataTable headers={["Producto", "Solicitudes"]}>
+          {rows.map((row) => (
+            <tr key={row.product} className="border-t">
+              <td className="px-2 py-2">{row.product}</td>
+              <NumberCell>{row.rfq_count}</NumberCell>
+            </tr>
+          ))}
+        </DataTable>
+      )}
+    </section>
+  );
+}
+
 function TopTable({
   title,
   header,
@@ -423,7 +446,7 @@ function TopTable({
   );
 }
 
-const LEFT_HEADERS = new Set(["Folio", "Comprador", "Estado", "Registrada", "Recibida", "Motivo", "SKU", "Marca"]);
+const LEFT_HEADERS = new Set(["Folio", "Comprador", "Estado", "Registrada", "Recibida", "Motivo", "SKU", "Marca", "Producto"]);
 
 function DataTable({ headers, children }: { headers: string[]; children: ReactNode }) {
   return (

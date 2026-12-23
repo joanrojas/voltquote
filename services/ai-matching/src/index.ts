@@ -4,6 +4,7 @@ export * from "./slang.js";
 export * from "./enrich.js";
 export * from "./bm25.js";
 export * from "./match.js";
+export { productNoun, type ProductNoun } from "./products.js";
 export * from "./extract.js";
 export * from "./eval.js";
 export * from "./messy-suite.js";

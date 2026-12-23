@@ -1,13 +1,15 @@
 import { CFDI_NOTICE, COPPER_VALIDITY_DISCLAIMER, NOM_EQUIVALENT_DISCLAIMER } from "../approval-gates";
+import { isNotCarriedLine } from "../exception-review";
 import { formatMxn, importeConLetra } from "../money";
 import {
   creditTerms,
   deliveryLabel,
   formatDateEsMx,
   formatQty,
-  isUnpricedLine,
+  lineCode,
   lineDescription,
   substitutionLabel,
+  unpricedLabel,
 } from "../quote-output";
 import { bankAccountText, fxNote, type QuotePdfModel } from "./quote-document";
 
@@ -89,14 +91,14 @@ export function renderSimpleQuotePdf(model: QuotePdfModel): Buffer {
   rows.push("");
   rows.push("#  Codigo            Cant  UM      P.Neto        Importe");
   for (const line of model.lines.filter((l) => l.status_override !== "DISCARDED")) {
-    const pending = isUnpricedLine(line);
+    const pending = unpricedLabel(line);
     const label = substitutionLabel(line);
-    const desc = `${lineDescription(line)}${label ? ` · ${label}` : ""}${pending ? " · Por cotizar / Pendiente" : ""}`;
+    const desc = `${lineDescription(line)}${label ? ` · ${label}` : ""}${pending ? ` · ${pending}` : ""}`;
     rows.push(
-      `${String(line.line_number).padEnd(3)} ${(line.sku?.erp_code ?? "-").padEnd(16)} ${
+      `${String(line.line_number).padEnd(3)} ${(lineCode(line) ?? "-").padEnd(16)} ${
         pending ? "-" : line.pack_display ?? formatQty(line.quoted_qty)
       } ${line.pack_display ? "" : line.quoted_uom}  ${pending ? "-" : formatMxn(line.unit_net_price, model.quote.currency)}  ${
-        pending ? "Pendiente" : formatMxn(line.line_total, model.quote.currency)
+        pending ? (isNotCarriedLine(line) ? "-" : "Pendiente") : formatMxn(line.line_total, model.quote.currency)
       }`,
     );
     rows.push(`    ${desc}`);

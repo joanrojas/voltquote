@@ -1,3 +1,4 @@
+import { isDiscardedLine, isNotCarriedLine } from "@/lib/exception-review";
 import type { SourcePreview, WorkspaceQuoteLine } from "@/lib/types";
 
 export const QUOTE_STATUS_LABEL: Record<string, string> = {
@@ -49,7 +50,7 @@ export function lineElementId(lineId: string): string {
 /** Oldest server-computed copper age among live copper-indexed lines. Display only. */
 export function oldestCopperAgeHours(lines: WorkspaceQuoteLine[]): number | null {
   const ages = lines
-    .filter((line) => line.is_copper_indexed && line.status_override !== "DISCARDED")
+    .filter((line) => line.is_copper_indexed && !isDiscardedLine(line) && !isNotCarriedLine(line))
     .map((line) => line.copper_age_hours)
     .filter((age): age is number => age !== null);
   if (ages.length === 0) return null;

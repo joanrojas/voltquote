@@ -25,7 +25,7 @@ import {
 } from "./line-parts";
 import { lineElementId } from "./workbench-utils";
 
-type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR" | "DISCARDED";
+export type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR" | "NOT_CARRIED" | "DISCARDED";
 
 function stopRowClick(event: { stopPropagation: () => void }) {
   event.stopPropagation();
@@ -72,6 +72,8 @@ export function BomReviewTable({
     ],
     ["POR_COTIZAR", `Por Cotizar (${lines.filter((line) => line.status_override === "POR_COTIZAR").length})`],
   ];
+  const notCarriedCount = lines.filter((line) => line.status_override === "NOT_CARRIED").length;
+  if (notCarriedCount > 0 || lane === "NOT_CARRIED") lanes.push(["NOT_CARRIED", `No manejamos (${notCarriedCount})`]);
   const discardedCount = lines.filter((line) => line.status_override === "DISCARDED").length;
   if (discardedCount > 0 || lane === "DISCARDED") lanes.push(["DISCARDED", `Descartadas (${discardedCount})`]);
 

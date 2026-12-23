@@ -11,9 +11,8 @@ import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
-import { requiresNomDisclaimer } from "@/lib/exception-review";
 import { importeConLetra } from "@/lib/money";
-import { deliveryLabel } from "@/lib/quote-output";
+import { deliveryLabel, lineCode, lineDescription, substitutionLabel, unpricedLabel } from "@/lib/quote-output";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 import { fetchQuotePdf, saveFile } from "@/lib/quote-pdf-client";
 import { quoteLabel } from "@/lib/quote-revision-view";
@@ -159,20 +158,17 @@ export default function QuotePreviewPage() {
               {data.quote_lines
                 .filter((line) => line.status_override !== "DISCARDED")
                 .map((line) => {
-                  const pending = line.status_override === "POR_COTIZAR";
+                  const pending = unpricedLabel(line);
+                  const substitution = substitutionLabel(line);
                   const delivery = deliveryLabel(line);
                   return (
                     <tr key={line.id} className="border-t">
                       <td className="vq-tabular px-2 py-2">{line.line_number}</td>
-                      <td className="px-2 py-2 font-mono text-xs">{line.sku?.erp_code ?? "—"}</td>
+                      <td className="px-2 py-2 font-mono text-xs">{lineCode(line) ?? "—"}</td>
                       <td className="px-2 py-2">
-                        {line.sku?.raw_description ?? line.raw_text}
-                        {requiresNomDisclaimer(line)
-                          ? line.match_type === "MANUAL"
-                            ? " · Cambio de marca"
-                            : " · Equivalente"
-                          : ""}
-                        {pending ? " · Por cotizar / Pendiente" : ""}
+                        {lineDescription(line)}
+                        {substitution ? ` · ${substitution}` : ""}
+                        {pending ? ` · ${pending}` : ""}
                         {delivery ? <div className="text-xs text-slate-600">{delivery}</div> : null}
                       </td>
                       <td className="vq-tabular px-2 py-2">

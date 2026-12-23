@@ -20,7 +20,8 @@ export const SANDBOX_REP_ID = "00000000-0000-4000-8000-000000000101";
 export const SANDBOX_SUPERVISOR_ID = "00000000-0000-4000-8000-000000000102";
 export const TENANT_B_ID = "00000000-0000-4000-8000-000000000099";
 
-export type LineStatusOverride = "ACTIVE" | "POR_COTIZAR" | "DISCARDED";
+/** NOT_CARRIED: the distributor does not sell it. The buyer is told, and the owner sees the count. */
+export type LineStatusOverride = "ACTIVE" | "POR_COTIZAR" | "NOT_CARRIED" | "DISCARDED";
 
 export type MarginReasonCode =
   | "COMPETITOR_MATCH"
@@ -87,6 +88,8 @@ export interface WorkspaceQuoteLine extends Omit<QuoteLine, "candidate_alternati
   stock_by_branch: BranchStockView[];
   qty_available_total: number;
   sku: SkuView | null;
+  /** Set on the workspace response for lines without a match. Follows the current catalog, so it is not stored. */
+  not_in_catalog?: boolean;
   equivalence_type: EquivalenceType | null;
   mount_compatible: boolean | null;
   compatibility_notes: string | null;

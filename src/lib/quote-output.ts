@@ -1,5 +1,5 @@
 import type { CanonicalCustomerRecord, Quote } from "@voltquote/schema";
-import { isPorCotizarLine, requiresNomDisclaimer } from "./exception-review";
+import { isNotCarriedLine, isPorCotizarLine, requiresNomDisclaimer } from "./exception-review";
 import { confirmedDeliveryTime } from "./delivery-time";
 import type { WorkspaceQuoteLine } from "./types";
 
@@ -14,7 +14,18 @@ export function isApprovedForBuyer(quote: Pick<Quote, "status" | "approved_by_us
 }
 
 export function isUnpricedLine(line: WorkspaceQuoteLine): boolean {
-  return isPorCotizarLine(line) || !line.matched_sku_id || Boolean(line.uom_error);
+  return isPorCotizarLine(line) || isNotCarriedLine(line) || !line.matched_sku_id || Boolean(line.uom_error);
+}
+
+/** Null when the line has a price. */
+export function unpricedLabel(line: WorkspaceQuoteLine): string | null {
+  if (isNotCarriedLine(line)) return "No lo manejamos";
+  return isUnpricedLine(line) ? "Por cotizar / Pendiente" : null;
+}
+
+/** A product we do not sell keeps no code, even when the matcher had proposed one. */
+export function lineCode(line: WorkspaceQuoteLine): string | null {
+  return isNotCarriedLine(line) ? null : (line.sku?.erp_code ?? null);
 }
 
 export function quoteQtyLabel(line: WorkspaceQuoteLine): string {
@@ -22,11 +33,11 @@ export function quoteQtyLabel(line: WorkspaceQuoteLine): string {
 }
 
 export function lineDescription(line: WorkspaceQuoteLine): string {
-  return (line.sku?.raw_description ?? line.raw_text).replace(/\s+/g, " ").trim();
+  return ((isNotCarriedLine(line) ? null : line.sku?.raw_description) ?? line.raw_text).replace(/\s+/g, " ").trim();
 }
 
 export function substitutionLabel(line: WorkspaceQuoteLine): string | null {
-  if (!requiresNomDisclaimer(line)) return null;
+  if (isNotCarriedLine(line) || !requiresNomDisclaimer(line)) return null;
   return line.match_type === "MANUAL" ? "Cambio de marca" : "Equivalente";
 }
 

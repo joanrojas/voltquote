@@ -13,7 +13,7 @@ const PatchQuoteLineSchema = z
     expected_quote_version: z.number().int().positive(),
     matched_sku_id: z.string().nullable().optional(),
     match_type: z.enum(["EXACT", "EQUIVALENT", "MANUAL", "UNMATCHED"]).optional(),
-    status_override: z.enum(["ACTIVE", "POR_COTIZAR", "DISCARDED"]).optional(),
+    status_override: z.enum(["ACTIVE", "POR_COTIZAR", "NOT_CARRIED", "DISCARDED"]).optional(),
     quoted_qty: z.number().finite().positive().optional(),
     quoted_uom: z.string().min(1).optional(),
     requested_qty: z.number().finite().positive().optional(),

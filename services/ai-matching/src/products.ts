@@ -77,6 +77,11 @@ export function productAgrees(wanted: ProductNoun | null, description: string): 
   return !offered || offered.family === wanted.family;
 }
 
+/** Unlike `productAgrees`, a description that names no product is not evidence of this one. */
+export function namesProduct(wanted: ProductNoun, description: string): boolean {
+  return wanted.known ? descriptionNoun(description)?.family === wanted.family : productAgrees(wanted, description);
+}
+
 const NOT_A_PRODUCT_WORD =
   /^(?:HOLA|NECESIT\w*|OCUP\w*|QUIER\w*|COTIZ\w*|PIEZAS?|PZAS?|ROLLOS?|METROS?|TRAMOS?|CAJAS?|PAQUETES?|PARA|POR|CON|DEL|LOS|LAS|UNA|COMO|FAVOR|UNOS|UNAS|SUPER|TIPO|MARCA|URGENTE)$/;
 
