@@ -45,6 +45,7 @@ export interface SkuView {
   canonical_brand: string;
   brand_raw: string;
   selling_uom: string;
+  pack_size?: number | null;
   is_copper_indexed: boolean;
   category: string;
   busbar_family?: string;
@@ -96,6 +97,8 @@ export interface WorkspaceQuoteLine extends Omit<QuoteLine, "candidate_alternati
   discount_ceiling_pct: number;
   allowed_uoms: string[];
   uom_error?: string | null;
+  pack_display?: string | null;
+  pack_size_override?: number | null;
   discount_is_manual?: boolean;
   discount_manual_sku_id?: string | null;
   /** Why a photo/PDF line must be compared with the original. Null when the reading is clear. */
@@ -145,7 +148,8 @@ export interface ApprovalGateResult {
     | "UNASSIGNED_CUSTOMER"
     | "INCOMPLETE_QUOTE_HEADER"
     | "NO_PRICED_LINES"
-    | "DISCOUNT_CEILING";
+    | "DISCOUNT_CEILING"
+    | "UNRESOLVED_PACK_SIZE";
   blocked: boolean;
   message: string;
   line_ids: string[];
@@ -345,6 +349,7 @@ export interface PatchQuoteLineRequest {
   discount_pct?: number;
   discard_line?: boolean;
   confirm_uom?: boolean;
+  pack_size?: number;
   confirm_reading?: boolean;
   confirm_review?: boolean;
   /** Text sets or reconfirms it for the current SKU, quantity and unit; null removes it. */

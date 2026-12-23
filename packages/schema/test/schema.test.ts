@@ -158,6 +158,28 @@ describe("canonical Zod validators", () => {
     expect(sku.sat_clave_unidad).toBe("MTR");
   });
 
+  it("accepts a stored box pack size and rejects a non-positive size", () => {
+    const base = {
+      erp_sku_id: "TAU-8X1",
+      erp_code: "TAU-8X1",
+      manufacturer_part_number: "TAU-8X1",
+      raw_description: "TORNILLO AUTORROSCANTE 8X1",
+      brand_raw: "GENERICO",
+      category_raw: "TORNILLERIA",
+      selling_uom: "PZA",
+      base_uom: "PZA",
+      pack_conversion_factor: 1,
+      pack_size: 100,
+      is_copper_indexed: false,
+      is_active: true,
+      sat_clave_prod_serv: "31161500",
+      updated_at: "2026-12-20T08:00:00-06:00",
+    };
+    expect(CanonicalSkuRecordSchema.parse(base).pack_size).toBe(100);
+    expect(() => CanonicalSkuRecordSchema.parse({ ...base, pack_size: 0 })).toThrow();
+    expect(() => CanonicalSkuRecordSchema.parse({ ...base, pack_size: 10.5 })).toThrow();
+  });
+
   it("rejects a SKU missing pack_conversion_factor", () => {
     expect(() =>
       CanonicalSkuRecordSchema.parse({

@@ -130,6 +130,10 @@ export function allowedUomsForSku(sku: { selling_uom: string; base_uom?: string 
     set.add("M");
     set.add("RLL100");
   }
+  if (sku.base_uom === "PZA" || sku.selling_uom === "PZA" || sku.selling_uom === "CJA10") {
+    set.add("CJA10");
+    set.add("PZA");
+  }
   return [...set];
 }
 
@@ -242,6 +246,7 @@ export function enrichCandidates(
           stock: catalog.stockBySku.get(candidate.erp_sku_id) ?? [],
           requested_qty,
           requested_uom,
+          pack_size_override: sku.pack_size ?? null,
           category: sku.category,
           match_confidence: candidate.score,
           match_type: "EXACT",
@@ -313,6 +318,7 @@ function skuView(catalog: SandboxCatalog, skuId: string | null) {
     canonical_brand: sku.canonical_brand,
     brand_raw: sku.brand_raw,
     selling_uom: sku.selling_uom,
+    pack_size: sku.pack_size ?? null,
     is_copper_indexed: sku.is_copper_indexed,
     category: sku.category,
     busbar_family: sku.structured_specs.busbar_family,
@@ -467,6 +473,7 @@ export function priceRfqLine(args: {
       extra_flags: args.extra_flags,
       discount_pct: args.discount_pct,
       extra_discount_override_pct: args.extra_discount_override_pct,
+      pack_size_override: sku.pack_size ?? args.preserve?.pack_size_override ?? null,
     },
     ctx,
   );
@@ -546,6 +553,8 @@ export function priceRfqLine(args: {
     discount_ceiling_pct: discountCeilingPct(customer, sku.brand_raw),
     allowed_uoms: allowedUomsForSku(sku),
     uom_error: priced.uom_error,
+    pack_display: priced.pack_display,
+    pack_size_override: sku.pack_size ? null : (preserve.pack_size_override ?? null),
     discount_is_manual: preserve.discount_is_manual ?? false,
     discount_manual_sku_id: preserve.discount_manual_sku_id ?? null,
     reading_note: preserve.reading_note ?? null,
@@ -675,6 +684,7 @@ export function recomputeQuote(stored: StoredRfq, catalog: SandboxCatalog): void
     flags: line.flags,
     lock_reason: line.lock_reason,
     uom_error: line.uom_error ?? (line.flags.includes("UOM_ERROR") ? "UOM_ERROR" : null),
+    pack_display: line.pack_display ?? null,
   }));
   const totals = aggregateActiveLines(pricedLike, ctx);
   const hasCopper = stored.quote_lines.some((l) => l.is_copper_indexed && l.status_override !== "DISCARDED");
@@ -1590,6 +1600,13 @@ export async function patchQuoteLine(
 
   const requested_qty = body.requested_qty ?? body.quoted_qty ?? current.requested_qty;
   const requested_uom = body.requested_uom ?? body.quoted_uom ?? current.requested_uom;
+  let nextPackSizeOverride = current.pack_size_override ?? null;
+  if (body.pack_size !== undefined) {
+    if (!Number.isInteger(body.pack_size) || body.pack_size <= 0) {
+      throw new ApiError(400, "VALIDATION_ERROR", "Las piezas por caja deben ser un entero mayor que cero");
+    }
+    nextPackSizeOverride = body.pack_size;
+  }
   if (!Number.isFinite(requested_qty) || requested_qty <= 0) {
     throw new ApiError(400, "VALIDATION_ERROR", "La cantidad debe ser un número mayor a cero");
   }
@@ -1645,25 +1662,31 @@ export async function patchQuoteLine(
       status_override: current.status_override,
       discount_is_manual: discountIsManual,
       discount_manual_sku_id: discountManualSkuId,
+      pack_size_override: skuChanged ? null : nextPackSizeOverride,
     },
   });
   updated.discount_is_manual = discountIsManual;
   updated.discount_manual_sku_id = discountManualSkuId;
 
+  const packSizeChanged =
+    (updated.pack_size_override ?? null) !== (current.pack_size_override ?? null) ||
+    updated.quoted_qty !== current.quoted_qty;
   if (
     commercialPatchChanged(current, {
       sku: updated.matched_sku_id,
       qty: updated.requested_qty,
       uom: updated.requested_uom,
       discount: updated.discount_pct,
-    })
+    }) ||
+    packSizeChanged
   ) {
     clearLineApprovals(updated);
   }
   if (
     skuChanged ||
     updated.requested_qty !== current.requested_qty ||
-    updated.requested_uom !== current.requested_uom
+    updated.requested_uom !== current.requested_uom ||
+    packSizeChanged
   ) {
     updated.review_confirmation = null;
     updated.delivery_time =

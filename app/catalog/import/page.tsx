@@ -244,7 +244,7 @@ export default function CatalogImportPage() {
           {!mustReview && preview.interpreted_rows.length > 0 ? (
             <SampleTable
               title="Así se van a guardar"
-              headers={["SKU", "Descripción", "Marca", "Precio de lista", "Unidad"]}
+              headers={["SKU", "Descripción", "Marca", "Precio de lista", "Unidad", "Piezas por caja"]}
               rows={preview.interpreted_rows.map((row) => [
                 row.erp_sku_id,
                 row.raw_description,
@@ -253,6 +253,7 @@ export default function CatalogImportPage() {
                   ? "Sin precio"
                   : `${row.list_price.toLocaleString("es-MX", { maximumFractionDigits: 6 })} ${row.currency ?? ""}`,
                 row.selling_uom,
+                row.pack_size == null ? "Sin dato" : String(row.pack_size),
               ])}
             />
           ) : null}

@@ -79,6 +79,7 @@ export const CanonicalSkuRecordSchema = z.object({
   selling_uom: z.string().min(1),
   base_uom: z.string().min(1),
   pack_conversion_factor: z.number().positive(),
+  pack_size: z.number().int().positive().nullable().optional(),
   is_copper_indexed: z.boolean(),
   is_active: z.boolean(),
   sat_clave_prod_serv: z.string().min(1),

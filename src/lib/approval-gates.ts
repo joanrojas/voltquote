@@ -1,6 +1,12 @@
 import type { CanonicalCustomerRecord, Distributor, Quote } from "@voltquote/schema";
 import { needsDeliveryReconfirm } from "./delivery-time";
-import { flagReason, needsReadingReview, pendingReviewFlags, requiresNomDisclaimer } from "./exception-review";
+import {
+  flagReason,
+  isMissingBoxSizeQuestion,
+  needsReadingReview,
+  pendingReviewFlags,
+  requiresNomDisclaimer,
+} from "./exception-review";
 import type { AppUser, ApprovalGateResult, CreditHoldView, StoredRfq, WorkspaceQuoteLine } from "./types";
 
 const CREDIT_HOLD_LABEL: Record<string, string> = {
@@ -116,6 +122,7 @@ export function evaluateApprovalGates(
     !quote.valid_until ||
     !distributor.id;
   const pricedLines = live.filter((line) => Boolean(line.matched_sku_id) && line.line_subtotal > 0);
+  const packSizeIds = live.filter((line) => isMissingBoxSizeQuestion(line.uom_error)).map((line) => line.id);
 
   return [
     {
@@ -212,6 +219,15 @@ export function evaluateApprovalGates(
           ? "Falta cliente, moneda, tipo de cambio, vigencia o partidas"
           : "Encabezado completo",
       line_ids: [],
+    },
+    {
+      code: "UNRESOLVED_PACK_SIZE",
+      blocked: packSizeIds.length > 0,
+      message:
+        packSizeIds.length > 0
+          ? `${packSizeIds.length} línea(s) esperan cuántas piezas trae la caja`
+          : "Tamaños de caja confirmados",
+      line_ids: packSizeIds,
     },
     {
       code: "NO_PRICED_LINES",

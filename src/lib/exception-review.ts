@@ -1,4 +1,4 @@
-import { trafficLightFor } from "@voltquote/pricing";
+import { MISSING_BOX_SIZE_QUESTION, trafficLightFor } from "@voltquote/pricing";
 import type { MatchType, QuoteLineFlag, TrafficLight } from "@voltquote/schema";
 import {
   confirmedDeliveryTime,
@@ -201,11 +201,18 @@ export function needsReadingReview(
   return Boolean(line.reading_note) && !line.reading_confirmed_by_user_id;
 }
 
+export function isMissingBoxSizeQuestion(error: string | null | undefined): boolean {
+  return error === MISSING_BOX_SIZE_QUESTION;
+}
+
 export function effectiveTrafficLight(line: WorkspaceQuoteLine): TrafficLight {
   if (line.match_type === "UNMATCHED" || !line.matched_sku_id) return "RED";
   const uomError = lineUomError(line);
-  if (uomError) return "RED";
-  const light = trafficLightFor(resolvedFlags(line), trafficMatchType(line), uomError);
+  const missingBox = isMissingBoxSizeQuestion(uomError);
+  if (uomError && !missingBox) return "RED";
+  const flags = missingBox ? resolvedFlags(line).filter((flag) => flag !== "UOM_ERROR") : resolvedFlags(line);
+  const light = trafficLightFor(flags, trafficMatchType(line), missingBox ? null : uomError);
+  if (missingBox && light !== "RED") return "YELLOW";
   const needsAttention =
     needsReadingReview(line) || needsDeliveryReconfirm(line) || line.flags.includes("ZERO_STOCK");
   return light === "GREEN" && needsAttention ? "YELLOW" : light;

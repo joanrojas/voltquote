@@ -14,7 +14,11 @@ export function isApprovedForBuyer(quote: Pick<Quote, "status" | "approved_by_us
 }
 
 export function isUnpricedLine(line: WorkspaceQuoteLine): boolean {
-  return isPorCotizarLine(line) || !line.matched_sku_id;
+  return isPorCotizarLine(line) || !line.matched_sku_id || Boolean(line.uom_error);
+}
+
+export function quoteQtyLabel(line: WorkspaceQuoteLine): string {
+  return line.pack_display ?? `${line.quoted_qty} ${line.quoted_uom}`;
 }
 
 export function lineDescription(line: WorkspaceQuoteLine): string {
