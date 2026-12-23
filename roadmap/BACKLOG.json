@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-23T12:59:09Z"
+    "updated_at": "2026-12-23T13:34:56Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -1377,8 +1377,8 @@
       "effort": "S",
       "depends_on": ["UX-CLARITY"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/77",
       "context": "In the example message, chalupas, pliers, and screws are not in the demo catalog. The seller sees the same red line for \"we do not sell it\" and \"we could not read it\", and lost demand is not recorded.",
       "decision": "Separate the two cases. For a product that is not carried, one tap adds \"No lo manejamos\" to the buyer's message and lets the rest of the quote continue. Count these requests for the owner, without buyer names.",
       "acceptance": [
@@ -1396,7 +1396,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Return to discarding the line.",
-      "evidence": [],
+      "evidence": [
+        "#77 a line without a match says whether the product is not sold or was not understood; one tap tells the buyer and lets the quote continue; the owner sees the most requested products that are not sold, without buyer data"
+      ],
       "blocked_reason": ""
     },
     {
