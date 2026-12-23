@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
 import { ActionButton } from "@/components/ui/action-button";
 import { StatusBadge, quoteStatusTone } from "@/components/ui/status-badge";
-import { FIRST_RESPONSE_GOAL, quoteSla } from "@/components/inbox/quote-queue";
+import { draftWaitingLabel } from "@/lib/follow-up";
 import { copperTtlLabel } from "@/lib/money";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 import { quoteLabel } from "@/lib/quote-revision-view";
@@ -14,7 +13,6 @@ import { reviewLinesLabel, type NextStep } from "./next-step";
 import { ProjectControl } from "./project-control";
 import {
   QUOTE_STATUS_LABEL,
-  bulkGreenShortcut,
   channelLabel,
   oldestCopperAgeHours,
   segmentLabel,
@@ -25,13 +23,11 @@ export function WorkbenchHeader({
   step,
   copied,
   pdfBusy,
-  bulkBusy,
   approveBusy,
   canApprove,
   blockedMessages,
   onPdf,
   onCopyWhatsApp,
-  onBulkGreen,
   onApprove,
   onLinesAdded,
   onReviewLines,
@@ -41,21 +37,17 @@ export function WorkbenchHeader({
   step: NextStep;
   copied: boolean;
   pdfBusy: boolean;
-  bulkBusy: boolean;
   approveBusy: boolean;
   canApprove: boolean;
   blockedMessages: string[];
   onPdf: () => void;
   onCopyWhatsApp: () => void;
-  onBulkGreen: () => void;
   onApprove: () => void;
   onLinesAdded: (firstLineId: string | null) => void;
   onReviewLines: () => void;
   onReviewCredit: () => void;
 }) {
-  const [shortcut, setShortcut] = useState("Ctrl+Enter");
-  useEffect(() => setShortcut(bulkGreenShortcut(navigator.userAgent)), []);
-  const sla = quoteSla(data.quote.status, data.rfq.received_at);
+  const waiting = draftWaitingLabel(data.quote.status, data.rfq.received_at);
   const copperAge = oldestCopperAgeHours(data.quote_lines);
   const copperLabel = copperTtlLabel(copperAge, data.distributor.copper_ttl_hours);
   const approved =
@@ -89,11 +81,7 @@ export function WorkbenchHeader({
             </StatusBadge>
             <StatusBadge tone="neutral">{channelLabel(data.rfq.channel)}</StatusBadge>
             <StatusBadge tone="neutral">Rev. {data.revision ?? 1}</StatusBadge>
-            {sla ? (
-              <StatusBadge tone={sla.tone} title={FIRST_RESPONSE_GOAL}>
-                {sla.label}
-              </StatusBadge>
-            ) : null}
+            {waiting ? <span className="text-xs text-slate-600">{waiting}</span> : null}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <h2 className="min-w-0 truncate text-lg font-semibold text-ink-950">
@@ -136,24 +124,6 @@ export function WorkbenchHeader({
           ) : null}
           <div className="flex flex-wrap gap-2 lg:justify-end">
             {step.id === "add-lines" ? null : <AddLinesControl data={data} onAdded={onLinesAdded} />}
-            {draft ? (
-              <ActionButton
-                variant="secondary"
-                busy={bulkBusy}
-                busyLabel="Aprobando verdes…"
-                disabled={
-                  data.quote_lines.every(
-                    (line) =>
-                      line.traffic_light !== "GREEN" ||
-                      line.status_override !== "ACTIVE" ||
-                      Boolean(line.green_confirmed_by_user_id),
-                  )
-                }
-                onClick={onBulkGreen}
-              >
-                Aprobar Verdes <span className="ml-1 hidden md:inline">({shortcut})</span>
-              </ActionButton>
-            ) : null}
             {draft && step.id !== "approve" ? approveButton : null}
             <Link className="inline-flex items-center text-sm text-copper-700 underline" href={`/rfqs/${data.rfq.id}/preview`}>
               Vista previa

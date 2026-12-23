@@ -6,7 +6,7 @@ import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { requiresNomDisclaimer } from "@/lib/exception-review";
-import { formatConfidence, formatPct } from "@/lib/money";
+import { formatPct } from "@/lib/money";
 import { plainSpanish } from "@/lib/plain-copy";
 import type { WorkspaceQuoteLine } from "@/lib/types";
 import { seriesMountCue } from "./workbench-utils";
@@ -116,9 +116,7 @@ export function MatchDrawer({
                 {alt.erp_code ?? alt.erp_sku_id} · {alt.canonical_brand ?? ""}
               </p>
               <p className="text-xs text-slate-600">{alt.raw_description}</p>
-              <p className="mt-1 text-xs text-slate-500">
-                {formatConfidence(alt.score)} · {plainSpanish(alt.reason)}
-              </p>
+              <p className="mt-1 text-xs text-slate-500">{plainSpanish(alt.reason)}</p>
               <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-700">
                 <MoneyCell amount={alt.unit_net_price ?? null} />
                 <span className="vq-tabular">Existencia {alt.qty_available_total ?? "—"}</span>

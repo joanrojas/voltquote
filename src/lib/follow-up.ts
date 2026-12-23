@@ -119,6 +119,12 @@ export function formatElapsed(ms: number): string {
   return `${Math.floor(hours / 24)} días`;
 }
 
+/** Only a draft still owes the buyer an answer. */
+export function draftWaitingLabel(status: QuoteStatus, receivedAt: string, now = Date.now()): string | null {
+  const received = parseTime(receivedAt);
+  return status === "DRAFT" && received !== null ? `Recibida hace ${formatElapsed(now - received)}` : null;
+}
+
 export function validityLabel(validity: QuoteValidity | null, now: Date): string {
   if (!validity) return "Sin vigencia registrada";
   const subject = validity.limited_by === "COBRE" ? "Cobre: " : "";

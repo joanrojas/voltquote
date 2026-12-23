@@ -13,7 +13,7 @@ import {
   pendingReviewFlags,
   requiresNomDisclaimer,
 } from "@/lib/exception-review";
-import { copperTtlLabel, formatConfidence, formatPct } from "@/lib/money";
+import { copperTtlLabel, formatPct } from "@/lib/money";
 import { plainSpanish } from "@/lib/plain-copy";
 import type { RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
@@ -68,15 +68,10 @@ function needsReview(line: WorkspaceQuoteLine): boolean {
 
 export function LineStatus({ line }: { line: WorkspaceQuoteLine }) {
   return (
-    <>
-      <div className="flex items-center gap-1">
-        <StatusBadge tone={trafficTone(line.traffic_light)}>{lineStatusLabel(line)}</StatusBadge>
-        <span className="vq-tabular">{line.line_number}</span>
-      </div>
-      <div className={`mt-1 ${HINT}`} title="Qué tan parecido es el SKU a lo solicitado">
-        {formatConfidence(line.match_confidence)}
-      </div>
-    </>
+    <div className="flex items-center gap-1">
+      <StatusBadge tone={trafficTone(line.traffic_light)}>{lineStatusLabel(line)}</StatusBadge>
+      <span className="vq-tabular">{line.line_number}</span>
+    </div>
   );
 }
 
@@ -113,6 +108,12 @@ export function LineRequested({ line, ctx, repAdded }: LinePartProps & { repAdde
   );
 }
 
+/** Why the matcher proposed this SKU. Null once a person picks one it did not suggest. */
+export function matchReason(line: Pick<WorkspaceQuoteLine, "matched_sku_id" | "candidate_alternatives">): string | null {
+  const match = line.candidate_alternatives.find((entry) => entry.erp_sku_id === line.matched_sku_id);
+  return match?.reason ? plainSpanish(match.reason) : null;
+}
+
 export function LineMatch({ line, ctx }: LinePartProps) {
   return (
     <>
@@ -126,6 +127,7 @@ export function LineMatch({ line, ctx }: LinePartProps) {
         {line.sku ? `${line.sku.erp_code} · ${line.sku.canonical_brand}` : "Sin SKU identificado"}
       </button>
       <div className="text-slate-500">{line.sku?.raw_description}</div>
+      {matchReason(line) ? <div className={HINT}>{matchReason(line)}</div> : null}
       {line.sku?.busbar_family || line.sku?.mount ? (
         <div className="mt-1 text-xs text-slate-600 md:text-[10px]">
           Serie {line.sku.busbar_family ?? "—"} · Montaje {line.sku.mount ?? "—"}

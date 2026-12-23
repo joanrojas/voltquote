@@ -1845,20 +1845,26 @@ export async function patchQuoteLine(
   };
 }
 
+/** Marks the live green lines as accepted by this person and returns the ones that were not yet. */
+function acceptGreenLines(lines: WorkspaceQuoteLine[], userId: string): string[] {
+  const accepted: string[] = [];
+  for (const line of lines) {
+    applyEffectiveTrafficLight(line);
+    if (line.traffic_light === "GREEN" && isLiveLine(line) && !line.green_confirmed_by_user_id) {
+      line.green_confirmed_by_user_id = userId;
+      accepted.push(line.id);
+    }
+  }
+  return accepted;
+}
+
 export async function bulkApproveGreen(tenant: TenantContext, rfqId: string, expectedVersion: number) {
   await hydrateStore(tenant.distributor_id);
   await ensureSeededInbox(tenant);
   const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
   requireDraft(stored);
   assertVersion(stored, expectedVersion);
-  const approved: string[] = [];
-  for (const line of stored.quote_lines) {
-    applyEffectiveTrafficLight(line);
-    if (line.traffic_light === "GREEN" && isLiveLine(line) && !line.green_confirmed_by_user_id) {
-      line.green_confirmed_by_user_id = tenant.user.id;
-      approved.push(line.id);
-    }
-  }
+  const approved = acceptGreenLines(stored.quote_lines, tenant.user.id);
   if (approved.length === 0) {
     throw new ApiError(
       422,
@@ -2067,6 +2073,7 @@ export async function approveQuote(
     });
   }
 
+  const acceptedGreens = acceptGreenLines(stored.quote_lines, tenant.user.id);
   stored.quote = {
     ...stored.quote,
     status: "APPROVED",
@@ -2079,6 +2086,7 @@ export async function approveQuote(
     folio: stored.quote.folio,
     approved_by_user_id: tenant.user.id,
     grand_total: stored.quote.grand_total,
+    accepted_green_line_ids: acceptedGreens,
   });
   await persistStore(tenant.distributor_id);
   const workspace = await getWorkspace(tenant, rfqId);

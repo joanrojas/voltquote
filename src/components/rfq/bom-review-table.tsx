@@ -84,7 +84,7 @@ export function BomReviewTable({
       }
       detail={
         lane === "EXCEPTION"
-          ? "Aprueba las líneas verdes o cambia a Todas para revisar la lista completa."
+          ? "Al aprobar la cotización se aceptan. Cambia a Todas para revisar la lista completa."
           : "Cambia de filtro para revisar otras partidas."
       }
     />

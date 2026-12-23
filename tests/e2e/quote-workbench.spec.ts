@@ -35,7 +35,6 @@ test.describe("Quote workbench redesign", () => {
     await expect(reasons).toContainText("La existencia no cubre la cantidad cotizada.");
     await expect(page.getByTestId("bom-review-table").getByText("Revisar", { exact: true })).toBeVisible();
     await expect(page.getByText(/Máximo permitido: \d/)).toBeVisible();
-    await expect(page.getByRole("button", { name: "Aprobar Verdes (Ctrl+Enter)" })).toBeVisible();
     await expect(approve).toBeDisabled();
 
     await page.getByRole("button", { name: "Descartar línea" }).click();
