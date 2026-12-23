@@ -1477,7 +1477,7 @@
       "depends_on": ["UX-CATALOG"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/79",
       "context": "ERP sync is deferred because the pilot's ERP is unknown. An Excel or CSV export does not depend on the ERP, and the import already remembers the column mapping.",
       "decision": "Make the repeat load take one step. Accept the export by upload or as an attachment to a private address per distributor from an approved sender. Show what changed before applying unusual changes. No ERP-specific code.",
       "acceptance": [
