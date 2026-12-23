@@ -20,7 +20,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       throw new ApiError(
         400,
         "VALIDATION_ERROR",
-        "Datos de aprobación inválidos: expected_quote_version es obligatorio",
+        "Falta la versión de la cotización. Recarga la página e inténtalo de nuevo.",
       );
     }
     const workspace = await approveQuote(

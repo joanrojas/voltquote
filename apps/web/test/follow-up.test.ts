@@ -206,7 +206,7 @@ describe("next actions", () => {
     expect(sent).toContain(">Perdida<");
     expect(sent).not.toContain("Marcar como enviada");
     const lost = panel("LOST", "SIN_STOCK");
-    expect(lost).toContain("Sin stock");
+    expect(lost).toContain("Sin existencia");
     for (const markup of [approved, sent, panel("WON"), lost]) {
       expect(markup).not.toMatch(/APPROVED|SENT|WON|LOST|SIN_STOCK|snapshot/);
     }

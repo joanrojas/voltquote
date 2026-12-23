@@ -1,4 +1,4 @@
-import type { WorkspaceQuoteLine } from "@/lib/types";
+import type { SourcePreview, WorkspaceQuoteLine } from "@/lib/types";
 
 export const QUOTE_STATUS_LABEL: Record<string, string> = {
   DRAFT: "Borrador",
@@ -23,6 +23,31 @@ export function channelLabel(channel: string): string {
     default:
       return channel;
   }
+}
+
+const SEGMENT_LABEL: Record<string, string> = {
+  MOSTRADOR: "Mostrador",
+  ELECTRICISTA: "Electricista",
+  CONTRATISTA: "Contratista",
+  TABLERISTA: "Tablerista",
+  INDUSTRIAL_MRO: "Industrial",
+};
+
+export function segmentLabel(segment: string): string {
+  return SEGMENT_LABEL[segment] ?? segment;
+}
+
+export const SOURCE_KIND_LABEL: Record<SourcePreview["kind"], string> = {
+  TEXT: "Texto",
+  EXCEL: "Excel",
+  CSV: "CSV",
+  DOCUMENT: "Foto o PDF",
+  MULTI: "Varios archivos",
+};
+
+/** Anchor used to bring a line into view from the header. */
+export function lineElementId(lineId: string): string {
+  return `partida-${lineId}`;
 }
 
 /** Oldest server-computed copper age among live copper-indexed lines. Display only. */

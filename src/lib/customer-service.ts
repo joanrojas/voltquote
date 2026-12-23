@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { CanonicalCustomerRecord } from "@voltquote/schema";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import {
@@ -10,7 +11,7 @@ import {
 import { ApiError } from "./errors";
 import { newId } from "./ids";
 import { loadSandboxCatalog } from "./sandbox-data";
-import { getStore, hydrateStore, persistStore } from "./store";
+import { cloneStore, commitStoreWith, getStore, hydrateStore, persistStore } from "./store";
 import type { TenantContext } from "./tenant";
 import type {
   CommercialTerms,
@@ -20,6 +21,7 @@ import type {
   StoredCustomer,
 } from "./types";
 import { COMMERCIAL_TERMS } from "./types";
+import { MAX_STORED_AUDIT_EVENTS } from "./upload-limits";
 
 export function customerIdForErp(erpId: string): string {
   return `cust-${erpId}`;
@@ -88,6 +90,53 @@ export function findCustomerByContact(
         (email !== null && normalizeEmail(customer.email) === email)),
   );
   return matches.length === 1 ? matches[0]! : null;
+}
+
+const CONTACT_FIELDS = ["contact_name", "whatsapp_phone", "email"] as const;
+export type CustomerContactInput = Partial<Pick<CustomerView, (typeof CONTACT_FIELDS)[number]>>;
+
+/** `contact_warnings` names contacts shared with another customer, which inbound matching skips. */
+export type WithContactWarnings<T> = T & { contact_warnings: string[] };
+
+function parsePhone(raw: string | null | undefined): string | null {
+  if (!raw?.trim()) return null;
+  const phone = normalizePhone(raw);
+  if (phone) return phone;
+  throw new ApiError(
+    400,
+    "VALIDATION_ERROR",
+    "El teléfono de WhatsApp no es válido. Escribe 10 dígitos o incluye la lada internacional, por ejemplo +52 81 1234 5678.",
+  );
+}
+
+function parseEmail(raw: string | null | undefined): string | null {
+  if (!raw?.trim()) return null;
+  const email = normalizeEmail(raw);
+  if (email && z.string().email().safeParse(email).success) return email;
+  throw new ApiError(
+    400,
+    "VALIDATION_ERROR",
+    "El correo no es válido. Escríbelo completo, por ejemplo compras@empresa.mx.",
+  );
+}
+
+function sharedContactWarnings(customer: StoredCustomer): string[] {
+  const others = [...getStore(customer.distributor_id).customers.values()].filter(
+    (other) => other.distributor_id === customer.distributor_id && other.id !== customer.id,
+  );
+  const phone = normalizePhone(customer.whatsapp_phone);
+  const email = normalizeEmail(customer.email);
+  const warn = (label: string, sharing: StoredCustomer[]) => {
+    if (sharing.length === 0) return [];
+    const names = sharing.map((other) => `«${other.commercial_name}»`).join(", ");
+    return [
+      `${label} también está registrado en ${names}. Mientras se comparta, las cotizaciones que lleguen de ese contacto quedarán como «${UNASSIGNED_CUSTOMER_LABEL}».`,
+    ];
+  };
+  return [
+    ...warn("Este WhatsApp", phone ? others.filter((other) => normalizePhone(other.whatsapp_phone) === phone) : []),
+    ...warn("Este correo", email ? others.filter((other) => normalizeEmail(other.email) === email) : []),
+  ];
 }
 
 export function toCanonicalCustomer(customer: StoredCustomer): CanonicalCustomerRecord {
@@ -290,7 +339,7 @@ export async function createCustomer(
     whatsapp_phone?: string | null;
     email?: string | null;
   },
-): Promise<CustomerView> {
+): Promise<WithContactWarnings<CustomerView>> {
   await ensureSeededCustomers(tenant);
   if (!COMMERCIAL_TERMS.includes(input.commercial_terms)) {
     throw new ApiError(400, "VALIDATION_ERROR", "Las condiciones comerciales no son válidas");
@@ -310,8 +359,8 @@ export async function createCustomer(
     commercial_terms: input.commercial_terms,
     default_discount_pct: 0,
     contact_name: input.contact_name?.trim() ? input.contact_name.trim() : null,
-    whatsapp_phone: input.whatsapp_phone?.trim() ? input.whatsapp_phone.trim() : null,
-    email: normalizeEmail(input.email),
+    whatsapp_phone: parsePhone(input.whatsapp_phone),
+    email: parseEmail(input.email),
     segment: mapped.segment,
     price_list_code: mapped.price_list_code,
     brand_discounts: {},
@@ -323,14 +372,53 @@ export async function createCustomer(
   stored.default_discount_pct = assertDiscountAgainstPricingCeiling(stored, input.default_discount_pct);
   getStore(tenant.distributor_id).customers.set(id, stored);
   await persistStore(tenant.distributor_id);
-  return toView(stored);
+  return { ...toView(stored), contact_warnings: sharedContactWarnings(stored) };
+}
+
+/** Edits contact data only. Existing quotes keep their buyer and prices. */
+export async function updateCustomerContact(
+  tenant: TenantContext,
+  customerId: string,
+  input: CustomerContactInput,
+): Promise<WithContactWarnings<CustomerView>> {
+  await ensureSeededCustomers(tenant);
+  const stored = resolveStoredCustomer(tenant.distributor_id, customerId);
+  if (!stored) throw new ApiError(404, "NOT_FOUND", "Comprador no encontrado");
+
+  const updated: StoredCustomer = { ...stored };
+  if (input.contact_name !== undefined) updated.contact_name = input.contact_name?.trim() || null;
+  if (input.whatsapp_phone !== undefined) updated.whatsapp_phone = parsePhone(input.whatsapp_phone);
+  if (input.email !== undefined) updated.email = parseEmail(input.email);
+
+  const changedFields = CONTACT_FIELDS.filter((field) => (updated[field] ?? null) !== (stored[field] ?? null));
+  if (changedFields.length > 0) {
+    const next = cloneStore(getStore(tenant.distributor_id));
+    next.customers.set(stored.id, updated);
+    // Field names only: phones and emails are personal data.
+    next.audit = [
+      ...next.audit,
+      {
+        id: newId(),
+        distributor_id: tenant.distributor_id,
+        user_id: tenant.user.id,
+        actor_id: tenant.actor_id,
+        entity_type: "customer",
+        entity_id: stored.id,
+        action: "UPDATE_CUSTOMER_CONTACT",
+        payload: { changed_fields: changedFields, actor_id: tenant.actor_id, viewer_mode: tenant.viewer_mode },
+        created_at: new Date().toISOString(),
+      },
+    ].slice(-MAX_STORED_AUDIT_EVENTS);
+    await commitStoreWith(tenant.distributor_id, next, { postgres: async () => {}, file: () => () => {} });
+  }
+  return { ...toView(updated), contact_warnings: sharedContactWarnings(updated) };
 }
 
 export async function getCustomerDetail(
   tenant: TenantContext,
   customerId: string,
   listBuyerRfqs: (tenant: TenantContext, customerId: string) => Promise<RfqListItem[]>,
-): Promise<CustomerDetailView> {
+): Promise<WithContactWarnings<CustomerDetailView>> {
   await ensureSeededCustomers(tenant);
   const stored = resolveStoredCustomer(tenant.distributor_id, customerId);
   if (!stored) throw new ApiError(404, "NOT_FOUND", "Comprador no encontrado");
@@ -346,6 +434,7 @@ export async function getCustomerDetail(
   const closed = status_breakdown.won + status_breakdown.lost;
   return {
     ...toView(stored),
+    contact_warnings: sharedContactWarnings(stored),
     rfqs,
     status_breakdown,
     close_rate: closed === 0 ? null : status_breakdown.won / closed,

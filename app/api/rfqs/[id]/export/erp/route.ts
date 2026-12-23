@@ -13,7 +13,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const idempotency = requireIdempotencyKey(request);
     const body = exportBody.safeParse(await request.json().catch(() => null));
     if (!body.success) {
-      throw new ApiError(400, "VALIDATION_ERROR", "Indica el formato ERP en un objeto JSON válido.");
+      throw new ApiError(400, "VALIDATION_ERROR", "Elige el formato del ERP e inténtalo de nuevo.");
     }
     const format = parseErpOrderFormat(body.data.format);
     const artifact = await exportWonOrder(tenant, id, format, idempotency);

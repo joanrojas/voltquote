@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/api-client";
+import type { WithContactWarnings } from "@/lib/customer-service";
 import type { CustomerView } from "@/lib/types";
 
 const TERMS_LABEL: Record<string, string> = {
@@ -22,6 +23,7 @@ export function CustomersDirectory() {
   const [discount, setDiscount] = useState("4");
   const [contact, setContact] = useState("");
   const [phone, setPhone] = useState("");
+  const [email, setEmail] = useState("");
   const [notice, setNotice] = useState<string | null>(null);
 
   const customers = useQuery({
@@ -31,7 +33,7 @@ export function CustomersDirectory() {
 
   const create = useMutation({
     mutationFn: () =>
-      api<CustomerView>("/api/customers", {
+      api<WithContactWarnings<CustomerView>>("/api/customers", {
         method: "POST",
         body: JSON.stringify({
           commercial_name: name,
@@ -40,6 +42,7 @@ export function CustomersDirectory() {
           default_discount_pct: Number(discount),
           contact_name: contact || null,
           whatsapp_phone: phone || null,
+          email: email || null,
         }),
       }),
     onSuccess: async (created) => {
@@ -48,6 +51,7 @@ export function CustomersDirectory() {
       setRfc("");
       setContact("");
       setPhone("");
+      setEmail("");
       await queryClient.invalidateQueries({ queryKey: ["customers"] });
     },
     onError: (error: Error) => setNotice(error.message || "No se pudo guardar el comprador"),
@@ -58,7 +62,7 @@ export function CustomersDirectory() {
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <h2 className="text-lg font-semibold">Nuevo comprador</h2>
         <p className="mt-1 text-sm text-slate-600">
-          El RFC es metadato comercial. El descuento se valida contra el techo de la lista de precios.
+          El RFC es opcional. El descuento no puede pasar del tope de la lista de precios.
         </p>
         <input
           className="mt-3 w-full rounded border px-2 py-1 text-sm"
@@ -96,6 +100,16 @@ export function CustomersDirectory() {
           value={phone}
           onChange={(e) => setPhone(e.target.value)}
         />
+        <input
+          className="mt-2 w-full rounded border px-2 py-1 text-sm"
+          type="email"
+          placeholder="Correo (opcional)"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <p className="mt-1 text-xs text-slate-500">
+          Las cotizaciones que lleguen de este WhatsApp o correo se asignarán a este comprador.
+        </p>
         <button
           className="mt-3 w-full rounded bg-ink-950 px-3 py-2 text-sm text-white disabled:opacity-50"
           disabled={!name.trim() || create.isPending}
@@ -104,6 +118,11 @@ export function CustomersDirectory() {
           {create.isPending ? "Guardando…" : "Guardar comprador"}
         </button>
         {notice ? <p className="mt-2 text-sm text-slate-700">{notice}</p> : null}
+        {create.data?.contact_warnings.map((warning) => (
+          <p key={warning} className="mt-2 rounded border border-amber-200 bg-amber-50 p-2 text-sm text-amber-950">
+            {warning}
+          </p>
+        ))}
         {create.error ? <p className="mt-2 text-sm text-rose-700">{(create.error as Error).message}</p> : null}
       </section>
 
@@ -111,7 +130,7 @@ export function CustomersDirectory() {
         <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
           <div>
             <h2 className="text-lg font-semibold">Compradores</h2>
-            <p className="text-sm text-slate-500">Directorio aislado por distribuidor</p>
+            <p className="text-sm text-slate-500">Clientes de tu distribuidora</p>
           </div>
           <Link href="/" className="text-sm text-copper-700 underline">
             Volver a la bandeja
@@ -130,7 +149,7 @@ export function CustomersDirectory() {
           {customers.isLoading ? (
             <li className="px-4 py-6 text-sm text-slate-500">Cargando compradores…</li>
           ) : (customers.data?.items ?? []).length === 0 ? (
-            <li className="px-4 py-6 text-sm text-slate-500">No hay compradores. Crea el primero a la izquierda.</li>
+            <li className="px-4 py-6 text-sm text-slate-500">No hay compradores. Crea el primero en «Nuevo comprador».</li>
           ) : (
             (customers.data?.items ?? []).map((customer) => (
               <li key={customer.id} className="px-4 py-3">

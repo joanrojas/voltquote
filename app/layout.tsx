@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import localFont from "next/font/local";
 import Link from "next/link";
 import { ActorIdentity } from "@/components/actor-identity";
+import { DemoBadge } from "@/components/demo/demo-badge";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -27,7 +28,7 @@ const ibmPlexMono = localFont({
 
 export const metadata: Metadata = {
   title: "VoltQuote MX — Mesa de cotizaciones",
-  description: "Revisión Traffic-Light y cotización determinística para distribuidores eléctricos.",
+  description: "Revisa solicitudes y prepara cotizaciones de material eléctrico.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -57,9 +58,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   <Link href="/catalog/import" className="shrink-0 rounded bg-orange-500/20 px-3 py-1 text-orange-100">
                     Cargar catálogo
                   </Link>
-                  <span className="hidden rounded-full bg-orange-500/20 px-3 py-1 text-orange-200 sm:inline">
-                    Modo Sandbox
-                  </span>
+                  <DemoBadge />
                   <ActorIdentity />
                 </nav>
               </div>

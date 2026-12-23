@@ -4,8 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { BomReviewTable } from "@/components/rfq/bom-review-table";
-import { CreditHoldNotice } from "@/components/rfq/credit-hold-notice";
+import { CREDIT_ACK_ID, CreditHoldNotice } from "@/components/rfq/credit-hold-notice";
 import { MatchDrawer, type CatalogHit } from "@/components/rfq/match-drawer";
+import { nextStep, pendingGates } from "@/components/rfq/next-step";
 import { SourcePane } from "@/components/rfq/source-pane";
 import { TotalsPanel } from "@/components/rfq/totals-panel";
 import { WorkbenchHeader } from "@/components/rfq/workbench-header";
@@ -14,7 +15,8 @@ import { AlertBanner } from "@/components/ui/feedback";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { partitionExceptionReview } from "@/lib/exception-review";
-import { workbenchEnterAction } from "@/components/rfq/workbench-utils";
+import { quoteFileName } from "@/lib/quote-revision-view";
+import { lineElementId, SOURCE_KIND_LABEL, workbenchEnterAction } from "@/components/rfq/workbench-utils";
 import type { ApprovalGateResult, RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
 type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR" | "DISCARDED";
@@ -39,6 +41,7 @@ export function QuoteWorkbench() {
   const [debouncedQ, setDebouncedQ] = useState("");
   const [pdfBusy, setPdfBusy] = useState(false);
   const [creditAck, setCreditAck] = useState<string | null>(null);
+  const [shownLine, setShownLine] = useState<{ id: string } | null>(null);
 
   const session = useQuery({
     queryKey: ["session"],
@@ -72,7 +75,7 @@ export function QuoteWorkbench() {
 
   const patch = useMutation({
     mutationFn: async (payload: Record<string, unknown> & { lineId: string }) => {
-      if (!data) throw new Error("Workspace no cargado");
+      if (!data) throw new Error("La cotización aún no carga. Inténtalo de nuevo.");
       setBusyLine(payload.lineId);
       const { lineId, ...body } = payload;
       return api<{
@@ -112,7 +115,7 @@ export function QuoteWorkbench() {
 
   const bulkGreen = useMutation({
     mutationFn: async () => {
-      if (!data) throw new Error("Workspace no cargado");
+      if (!data) throw new Error("La cotización aún no carga. Inténtalo de nuevo.");
       return api<RfqWorkspaceResponse>(`/api/rfqs/${rfqId}/bulk-approve-green`, {
         method: "POST",
         body: JSON.stringify({ expected_quote_version: data.quote.version }),
@@ -126,9 +129,17 @@ export function QuoteWorkbench() {
       setToast({ kind: "error", text: error.message || "No se pudieron aprobar las líneas verdes. Reintenta." }),
   });
 
+  // Runs after the filter that contains the line has rendered.
+  useEffect(() => {
+    if (shownLine) document.getElementById(lineElementId(shownLine.id))?.scrollIntoView({ block: "center" });
+  }, [shownLine]);
+
+  // The server drops the acknowledgement with every new revision, so the checkbox must follow.
+  useEffect(() => setCreditAck(null), [data?.revision]);
+
   const approve = useMutation({
     mutationFn: async () => {
-      if (!data) throw new Error("Workspace no cargado");
+      if (!data) throw new Error("La cotización aún no carga. Inténtalo de nuevo.");
       return api<RfqWorkspaceResponse>(`/api/rfqs/${rfqId}/approve`, {
         method: "POST",
         headers: { "Idempotency-Key": newIdempotencyKey() },
@@ -144,7 +155,7 @@ export function QuoteWorkbench() {
       router.push(`/rfqs/${rfqId}/preview`);
     },
     onError: async (error: Error) => {
-      setToast({ kind: "error", text: error.message || "No se pudo aprobar la cotización. Revisa los bloqueos." });
+      setToast({ kind: "error", text: error.message || "No se pudo aprobar la cotización. Revisa lo que falta y reintenta." });
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
     },
   });
@@ -243,6 +254,7 @@ export function QuoteWorkbench() {
       const response = await fetch(`/api/rfqs/${rfqId}/export/pdf`, {
         method: "POST",
         headers: { "Idempotency-Key": newIdempotencyKey() },
+        body: JSON.stringify({ expected_revision: data.revision }),
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
@@ -253,7 +265,7 @@ export function QuoteWorkbench() {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `${data.quote.folio ?? "cotizacion"}.pdf`;
+      anchor.download = quoteFileName(data.quote.folio, data.revision);
       anchor.click();
       URL.revokeObjectURL(url);
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
@@ -295,15 +307,23 @@ export function QuoteWorkbench() {
   const draft = data.quote.status === "DRAFT";
   const creditAcknowledged = Boolean(data.credit_hold && data.credit_hold.status === creditAck);
   // The server checks the acknowledgement again when the quote is approved.
-  const blocked = draft
-    ? data.approval_gates.filter((gate) => gate.blocked && !(gate.code === "CREDIT_HOLD" && creditAcknowledged))
-    : [];
+  const blocked = pendingGates(data, creditAcknowledged);
+  const step = nextStep(data, creditAcknowledged);
   const canApprove = draft && blocked.length === 0 && !patch.isPending;
 
+  function reviewLines() {
+    const lineId = step.lineIds[0];
+    if (!lineId) return;
+    setLane(partitioned.exceptions.some((line) => line.id === lineId) ? "EXCEPTION" : "ALL");
+    setActiveId(lineId);
+    setShownLine({ id: lineId });
+  }
+
   return (
-    <main className="flex h-[calc(100vh-56px)] flex-col" data-testid="quote-workbench">
+    <main className="flex flex-col lg:h-[calc(100vh-56px)]" data-testid="quote-workbench">
       <WorkbenchHeader
         data={data}
+        step={step}
         copied={copied}
         pdfBusy={pdfBusy}
         bulkBusy={bulkGreen.isPending}
@@ -314,6 +334,16 @@ export function QuoteWorkbench() {
         onCopyWhatsApp={() => void copyWhatsApp()}
         onBulkGreen={() => bulkGreen.mutate()}
         onApprove={() => approve.mutate()}
+        onLinesAdded={(firstLineId) => {
+          setToast({ kind: "ok", text: "Partidas agregadas. Revisa las que tengan avisos antes de aprobar." });
+          setLane("ALL");
+          if (firstLineId) {
+            setActiveId(firstLineId);
+            setShownLine({ id: firstLineId });
+          }
+        }}
+        onReviewLines={reviewLines}
+        onReviewCredit={() => document.getElementById(CREDIT_ACK_ID)?.focus()}
       />
 
       {data.credit_hold ? (
@@ -327,7 +357,7 @@ export function QuoteWorkbench() {
       ) : null}
       {blocked.length > 0 ? (
         <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-amber-950">
-          Bloqueos: {blocked.map((gate) => gate.message).join(" · ")}
+          Para aprobar falta: {blocked.map((gate) => gate.message).join(" · ")}
         </div>
       ) : null}
       {data.source_preview.warnings?.length ? (
@@ -355,7 +385,7 @@ export function QuoteWorkbench() {
           className={`overflow-auto border-b border-slate-200 bg-white ${isDocument ? "max-h-[55vh]" : "max-h-40"}`}
         >
           <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-[11px] uppercase tracking-wide text-slate-500">
-            <span>Fuente original · {data.source_preview.kind}</span>
+            <span>Lista original · {SOURCE_KIND_LABEL[data.source_preview.kind]}</span>
             <button className="normal-case tracking-normal text-copper-700 underline" onClick={() => setSourceToggle(false)}>
               Ocultar
             </button>

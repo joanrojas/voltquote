@@ -10,7 +10,7 @@ test.describe("Quote workbench redesign", () => {
     await expect(page.getByText("COT-2026-")).toBeVisible();
     await expect(page.getByText(/Rev\./)).toBeVisible();
     await expect(page.getByTestId("bom-review-table")).toBeVisible();
-    await expect(page.getByRole("columnheader", { name: "UoM" })).toBeVisible();
+    await expect(page.getByRole("columnheader", { name: "Unidad" })).toBeVisible();
     await expect(page.getByRole("columnheader", { name: "Margen" })).toBeVisible();
     await expect(page.getByTestId("quote-totals-card")).toBeVisible();
     await expect(page.getByTestId("quote-totals-card").getByText("Subtotal")).toBeVisible();
@@ -22,8 +22,8 @@ test.describe("Quote workbench redesign", () => {
 
   test("opens substitute review with NOM-001-SEDE and mount safety cues", async ({ page }) => {
     await createTextRfq(page, "3 pastillas QO de 20");
-    await page.getByRole("button", { name: /QO|Sin match|·/ }).first().click();
-    await expect(page.getByRole("heading", { name: "Equivalentes y Stock" })).toBeVisible();
+    await page.getByRole("button", { name: /QO|Sin SKU identificado|·/ }).first().click();
+    await expect(page.getByRole("heading", { name: "Equivalentes y existencia" })).toBeVisible();
     await expect(page.getByText(/no garantiza NOM-001-SEDE/)).toBeVisible();
     await expect(page.getByText(/Serie \/ montaje/).first()).toBeVisible();
   });
@@ -50,6 +50,27 @@ test.describe("Quote workbench redesign", () => {
     await approve.click();
     await page.waitForURL(/\/preview$/);
     await expect(page.getByRole("heading", { name: /· Aprobada$/ })).toBeVisible();
+  });
+
+  test("quotes an out-of-stock line once the rep states the delivery time", async ({ page }) => {
+    await createTextRfq(page, "5 pastillas Eaton BR120");
+    const approve = page.getByRole("button", { name: "Aprobar y Generar Cotización" });
+    const delivery = page.getByTestId("delivery-time-1");
+    await expect(page.getByTestId("line-reasons-1")).toContainText("Escribe el tiempo de entrega");
+    await expect(delivery.getByLabel("Tiempo de entrega línea 1")).toHaveValue("");
+    await expect(approve).toBeDisabled();
+
+    await delivery.getByRole("button", { name: "Sobre pedido, 3 a 5 días hábiles" }).click();
+    await expect(approve).toBeDisabled();
+    await delivery.getByRole("button", { name: "Guardar entrega" }).click();
+    await expect(delivery).toContainText("Entrega: Sobre pedido, 3 a 5 días hábiles");
+    await expect(approve).toBeEnabled();
+    await approve.click();
+    await page.waitForURL(/\/preview$/);
+    await expect(page.getByRole("cell", { name: /Entrega: Sobre pedido, 3 a 5 días hábiles/ })).toBeVisible();
+    await expect(page.getByLabel("Mensaje de WhatsApp para el comprador")).toHaveValue(
+      /Entrega: Sobre pedido, 3 a 5 días hábiles/,
+    );
   });
 
   test("requires acknowledging a credit hold before approving", async ({ page, request }) => {

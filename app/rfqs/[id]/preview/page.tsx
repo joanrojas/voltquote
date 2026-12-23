@@ -6,16 +6,19 @@ import { useParams } from "next/navigation";
 import { useState } from "react";
 import { ErpOrderPanel } from "@/components/erp-order-panel";
 import { LostSaleCapture } from "@/components/LostSaleModal";
-import { ActionButton } from "@/components/ui/action-button";
+import { ActionButton, actionClass } from "@/components/ui/action-button";
 import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { TableSkeleton } from "@/components/ui/skeleton";
-import { StatusBadge, quoteStatusTone } from "@/components/ui/status-badge";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { requiresNomDisclaimer } from "@/lib/exception-review";
 import { importeConLetra } from "@/lib/money";
+import { deliveryLabel } from "@/lib/quote-output";
 import type { RfqWorkspaceResponse } from "@/lib/types";
+import { quoteFileName, quoteLabel } from "@/lib/quote-revision-view";
 import { CreditHoldNotice } from "@/components/rfq/credit-hold-notice";
+import { draftStepLabel, nextStep } from "@/components/rfq/next-step";
+import { QuoteRevisionPanel } from "@/components/rfq/quote-revision-panel";
 import { QUOTE_STATUS_LABEL } from "@/components/rfq/workbench-utils";
 
 export default function QuotePreviewPage() {
@@ -54,6 +57,7 @@ export default function QuotePreviewPage() {
     );
   }
 
+  const label = quoteLabel(data.quote.folio, data.revision);
   const approved =
     data.quote.status === "APPROVED" || data.quote.status === "SENT" || data.quote.status === "WON";
 
@@ -64,6 +68,7 @@ export default function QuotePreviewPage() {
       const response = await fetch(`/api/rfqs/${rfqId}/export/pdf`, {
         method: "POST",
         headers: { "Idempotency-Key": newIdempotencyKey() },
+        body: JSON.stringify({ expected_revision: data?.revision }),
       });
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
@@ -80,7 +85,7 @@ export default function QuotePreviewPage() {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = `${data?.quote.folio ?? "cotizacion"}.pdf`;
+      anchor.download = data ? quoteFileName(data.quote.folio, data.revision) : "cotizacion.pdf";
       anchor.click();
       URL.revokeObjectURL(url);
       setPdfOk(true);
@@ -102,34 +107,41 @@ export default function QuotePreviewPage() {
               Bandeja
             </Link>
             <Link href={`/rfqs/${rfqId}`} className="text-copper-700 underline">
-              Volver al workspace
+              Volver a la cotización
             </Link>
           </div>
           <h2 className="mt-2 text-2xl font-semibold text-ink-950">
-            {data.quote.folio} · {QUOTE_STATUS_LABEL[data.quote.status] ?? data.quote.status}
+            {label} · {QUOTE_STATUS_LABEL[data.quote.status] ?? data.quote.status}
           </h2>
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            <StatusBadge tone={quoteStatusTone(data.quote.status)}>
-              {QUOTE_STATUS_LABEL[data.quote.status] ?? data.quote.status}
-            </StatusBadge>
-            <p className="text-sm text-slate-500">Borrador → Aprobada → Enviada → Ganada / Perdida</p>
-          </div>
+          <p className="mt-2 text-sm text-slate-500">Borrador → Aprobada → Enviada → Ganada / Perdida</p>
         </div>
-        <ActionButton disabled={!approved || pdfBusy} busy={pdfBusy} busyLabel="Generando PDF…" onClick={() => void downloadPdf()}>
-          Descargar PDF
-        </ActionButton>
+        <div className="flex flex-wrap gap-2">
+          {data.quote.status === "DRAFT" ? (
+            <Link href={`/rfqs/${rfqId}`} data-variant="primary" className={actionClass("primary")}>
+              {draftStepLabel(nextStep(data))}
+            </Link>
+          ) : null}
+          <ActionButton
+            variant="secondary"
+            disabled={!approved || pdfBusy}
+            busy={pdfBusy}
+            busyLabel="Generando PDF…"
+            onClick={() => void downloadPdf()}
+          >
+            Descargar PDF
+          </ActionButton>
+        </div>
       </div>
 
       {!data.rfq.customer_id ? (
         <AlertBanner>
-          Cliente sin asignar: precios de lista. Vuelve al workspace y asigna un cliente para aprobar, enviar o exportar.
+          Cliente sin asignar: precios de lista. Vuelve a la cotización y asigna un cliente para aprobar, enviar o exportar.
         </AlertBanner>
       ) : null}
       {data.credit_hold ? <CreditHoldNotice hold={data.credit_hold} /> : null}
-      {!approved ? (
+      {data.quote.status === "DRAFT" ? (
         <AlertBanner tone="info">
-          La exportación oficial se habilita después de Aprobar y Generar Cotización. Esta vista usa los
-          totales calculados por el servidor.
+          Es un borrador. Podrás descargar el PDF y copiar el mensaje cuando apruebes la cotización.
         </AlertBanner>
       ) : null}
       {pdfError ? <AlertBanner>{pdfError}</AlertBanner> : null}
@@ -139,9 +151,11 @@ export default function QuotePreviewPage() {
 
       <LostSaleCapture rfqId={rfqId} workspace={data} onChanged={() => workspace.refetch()} />
 
-      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-panel">
+      <QuoteRevisionPanel data={data} />
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel sm:p-6">
         <p className="text-xs uppercase tracking-wide text-slate-500">{data.distributor.legal_name}</p>
-        <h3 className="text-xl font-semibold">Cotización {data.quote.folio}</h3>
+        <h3 className="text-xl font-semibold">Cotización {label}</h3>
         <p className="text-sm text-slate-600">
           {data.customer?.legal_name ?? "Cliente sin asignar"}
           {data.customer?.rfc ? ` · RFC ${data.customer.rfc}` : ""} · Vigencia {data.quote.valid_until}
@@ -149,50 +163,54 @@ export default function QuotePreviewPage() {
         <p className="mt-2 text-sm">
           Moneda: {data.quote.currency} · Tipo de cambio aplicado: ${data.totals.fx_rate_applied} MXN/USD
         </p>
-        <table className="mt-4 min-w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-500">
-            <tr>
-              <th className="px-2 py-2">#</th>
-              <th className="px-2 py-2">Código</th>
-              <th className="px-2 py-2">Descripción</th>
-              <th className="px-2 py-2">Cant.</th>
-              <th className="px-2 py-2">P. Neto</th>
-              <th className="px-2 py-2">Importe</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.quote_lines
-              .filter((line) => line.status_override !== "DISCARDED")
-              .map((line) => {
-                const pending = line.status_override === "POR_COTIZAR";
-                return (
-                  <tr key={line.id} className="border-t">
-                    <td className="vq-tabular px-2 py-2">{line.line_number}</td>
-                    <td className="px-2 py-2 font-mono text-xs">{line.sku?.erp_code ?? "—"}</td>
-                    <td className="px-2 py-2">
-                      {line.sku?.raw_description ?? line.raw_text}
-                      {requiresNomDisclaimer(line)
-                        ? line.match_type === "MANUAL"
-                          ? " · Cambio de marca"
-                          : " · Equivalente"
-                        : ""}
-                      {pending ? " · Por cotizar / Pendiente" : ""}
-                    </td>
-                    <td className="vq-tabular px-2 py-2">
-                      {pending ? "—" : `${line.quoted_qty} ${line.quoted_uom}`}
-                    </td>
-                    <td className="px-2 py-2">
-                      {pending ? "—" : <MoneyCell amount={line.unit_net_price} currency={data.quote.currency} />}
-                    </td>
-                    <td className="px-2 py-2">
-                      {pending ? "—" : <MoneyCell amount={line.line_total} currency={data.quote.currency} />}
-                    </td>
-                  </tr>
-                );
-              })}
-          </tbody>
-        </table>
-        <div className="mt-4 ml-auto w-72 space-y-1 text-sm">
+        <div className="overflow-x-auto">
+          <table className="mt-4 min-w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+              <tr>
+                <th className="px-2 py-2">#</th>
+                <th className="px-2 py-2">Código</th>
+                <th className="px-2 py-2">Descripción</th>
+                <th className="px-2 py-2">Cant.</th>
+                <th className="px-2 py-2">P. Neto</th>
+                <th className="px-2 py-2">Importe</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.quote_lines
+                .filter((line) => line.status_override !== "DISCARDED")
+                .map((line) => {
+                  const pending = line.status_override === "POR_COTIZAR";
+                  const delivery = deliveryLabel(line);
+                  return (
+                    <tr key={line.id} className="border-t">
+                      <td className="vq-tabular px-2 py-2">{line.line_number}</td>
+                      <td className="px-2 py-2 font-mono text-xs">{line.sku?.erp_code ?? "—"}</td>
+                      <td className="px-2 py-2">
+                        {line.sku?.raw_description ?? line.raw_text}
+                        {requiresNomDisclaimer(line)
+                          ? line.match_type === "MANUAL"
+                            ? " · Cambio de marca"
+                            : " · Equivalente"
+                          : ""}
+                        {pending ? " · Por cotizar / Pendiente" : ""}
+                        {delivery ? <div className="text-xs text-slate-600">{delivery}</div> : null}
+                      </td>
+                      <td className="vq-tabular px-2 py-2">
+                        {pending ? "—" : `${line.quoted_qty} ${line.quoted_uom}`}
+                      </td>
+                      <td className="px-2 py-2">
+                        {pending ? "—" : <MoneyCell amount={line.unit_net_price} currency={data.quote.currency} />}
+                      </td>
+                      <td className="px-2 py-2">
+                        {pending ? "—" : <MoneyCell amount={line.line_total} currency={data.quote.currency} />}
+                      </td>
+                    </tr>
+                  );
+                })}
+            </tbody>
+          </table>
+        </div>
+        <div className="mt-4 ml-auto w-full max-w-72 space-y-1 text-sm">
           <div className="flex justify-between">
             <span>Subtotal</span>
             <MoneyCell amount={data.totals.subtotal} currency={data.totals.currency} />
@@ -229,11 +247,13 @@ export default function QuotePreviewPage() {
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-panel">
         <h3 className="font-semibold">Resumen para WhatsApp</h3>
         <p className="text-xs text-slate-500">
-          {!approved
-            ? "Esta cotización no está aprobada. Revisa las excepciones y apruébala para poder copiar el mensaje al comprador."
-            : data.quote.pdf_url
-              ? "Copia el mensaje, pégalo en WhatsApp y adjunta el PDF que descargaste. VoltQuote no lo envía automáticamente."
-              : "Descarga el PDF para adjuntarlo tú en WhatsApp junto con este mensaje. VoltQuote no lo envía automáticamente."}
+          {data.quote.status === "LOST"
+            ? "Esta cotización se perdió; el mensaje queda solo para consulta."
+            : !approved
+              ? "Esta cotización no está aprobada. Revisa las excepciones y apruébala para poder copiar el mensaje al comprador."
+              : data.quote.pdf_url
+                ? "Copia el mensaje, pégalo en WhatsApp y adjunta el PDF que descargaste. VoltQuote no lo envía automáticamente."
+                : "Descarga el PDF para adjuntarlo tú en WhatsApp junto con este mensaje. VoltQuote no lo envía automáticamente."}
         </p>
         <textarea
           className="mt-2 h-72 w-full rounded-lg border border-slate-300 p-2 font-mono text-xs"
@@ -247,7 +267,7 @@ export default function QuotePreviewPage() {
           </div>
         ) : null}
         <ActionButton
-          variant="copper"
+          variant="secondary"
           className="mt-2"
           disabled={!approved || !data.whatsapp_summary}
           onClick={async () => {

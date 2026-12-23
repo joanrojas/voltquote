@@ -13,7 +13,9 @@ import { TableSkeleton } from "@/components/ui/skeleton";
 import { StatusBadge, quoteStatusTone } from "@/components/ui/status-badge";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { inboxItemHasExceptions } from "@/lib/exception-review";
+import { formatElapsed } from "@/lib/follow-up";
 import { copperTtlLabel } from "@/lib/money";
+import { requestTitle } from "@/lib/plain-copy";
 import type { CustomerView, RfqListItem, RfqWorkspaceResponse } from "@/lib/types";
 import { preparePhotoForUpload } from "@/lib/image-downscale";
 import {
@@ -52,21 +54,21 @@ const STATUS_LABEL: Record<string, string> = {
 const EXAMPLE_CUSTOMER_ID = "cust-CLI-0482";
 
 export const INBOX_SLA_MINUTES = 3;
+export const FIRST_RESPONSE_GOAL = `Meta de primera respuesta: ${INBOX_SLA_MINUTES} minutos`;
 
 export function slaSnapshot(receivedAt: string, now = Date.now()) {
   const elapsedMs = Math.max(0, now - new Date(receivedAt).getTime());
   const elapsedMin = elapsedMs / 60000;
   const remaining = INBOX_SLA_MINUTES - elapsedMin;
   if (remaining > 1) {
-    return { tone: "sla-ok" as const, label: `SLA ${Math.ceil(remaining)} min`, breached: false, elapsedMin };
+    return { tone: "sla-ok" as const, label: `Responder en ${Math.ceil(remaining)} min`, breached: false, elapsedMin };
   }
   if (remaining > 0) {
-    return { tone: "sla-warn" as const, label: "SLA < 1 min", breached: false, elapsedMin };
+    return { tone: "sla-warn" as const, label: "Responder en menos de 1 min", breached: false, elapsedMin };
   }
-  const overdue = Math.max(1, Math.round(elapsedMin - INBOX_SLA_MINUTES));
   return {
     tone: "sla-breach" as const,
-    label: `SLA 3 min vencido · ${overdue} min`,
+    label: `Respuesta atrasada ${formatElapsed(-remaining * 60_000)}`,
     breached: true,
     elapsedMin,
   };
@@ -92,7 +94,7 @@ export function prioritizeInbox(items: RfqListItem[], now = Date.now()): RfqList
   });
 }
 
-export function QuoteQueue() {
+export function QuoteQueue({ demoMode }: { demoMode: boolean }) {
   const queryClient = useQueryClient();
   const [notice, setNotice] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState("");
@@ -121,6 +123,7 @@ export function QuoteQueue() {
   const goldens = useQuery({
     queryKey: ["golden"],
     queryFn: () => api<{ items: GoldenItem[] }>("/api/sandbox/golden"),
+    enabled: demoMode,
   });
 
   const create = useMutation({
@@ -169,12 +172,12 @@ export function QuoteQueue() {
       });
     },
     onSuccess: async (workspace) => {
-      setNotice(`RFQ ${workspace.quote.folio} creada`);
+      setNotice(`Cotización ${workspace.quote.folio} creada`);
       await queryClient.invalidateQueries({ queryKey: ["rfqs"] });
       window.location.href = `/rfqs/${workspace.rfq.id}`;
     },
     onError: (error: Error) => {
-      setNotice(error.message || "No se pudo crear la RFQ");
+      setNotice(error.message || "No se pudo crear la cotización");
     },
   });
 
@@ -213,7 +216,7 @@ export function QuoteQueue() {
         creating={create.isPending}
         createError={create.error ? (create.error as Error).message : null}
         notice={notice}
-        goldenOptions={goldens.data?.items ?? []}
+        demoExamples={demoMode ? (goldens.data?.items ?? []) : null}
         onCreate={(payload) => create.mutate(payload)}
         onNotice={setNotice}
       />
@@ -221,7 +224,7 @@ export function QuoteQueue() {
       <section className="min-w-0 rounded-xl border border-slate-200 bg-white shadow-panel" data-testid="quote-queue">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3">
           <div>
-            <h2 className="text-lg font-semibold">Bandeja de RFQs</h2>
+            <h2 className="text-lg font-semibold">Bandeja de solicitudes</h2>
             <p className="text-sm text-slate-500">
               {inboxView === "follow-up"
                 ? "Cotizaciones por dar seguimiento hoy"
@@ -230,7 +233,9 @@ export function QuoteQueue() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-3">
-            <ExamplePicker disabled={create.isPending} busy={create.isPending} onPick={loadExample} />
+            {demoMode ? (
+              <ExamplePicker disabled={create.isPending} busy={create.isPending} onPick={loadExample} />
+            ) : null}
             <Link href="/clientes" className="text-sm text-copper-700 underline">
               Directorio de compradores
             </Link>
@@ -238,21 +243,21 @@ export function QuoteQueue() {
         </div>
         <div className="flex flex-wrap gap-2 border-b border-slate-100 px-4 py-3 text-xs">
           <ActionButton
-            variant={inboxView === "exceptions" ? "primary" : "secondary"}
+            variant={inboxView === "exceptions" ? "selected" : "secondary"}
             className="px-2 py-1 text-xs"
             onClick={() => setInboxView("exceptions")}
           >
             Excepciones
           </ActionButton>
           <ActionButton
-            variant={inboxView === "all" ? "primary" : "secondary"}
+            variant={inboxView === "all" ? "selected" : "secondary"}
             className="px-2 py-1 text-xs"
             onClick={() => setInboxView("all")}
           >
             Todos
           </ActionButton>
           <ActionButton
-            variant={inboxView === "follow-up" ? "primary" : "secondary"}
+            variant={inboxView === "follow-up" ? "selected" : "secondary"}
             className="px-2 py-1 text-xs"
             onClick={() => setInboxView("follow-up")}
           >
@@ -261,7 +266,7 @@ export function QuoteQueue() {
           {(inboxView === "follow-up" ? [] : STATUS_FILTERS).map(([value, label]) => (
             <ActionButton
               key={label}
-              variant={statusFilter === value ? "primary" : "secondary"}
+              variant={statusFilter === value ? "selected" : "secondary"}
               className="px-2 py-1 text-xs"
               onClick={() => setStatusFilter(value)}
             >
@@ -316,8 +321,8 @@ export function QuoteQueue() {
                       <EmptyState
                         title={
                           inboxView === "exceptions"
-                            ? "No hay RFQs con excepciones."
-                            : "No hay RFQs con esos filtros."
+                            ? "No hay solicitudes con excepciones."
+                            : "No hay solicitudes con esos filtros."
                         }
                         detail={
                           inboxView === "exceptions"
@@ -345,10 +350,10 @@ export function QuoteQueue() {
                             <StatusBadge tone="sla-warn">Cliente sin asignar</StatusBadge>
                           )}
                           {item.title && item.title !== item.project_name ? (
-                            <div className="text-xs text-slate-500">{item.title}</div>
+                            <div className="text-xs text-slate-500">{requestTitle(item.title)}</div>
                           ) : null}
                         </td>
-                        <td className="px-3 py-2 text-xs">{item.project_name ?? "—"}</td>
+                        <td className="px-3 py-2 text-xs">{item.project_name ? requestTitle(item.project_name) : "—"}</td>
                         <td className="px-3 py-2">
                           <MoneyCell amount={item.estimated_total_mxn} />
                           <div className="mt-1 text-[11px] text-slate-500">
@@ -363,12 +368,12 @@ export function QuoteQueue() {
                             <StatusBadge tone="yellow">{item.traffic.yellow}</StatusBadge>
                             <StatusBadge tone="green">{item.traffic.green}</StatusBadge>
                             {item.traffic.por_cotizar > 0 ? (
-                              <StatusBadge tone="neutral">PC {item.traffic.por_cotizar}</StatusBadge>
+                              <StatusBadge tone="neutral">Por cotizar {item.traffic.por_cotizar}</StatusBadge>
                             ) : null}
                           </div>
                           {sla ? (
                             <div className="mt-1">
-                              <StatusBadge tone={sla.tone} title="SLA de primera respuesta: 3 minutos">
+                              <StatusBadge tone={sla.tone} title={FIRST_RESPONSE_GOAL}>
                                 {sla.label}
                               </StatusBadge>
                             </div>

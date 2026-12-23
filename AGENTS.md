@@ -50,6 +50,7 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 
 - Never default the buyer. `rfq.customer_id = null` means "Cliente sin asignar": list price, no discount, and no approval, sending or export (`assertCustomerAssigned`). Inbound contacts match only by one exact normalized phone or email in the same tenant.
 - Changing the buyer (`assignQuoteCustomer`) reprices every line through `packages/pricing` and drops negotiated discounts and price approvals.
+- A quote has one `StoredRfq` entry with one current version. Reopening an approved or sent quote, by the rep or for expired copper, goes through `openDraftRevision` (`src/lib/quote-revisions.ts`), which archives the approved version unchanged in `stored.revisions`. Never edit that archive or count it in the inbox, follow-up or analytics. `WON`, `LOST` and ERP-exported quotes cannot be revised.
 - Every attached source goes through `src/lib/inbound/rfq-sources.ts`. Whatever cannot be used is named in `source_preview.warnings`, never dropped silently.
 
 ### Postgres BFF Persistence Invariant

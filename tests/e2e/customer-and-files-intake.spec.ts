@@ -10,8 +10,8 @@ const csv = (name: string, row: string) => ({
 test("combines files and text without a buyer, then assigns one and reprices", async ({ page }) => {
   await waitForInbox(page);
   const intake = page.getByTestId("intake-panel");
-  const paste = intake.getByPlaceholder("Pega aquí el BOM o el mensaje del cliente…");
-  const buyer = intake.getByLabel("Comprador de la nueva RFQ");
+  const paste = intake.getByPlaceholder("Pega aquí la lista de material o el mensaje del cliente…");
+  const buyer = intake.getByLabel("Comprador de la nueva solicitud");
   await intake
     .locator('input[type="file"]')
     .setInputFiles({ name: "lista.xls", mimeType: "application/vnd.ms-excel", buffer: Buffer.from("x") });

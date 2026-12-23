@@ -55,7 +55,7 @@ export function displayNameForIdentity(identity: VerifiedViewer): string {
   const raw =
     identity.name?.trim() ||
     identity.email?.trim() ||
-    (identity.kind === "key" ? "API key" : "Viewer");
+    (identity.kind === "key" ? "API key" : "Usuario");
   if (identity.simulated || !isHostedViewerMode()) {
     return raw.endsWith("(local/dev)") ? raw : `${raw} (local/dev)`;
   }
@@ -94,5 +94,5 @@ export async function resolveViewerActor(request: Request | Headers): Promise<Vi
   if (!isHostedViewerMode()) {
     return localDevActor();
   }
-  throw new ApiError(401, "UNAUTHENTICATED", "Se requiere identidad del viewer autenticado");
+  throw new ApiError(401, "UNAUTHENTICATED", "Inicia sesión para continuar");
 }

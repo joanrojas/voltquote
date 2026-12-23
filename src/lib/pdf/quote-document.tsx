@@ -7,6 +7,7 @@ import type { BankAccount, DistributorProfile, Salesperson } from "../distributo
 import { formatMxn, importeConLetra } from "../money";
 import {
   creditTerms,
+  deliveryLabel,
   formatDateEsMx,
   formatQty,
   isUnpricedLine,
@@ -185,6 +186,7 @@ export function QuotePdfDocument({ model }: { model: QuotePdfModel }) {
             .map((line) => {
               const pending = isUnpricedLine(line);
               const label = substitutionLabel(line);
+              const delivery = deliveryLabel(line);
               return (
                 <View key={line.id} style={styles.row} wrap={false}>
                   <Text style={styles.number}>{line.line_number}</Text>
@@ -194,6 +196,7 @@ export function QuotePdfDocument({ model }: { model: QuotePdfModel }) {
                     {label ? ` · ${label}` : ""}
                     {pending ? " · Por cotizar / Pendiente" : ""}
                     {line.conversion_formula ? ` · ${line.conversion_formula}` : ""}
+                    {delivery ? ` · ${delivery}` : ""}
                   </Text>
                   <Text style={styles.qty}>{pending ? "—" : formatQty(line.quoted_qty)}</Text>
                   <Text style={styles.uom}>{line.quoted_uom}</Text>

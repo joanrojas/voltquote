@@ -13,7 +13,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     try {
       body = await request.json();
     } catch {
-      throw new ApiError(400, "VALIDATION_ERROR", "JSON inválido");
+      throw new ApiError(400, "VALIDATION_ERROR", "Los datos enviados no son válidos. Recarga la página e inténtalo de nuevo.");
     }
     const parsed = AssignCustomerSchema.safeParse(body);
     if (!parsed.success) {

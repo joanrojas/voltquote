@@ -19,7 +19,7 @@ test.describe("Inbox experience", () => {
       return;
     }
 
-    await expect(page.getByRole("heading", { name: "Bandeja de RFQs" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Bandeja de solicitudes" })).toBeVisible();
   });
 
   test("renders a prioritized 6-column quote queue with 3-minute SLA indicators", async ({ page }) => {
@@ -33,7 +33,7 @@ test.describe("Inbox experience", () => {
     await expect(headers.nth(4)).toHaveText("Semáforo");
     await expect(headers.nth(5)).toHaveText("Estado");
     await expect(page.locator("table tbody .traffic-red").first()).toBeVisible();
-    await expect(page.getByText(/SLA/).first()).toBeVisible();
+    await expect(page.getByText(/Responder en|Respuesta atrasada/).first()).toBeVisible();
     await expect(page.locator(".money-cell").first()).toBeVisible();
   });
 

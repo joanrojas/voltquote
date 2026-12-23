@@ -28,7 +28,7 @@ export async function GET(request: Request) {
       project: url.searchParams.get("project") ?? undefined,
     });
     if (!parsed.success) {
-      throw new ApiError(400, "VALIDATION_ERROR", spanishZodMessage(parsed.error, "Filtro de RFQs inválido"));
+      throw new ApiError(400, "VALIDATION_ERROR", spanishZodMessage(parsed.error, "El filtro de solicitudes no es válido"));
     }
     const items = await listRfqs(tenant, parsed.data);
     return json({ items, sandbox: true });
@@ -65,7 +65,7 @@ export async function POST(request: Request) {
         throw new ApiError(
           400,
           "VALIDATION_ERROR",
-          spanishZodMessage(parsed.error, "Datos de RFQ inválidos"),
+          spanishZodMessage(parsed.error, "Los datos de la solicitud no son válidos"),
           parsed.error.flatten(),
         );
       }
@@ -77,14 +77,14 @@ export async function POST(request: Request) {
     try {
       body = await capped.json();
     } catch {
-      throw new ApiError(400, "VALIDATION_ERROR", "JSON inválido");
+      throw new ApiError(400, "VALIDATION_ERROR", "Los datos enviados no son válidos. Recarga la página e inténtalo de nuevo.");
     }
     const parsed = CreateRfqJsonSchema.safeParse(body);
     if (!parsed.success) {
       throw new ApiError(
         400,
         "VALIDATION_ERROR",
-        spanishZodMessage(parsed.error, "Datos de RFQ inválidos"),
+        spanishZodMessage(parsed.error, "Los datos de la solicitud no son válidos"),
         parsed.error.flatten(),
       );
     }

@@ -272,7 +272,7 @@ describe("lost-sale tracking", () => {
     );
     expect(missingKey.status).toBe(400);
     const missingBody = (await missingKey.json()) as { error: { message: string } };
-    expect(missingBody.error.message).toMatch(/Idempotency-Key/);
+    expect(missingBody.error.message).toMatch(/No se pudo identificar la operación/);
 
     const invalid = await lostRoute(
       new Request(`http://voltquote.test/api/rfqs/${workspace.rfq.id}/lost`, {

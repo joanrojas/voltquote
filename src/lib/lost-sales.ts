@@ -8,6 +8,8 @@ import { D, money2 } from "@voltquote/pricing";
 import { ApiError } from "./errors";
 import { newId } from "./ids";
 import { assertCustomerAssigned, ensureSeededCustomers, resolveStoredCustomer } from "./customer-service";
+import { assertCurrentRevision, commitQuoteChange, openDraftRevision } from "./quote-revisions";
+import { quoteLabel } from "./quote-revision-view";
 import { ensureSeededInbox, revalidateCopperTtl } from "./quote-service";
 import { loadSandboxCatalog } from "./sandbox-data";
 import {
@@ -25,7 +27,7 @@ import type { StoredRfq, WorkspaceQuoteLine } from "./types";
 
 export const LOST_SALE_REASON_LABELS: Record<LostSaleReason, string> = {
   PRECIO: "Precio",
-  SIN_STOCK: "Sin stock",
+  SIN_STOCK: "Sin existencia",
   TIEMPO_RESPUESTA: "Tiempo de respuesta",
   MARCA_ESPECIFICACION: "Marca / especificación",
   CREDITO_CONDICIONES: "Crédito / condiciones",
@@ -74,7 +76,7 @@ export interface RecordLostSaleResult {
 export function snapshotPesosToCentavos(amount: number | string): number {
   const centavos = money2(amount).mul(100);
   if (!centavos.isInteger() || centavos.isNegative()) {
-    throw new ApiError(500, "PRICING_SNAPSHOT_INVALID", "El snapshot de precios no está en centavos exactos");
+    throw new ApiError(500, "PRICING_SNAPSHOT_INVALID", "Los importes de la cotización no cuadran al centavo. Avisa al administrador.");
   }
   const value = centavos.toNumber();
   if (!Number.isSafeInteger(value)) {
@@ -93,7 +95,7 @@ export function parseCompetitorPriceCentavos(input: {
       input.competitor_price_centavos < 0 ||
       !Number.isSafeInteger(input.competitor_price_centavos)
     ) {
-      throw new ApiError(400, "VALIDATION_ERROR", "competitor_price_centavos debe ser un entero no negativo seguro");
+      throw new ApiError(400, "VALIDATION_ERROR", "El precio de la competencia no es válido");
     }
     return input.competitor_price_centavos;
   }
@@ -106,6 +108,38 @@ export function parseCompetitorPriceCentavos(input: {
 export function countedLostSaleEvents(events: LostSaleEvent[]): LostSaleEvent[] {
   const quoteLost = new Set(events.filter((event) => event.scope === "QUOTE").map((event) => event.rfq_id));
   return events.filter((event) => event.scope === "QUOTE" || !quoteLost.has(event.rfq_id));
+}
+
+/**
+ * Drops line losses that a later revision made obsolete: the same item is quoted
+ * again, or its loss was recorded again. An item left out of the revision stays lost.
+ */
+export function currentLostSaleEvents(events: LostSaleEvent[], quotes: Iterable<StoredRfq>): LostSaleEvent[] {
+  const revised = new Map<string, StoredRfq>();
+  for (const stored of quotes) if (stored.revisions?.length) revised.set(stored.rfq.id, stored);
+  if (revised.size === 0) return events;
+
+  const locate = (event: LostSaleEvent) => {
+    const stored = revised.get(event.rfq_id);
+    if (!stored || event.scope !== "LINE") return null;
+    const old = stored.revisions!.find((entry) => entry.quote.id === event.quote_id);
+    const lines = old ? old.quote_lines : event.quote_id === stored.quote.id ? stored.quote_lines : [];
+    const item = lines.find((line) => line.id === event.line_id)?.rfq_line_id;
+    return item ? { stored, item, revision: old?.revision ?? stored.revision ?? 1, superseded: Boolean(old) } : null;
+  };
+  const latest = new Map<string, number>();
+  for (const event of events) {
+    const at = locate(event);
+    if (at) latest.set(at.item, Math.max(latest.get(at.item) ?? 0, at.revision));
+  }
+  return events.filter((event) => {
+    const at = locate(event);
+    if (!at?.superseded) return true;
+    const quotedAgain = at.stored.quote_lines.some(
+      (line) => line.rfq_line_id === at.item && line.status_override !== "DISCARDED",
+    );
+    return !quotedAgain && latest.get(at.item) === at.revision;
+  });
 }
 
 export function aggregateLostSales(
@@ -217,7 +251,12 @@ export function aggregateLostSales(
   };
 }
 
-export async function markQuoteSent(tenant: TenantContext, rfqId: string, idempotency: string) {
+export async function markQuoteSent(
+  tenant: TenantContext,
+  rfqId: string,
+  idempotency: string,
+  expectedRevision?: number,
+) {
   await hydrateStore(tenant.distributor_id);
   await ensureSeededInbox(tenant);
   const route = `POST /api/rfqs/${rfqId}/send`;
@@ -225,6 +264,7 @@ export async function markQuoteSent(tenant: TenantContext, rfqId: string, idempo
   if (cached) return cached;
 
   const stored = requireTenantQuote(tenant, rfqId);
+  assertCurrentRevision(stored, expectedRevision);
   if (stored.quote.status === "SENT") {
     const payload = sentPayload(stored);
     writeIdempotent(tenant.distributor_id, route, idempotency, 200, payload);
@@ -241,6 +281,8 @@ export async function markQuoteSent(tenant: TenantContext, rfqId: string, idempo
   assertCustomerAssigned(stored.rfq.customer_id);
 
   const catalog = await loadSandboxCatalog();
+  const store = getStore(tenant.distributor_id);
+  const approvedLines = structuredClone(stored.quote_lines);
   revalidateCopperTtl(stored, catalog);
   const staleCopper = stored.quote_lines.filter(
     (line) =>
@@ -251,39 +293,23 @@ export async function markQuoteSent(tenant: TenantContext, rfqId: string, idempo
       !line.copper_price_confirmed_at,
   );
   if (staleCopper.length > 0) {
-    stored.quote = {
-      ...stored.quote,
-      status: "DRAFT",
-      approved_by_user_id: null,
-      approved_at: null,
-      version: stored.quote.version + 1,
-    };
-    stored.rfq = { ...stored.rfq, status: "IN_REVIEW" };
-    appendAudit({
-      id: newId(),
-      distributor_id: tenant.distributor_id,
-      user_id: tenant.user.id,
-      actor_id: tenant.actor_id,
-      entity_type: "quote",
-      entity_id: stored.quote.id,
-      action: "REOPEN_QUOTE",
-      payload: {
-        folio: stored.quote.folio,
-        previous_status: "APPROVED",
-        status: "DRAFT",
-        reason: "EXPIRED_COPPER_TTL",
-        line_ids: staleCopper.map((line) => line.id),
-        actor_id: tenant.actor_id,
-        viewer_mode: tenant.viewer_mode,
-      },
-      created_at: new Date().toISOString(),
+    const revalidated = stored.quote_lines;
+    stored.quote_lines = approvedLines;
+    const { stored: draft, audit } = await openDraftRevision(tenant, stored, catalog, "EXPIRED_COPPER_TTL");
+    draft.quote_lines = revalidated.map((line) => ({ ...line, quote_id: draft.quote.id }));
+    const line_ids = staleCopper.map((line) => line.id);
+    await commitQuoteChange({
+      tenant,
+      store,
+      stored: draft,
+      audit: { ...audit, payload: { ...audit.payload, line_ids } },
     });
-    await persistStore(tenant.distributor_id);
+    const newLabel = quoteLabel(draft.quote.folio, draft.revision);
     throw new ApiError(
       422,
       "EXPIRED_COPPER_TTL",
-      `${staleCopper.length} precio(s) de cobre superan el TTL. La cotización volvió a Borrador: reconfirma el cobre y aprueba de nuevo.`,
-      { line_ids: staleCopper.map((line) => line.id), quote_status: "DRAFT" },
+      `${staleCopper.length} precio(s) de cobre superan el TTL. La cotización volvió a Borrador como ${newLabel}: reconfirma el cobre y aprueba de nuevo.`,
+      { line_ids, quote_status: "DRAFT" },
     );
   }
 
@@ -341,7 +367,7 @@ export async function recordLostSale(
   const next = cloneStore(getStore(tenant.distributor_id));
   const stored = next.rfqs.get(rfqId);
   if (!stored) {
-    throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
+    throw new ApiError(404, "NOT_FOUND", "Solicitud no encontrada");
   }
 
   if (body.scope === "QUOTE") {
@@ -512,7 +538,7 @@ export async function getLostSalesSummary(tenant: TenantContext): Promise<LostSa
       rfq_id: stored.rfq.id,
     });
   }
-  return aggregateLostSales(events, quotes);
+  return aggregateLostSales(currentLostSaleEvents(events, store.rfqs.values()), quotes);
 }
 
 function buildEvent(args: {
@@ -585,7 +611,7 @@ async function buyerFromStored(stored: StoredRfq): Promise<{ buyer_key: string; 
 function requireTenantQuote(tenant: TenantContext, rfqId: string): StoredRfq {
   const stored = getStore(tenant.distributor_id).rfqs.get(rfqId);
   if (!stored || stored.rfq.distributor_id !== tenant.distributor_id) {
-    throw new ApiError(404, "NOT_FOUND", "RFQ no encontrada");
+    throw new ApiError(404, "NOT_FOUND", "Solicitud no encontrada");
   }
   return stored;
 }
@@ -598,7 +624,7 @@ function sentPayload(stored: StoredRfq) {
     status: stored.quote.status,
     rfq_status: stored.rfq.status,
     version: stored.quote.version,
-    message: `Cotización ${stored.quote.folio} marcada como enviada.`,
+    message: `Cotización ${quoteLabel(stored.quote.folio, stored.revision)} marcada como enviada.`,
   };
 }
 

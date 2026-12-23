@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ConfirmOrderAction } from "@/components/confirm-order-action";
-import { ActionButton } from "@/components/ui/action-button";
+import { ActionButton, actionClass } from "@/components/ui/action-button";
 import { Dialog } from "@/components/ui/dialog";
 import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
@@ -12,7 +13,7 @@ import type { RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
 const REASONS = [
   { id: "PRECIO", label: "Precio" },
-  { id: "SIN_STOCK", label: "Sin stock" },
+  { id: "SIN_STOCK", label: "Sin existencia" },
   { id: "TIEMPO_RESPUESTA", label: "Tiempo de respuesta" },
   { id: "MARCA_ESPECIFICACION", label: "Marca / especificación" },
   { id: "CREDITO_CONDICIONES", label: "Crédito / condiciones" },
@@ -148,7 +149,7 @@ const STEP_COPY = {
   APPROVED: {
     title: "Siguiente paso: enviar al comprador",
     detail:
-      "Manda el PDF o el resumen por WhatsApp o correo y luego márcala como enviada. VoltQuote no envía el mensaje. Si el comprador ya aceptó, confirma el pedido.",
+      "1. Descarga el PDF. 2. Mándalo por WhatsApp o correo: VoltQuote no envía el mensaje. 3. Márcala como enviada. Si el comprador ya aceptó, confirma el pedido.",
   },
   SENT: {
     title: "¿Qué respondió el comprador?",
@@ -200,6 +201,7 @@ export function LostSaleCapture({
       const response = await fetch(`/api/rfqs/${rfqId}/send`, {
         method: "POST",
         headers: { "Idempotency-Key": newIdempotencyKey() },
+        body: JSON.stringify({ expected_revision: workspace.revision }),
       });
       const payload = (await response.json().catch(() => null)) as
         | { message?: string; error?: { message?: string } }
@@ -244,13 +246,18 @@ export function LostSaleCapture({
               rfqId={rfqId}
               workspace={workspace}
               label="Ganada"
-              variant="copper"
+              variant="primary"
               onChanged={onChanged}
             />
-            <ActionButton variant="danger" onClick={() => setOpen("QUOTE")}>
+            <ActionButton variant="secondary" onClick={() => setOpen("QUOTE")}>
               Perdida
             </ActionButton>
           </>
+        ) : null}
+        {status === "LOST" ? (
+          <Link href="/" data-variant="primary" className={actionClass("primary")}>
+            Volver a la bandeja
+          </Link>
         ) : null}
       </div>
       {status === "LOST" && workspace.quote.loss_reason ? (
@@ -266,11 +273,10 @@ export function LostSaleCapture({
         <ul className="mt-3 space-y-2 text-sm">
           {pricedLines.map((line) => (
             <li key={line.id} className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
-              <span>
-                #{line.line_number} · {line.sku?.erp_code ?? "SKU"} ·{" "}
-                <MoneyCell amount={line.line_total} currency={workspace.totals.currency} />
+              <span className="min-w-0 break-words">
+                #{line.line_number} · {line.sku?.erp_code ?? "SKU"}
               </span>
-              <button className="underline" onClick={() => setOpen(line.id)}>
+              <button className="shrink-0 underline" onClick={() => setOpen(line.id)}>
                 Línea perdida
               </button>
             </li>

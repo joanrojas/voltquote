@@ -1,13 +1,22 @@
 import { z } from "zod";
 import { COMMERCIAL_TERMS } from "./types";
 
-const optionalTrimmed = z
-  .string()
-  .trim()
-  .max(160)
-  .optional()
-  .nullable()
-  .transform((value) => (value ? value : null));
+/** "" and null clear the field, undefined leaves it alone. The service normalizes the phone and email. */
+function contactField(label: string, max: number) {
+  return z
+    .string({ invalid_type_error: `${label} no es válido` })
+    .trim()
+    .max(max, `${label} es demasiado largo`)
+    .transform((value) => value || null)
+    .nullable()
+    .optional();
+}
+
+const contactFields = {
+  contact_name: contactField("El nombre de contacto", 160),
+  whatsapp_phone: contactField("El teléfono de WhatsApp", 30),
+  email: contactField("El correo", 160),
+};
 
 export const CreateCustomerSchema = z
   .object({
@@ -31,24 +40,16 @@ export const CreateCustomerSchema = z
       .finite("El descuento predeterminado debe ser un número")
       .min(0, "El descuento no puede ser negativo")
       .lt(100, "El descuento debe ser menor a 100%"),
-    contact_name: optionalTrimmed,
-    whatsapp_phone: z
-      .string()
-      .trim()
-      .max(20, "El teléfono de WhatsApp es demasiado largo")
-      .regex(/^[+0-9\s()-]*$/, "El teléfono de WhatsApp no es válido")
-      .optional()
-      .nullable()
-      .transform((value) => (value ? value : null)),
-    email: z
-      .union([z.literal(""), z.string().trim().toLowerCase().max(160).email()], {
-        errorMap: () => ({ message: "El correo no es válido" }),
-      })
-      .optional()
-      .nullable()
-      .transform((value) => (value ? value : null)),
+    ...contactFields,
   })
   .strict();
+
+export const UpdateCustomerContactSchema = z
+  .object(contactFields)
+  .strict("Aquí solo se pueden editar el contacto, el WhatsApp y el correo")
+  .refine((value) => Object.values(value).some((field) => field !== undefined), {
+    message: "Indica al menos un dato de contacto",
+  });
 
 export const ListCustomersQuerySchema = z.object({
   q: z.string().trim().max(120).optional(),
@@ -93,7 +94,7 @@ export const CreateRfqJsonSchema = z
 export const AssignCustomerSchema = z
   .object({
     expected_quote_version: z
-      .number({ required_error: "expected_quote_version es obligatorio" })
+      .number({ required_error: "Falta la versión de la cotización. Recarga la página e inténtalo de nuevo." })
       .int()
       .positive(),
     customer_id: z

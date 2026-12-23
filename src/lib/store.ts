@@ -145,7 +145,7 @@ function readFileStore(distributorId: string): MemoryStore | null {
     const parsed = JSON.parse(readFileSync(path, "utf8")) as SerializedStore;
     return deserialize(parsed);
   } catch {
-    throw new ApiError(500, "STORE_READ_FAILED", "No se pudo leer el estado persistido del tenant");
+    throw new ApiError(500, "STORE_READ_FAILED", "No se pudo leer la información guardada de tu distribuidora");
   }
 }
 
@@ -155,7 +155,7 @@ function writeFileStore(distributorId: string, store: MemoryStore): void {
   const path = storeFilePath(distributorId);
   const current = existsSync(path) ? readFileStore(distributorId) : null;
   if (current && current.revision !== store.revision - 1) {
-    throw new ApiError(409, "STALE_STORE_REVISION", "El workspace cambió en otra solicitud; recarga");
+    throw new ApiError(409, "STALE_STORE_REVISION", "La cotización cambió; recarga la página");
   }
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, JSON.stringify(serialize(store)));
@@ -391,7 +391,7 @@ export async function writeWorkspaceSnapshot(
   );
   const existing = current.rows[0]?.payload;
   if (existing && (existing.revision ?? 0) !== store.revision - 1) {
-    throw new ApiError(409, "STALE_STORE_REVISION", "El workspace cambió en otra solicitud; recarga");
+    throw new ApiError(409, "STALE_STORE_REVISION", "La cotización cambió; recarga la página");
   }
   await client.query(
     `INSERT INTO workspace_snapshot (distributor_id, snapshot_key, payload, updated_at)
@@ -605,7 +605,7 @@ export async function commitLostSaleStore(
       );
       const existing = current.rows[0]?.payload;
       if (existing && (existing.revision ?? 0) !== nextStore.revision - 1) {
-        throw new ApiError(409, "STALE_STORE_REVISION", "El workspace cambió en otra solicitud; recarga");
+        throw new ApiError(409, "STALE_STORE_REVISION", "La cotización cambió; recarga la página");
       }
       await insertLostSaleEvent(client, event);
       await client.query(

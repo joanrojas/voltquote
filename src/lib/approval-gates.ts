@@ -1,4 +1,5 @@
 import type { CanonicalCustomerRecord, Distributor, Quote } from "@voltquote/schema";
+import { needsDeliveryReconfirm } from "./delivery-time";
 import { flagReason, needsReadingReview, pendingReviewFlags, requiresNomDisclaimer } from "./exception-review";
 import type { AppUser, ApprovalGateResult, CreditHoldView, StoredRfq, WorkspaceQuoteLine } from "./types";
 
@@ -83,6 +84,7 @@ export function evaluateApprovalGates(
       reviewLines.flatMap((line) => pendingReviewFlags(line).map((flag) => flagReason(flag).reason)),
     ),
   ];
+  const deliveryIds = live.filter(needsDeliveryReconfirm).map((line) => line.id);
   const creditBlocked = creditHold !== null && !creditHold.acknowledged;
   const readingIds = live.filter(needsReadingReview).map((line) => line.id);
   const eqIds = live
@@ -130,8 +132,8 @@ export function evaluateApprovalGates(
       blocked: uomIds.length > 0,
       message:
         uomIds.length > 0
-          ? `${uomIds.length} conversión(es) de UoM sin confirmar`
-          : "Conversiones de UoM confirmadas",
+          ? `${uomIds.length} conversión(es) de unidad sin confirmar`
+          : "Conversiones de unidad confirmadas",
       line_ids: uomIds,
     },
     {
@@ -151,6 +153,15 @@ export function evaluateApprovalGates(
           ? `${reviewLines.length} línea(s) por confirmar o cambiar: ${reviewReasons.join(" ")}`
           : "Líneas dudosas confirmadas",
       line_ids: reviewLines.map((line) => line.id),
+    },
+    {
+      code: "UNCONFIRMED_DELIVERY_TIME",
+      blocked: deliveryIds.length > 0,
+      message:
+        deliveryIds.length > 0
+          ? `${deliveryIds.length} tiempo(s) de entrega por reconfirmar o quitar`
+          : "Tiempos de entrega confirmados",
+      line_ids: deliveryIds,
     },
     {
       code: "CREDIT_HOLD",

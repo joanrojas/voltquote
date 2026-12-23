@@ -74,7 +74,7 @@ describe("hosted demo auth", () => {
     expect(response.status).toBe(401);
     const body = (await response.json()) as { error?: { code?: string; message?: string } };
     expect(body.error?.code).toBe("UNAUTHENTICATED");
-    expect(body.error?.message).toMatch(/identidad del viewer/i);
+    expect(body.error?.message).toMatch(/Inicia sesión/);
   });
 
   it("accepts a valid signed demo cookie and keeps actor_id separate from the ERP UUID", async () => {
@@ -159,7 +159,7 @@ describe("hosted demo auth", () => {
     );
     expect(expiredResponse.status).toBe(401);
     const expiredBody = (await expiredResponse.json()) as { error?: { message?: string } };
-    expect(expiredBody.error?.message).toMatch(/identidad del viewer/i);
+    expect(expiredBody.error?.message).toMatch(/Inicia sesión/);
   });
 
   it("fails closed when demo env vars are unset, even if a cookie is present", async () => {
