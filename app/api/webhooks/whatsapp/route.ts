@@ -15,7 +15,7 @@ export async function GET(request: Request) {
       headers: { "content-type": "text/plain; charset=utf-8" },
     });
   } catch (error) {
-    return toErrorResponse(error);
+    return toErrorResponse(error, request);
   }
 }
 
@@ -28,6 +28,6 @@ export async function POST(request: Request) {
     const result = await handleInboundWhatsApp(payload);
     return json(result, 200);
   } catch (error) {
-    return toErrorResponse(error);
+    return toErrorResponse(error, request);
   }
 }

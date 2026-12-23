@@ -102,7 +102,7 @@ describe("Tier 3 security hardening", () => {
           expect(apiError.status).toBe(429);
           expect(apiError.code).toBe("PIN_RATE_LIMITED");
           expect(apiError.headers?.["Retry-After"]).toBeTruthy();
-          const response = toErrorResponse(apiError);
+          const response = toErrorResponse(apiError, new Request("http://localhost/api/rfqs"));
           expect(response.status).toBe(429);
           expect(response.headers.get("Retry-After")).toBe(apiError.headers?.["Retry-After"]);
         }

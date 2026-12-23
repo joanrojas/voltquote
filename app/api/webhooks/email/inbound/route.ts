@@ -27,6 +27,6 @@ export async function POST(request: Request) {
     const result = await handleThreadedInboundEmail(payload, provider);
     return json(result, 200);
   } catch (error) {
-    return toErrorResponse(error);
+    return toErrorResponse(error, request);
   }
 }
