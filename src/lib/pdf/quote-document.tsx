@@ -10,6 +10,7 @@ import {
   deliveryLabel,
   formatDateEsMx,
   formatQty,
+  buyerPendingLabel,
   isUnpricedLine,
   lineDescription,
   substitutionLabel,
@@ -194,7 +195,7 @@ export function QuotePdfDocument({ model }: { model: QuotePdfModel }) {
                   <Text style={styles.description} hyphenationCallback={splitLongWords}>
                     {lineDescription(line)}
                     {label ? ` · ${label}` : ""}
-                    {pending ? " · Por cotizar / Pendiente" : ""}
+                    {pending ? ` · ${buyerPendingLabel(line)}` : ""}
                     {line.conversion_formula ? ` · ${line.conversion_formula}` : ""}
                     {delivery ? ` · ${delivery}` : ""}
                   </Text>

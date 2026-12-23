@@ -6,6 +6,7 @@ import { AlertBanner } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { requiresNomDisclaimer } from "@/lib/exception-review";
+import { isNotCarriedLine, NOT_IN_CATALOG_LABEL, UNREAD_LINE_LABEL } from "@/lib/not-carried";
 import { formatPct } from "@/lib/money";
 import { plainSpanish } from "@/lib/plain-copy";
 import type { WorkspaceQuoteLine } from "@/lib/types";
@@ -36,6 +37,7 @@ export function MatchDrawer({
   onSelectSku,
   onConfirmNom,
   onPorCotizar,
+  onNotCarried,
   onRestore,
   onDiscard,
 }: {
@@ -53,6 +55,7 @@ export function MatchDrawer({
   onSelectSku: (skuId: string, matchType: "EXACT" | "EQUIVALENT" | "MANUAL") => void;
   onConfirmNom: () => void;
   onPorCotizar: () => void;
+  onNotCarried: () => void;
   onRestore: () => void;
   onDiscard: () => void;
 }) {
@@ -69,7 +72,11 @@ export function MatchDrawer({
       <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">
         <p className="text-[11px] uppercase tracking-wide text-slate-500">SKU actual</p>
         <p className="mt-1 font-medium">
-          {line.sku ? `${line.sku.erp_code} · ${line.sku.canonical_brand}` : "Sin SKU identificado"}
+          {line.sku
+            ? `${line.sku.erp_code} · ${line.sku.canonical_brand}`
+            : line.unmatched_kind === "UNREAD"
+              ? UNREAD_LINE_LABEL
+              : NOT_IN_CATALOG_LABEL}
         </p>
         <p className="text-xs text-slate-600">{line.sku?.raw_description ?? line.raw_text}</p>
         {cue ? <p className="mt-1 text-xs text-slate-700">Serie / montaje: {plainSpanish(cue)}</p> : null}
@@ -189,7 +196,12 @@ export function MatchDrawer({
           Confirmar equivalente y aviso NOM-001-SEDE
         </ActionButton>
       ) : null}
-      {line.status_override === "ACTIVE" ? (
+      {line.unmatched_kind === "NOT_IN_CATALOG" && !line.matched_sku_id && !isNotCarriedLine(line) ? (
+        <ActionButton variant="primary" className="mt-4 w-full" disabled={patchBusy} onClick={onNotCarried}>
+          No lo manejamos
+        </ActionButton>
+      ) : null}
+      {line.status_override === "ACTIVE" && !isNotCarriedLine(line) ? (
         <ActionButton variant="secondary" className="mt-2 w-full" disabled={patchBusy} onClick={onPorCotizar}>
           Marcar como Por Cotizar / Pendiente
         </ActionButton>

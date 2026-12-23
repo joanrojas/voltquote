@@ -360,6 +360,7 @@ function repriceForRevision(
       delivery_time: available && line.delivery_time ? { ...line.delivery_time, confirmation: null } : null,
       discount_is_manual: keepDiscount,
       discount_manual_sku_id: keepDiscount ? (line.discount_manual_sku_id ?? null) : null,
+      not_carried: available ? false : Boolean(line.not_carried),
     },
   });
   return { line: applyEffectiveTrafficLight(repriced), droppedDiscount: negotiated && !keepDiscount };

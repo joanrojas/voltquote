@@ -20,6 +20,7 @@ const PatchQuoteLineSchema = z
     requested_uom: z.string().min(1).optional(),
     discount_pct: z.number().finite().min(0).lt(100).optional(),
     discard_line: z.boolean().optional(),
+    mark_not_carried: z.boolean().optional(),
     confirm_uom: z.boolean().optional(),
     pack_size: z.number().int().positive().optional(),
     confirm_reading: z.boolean().optional(),

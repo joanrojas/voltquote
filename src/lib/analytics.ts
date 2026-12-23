@@ -14,6 +14,8 @@ import {
   currentLostSaleEvents,
   snapshotPesosToCentavos,
 } from "./lost-sales";
+import { isLiveLine } from "./exception-review";
+import { aggregateNotCarriedCounts, type NotCarriedCountRow } from "./not-carried";
 import { quoteLabel } from "./quote-revision-view";
 import { ensureSeededInbox } from "./quote-service";
 import { getStore } from "./store";
@@ -89,6 +91,8 @@ export interface OwnerAnalytics {
   };
   top_skus: TopRow[];
   top_brands: TopRow[];
+  /** Most requested products marked as not sold. Product text and counts only. */
+  top_not_carried: NotCarriedCountRow[];
   detail: {
     kind: AnalyticsDetail;
     value: string | null;
@@ -102,8 +106,7 @@ export interface OwnerAnalytics {
 function pricedLines(stored: StoredRfq): WorkspaceQuoteLine[] {
   return stored.quote_lines.filter(
     (line) =>
-      line.status_override !== "DISCARDED" &&
-      line.status_override !== "POR_COTIZAR" &&
+      isLiveLine(line) &&
       Boolean(line.matched_sku_id) &&
       line.line_subtotal > 0,
   );
@@ -318,6 +321,7 @@ export function aggregateOwnerAnalytics(args: {
   events: LostSaleEvent[];
   query: AnalyticsQuery;
   now: Date;
+  distributorId?: string;
 }): OwnerAnalytics {
   const { start, end } = analyticsWindow(args.query, args.now);
   const inWindow = (iso: string) => {
@@ -352,6 +356,13 @@ export function aggregateOwnerAnalytics(args: {
     },
     top_skus: topRows(pricedStored, skuKey, (line) => line.sku?.raw_description ?? ""),
     top_brands: topRows(pricedStored, brandKey, brandKey),
+    top_not_carried: aggregateNotCarriedCounts(
+      inRange.map(({ stored }) => ({
+        distributor_id: stored.rfq.distributor_id,
+        lines: stored.quote_lines,
+      })),
+      args.distributorId ?? inRange[0]?.stored.rfq.distributor_id ?? args.quotes[0]?.stored.rfq.distributor_id ?? "",
+    ),
     detail: buildDetail({
       query: args.query,
       mxn,
@@ -395,7 +406,7 @@ export async function loadOwnerDashboard(
   );
 
   return {
-    report: aggregateOwnerAnalytics({ quotes, events, query, now }),
+    report: aggregateOwnerAnalytics({ quotes, events, query, now, distributorId: tenant.distributor_id }),
     customers: [...store.customers.values()]
       .filter((entry) => entry.distributor_id === tenant.distributor_id)
       .map((entry) => ({ id: entry.id, name: entry.commercial_name }))
