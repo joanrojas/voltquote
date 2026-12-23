@@ -16,6 +16,7 @@ import {
   allowedUomsForSku,
   assertTenant,
   assertVersion,
+  catalogFreshness,
   enrichCandidates,
   ensureSeededInbox,
   getWorkspace,
@@ -420,8 +421,14 @@ export async function getQuoteRevision(
   const snapshot = stored.revisions?.find((entry) => entry.revision === revision);
   if (!snapshot) throw new ApiError(404, "NOT_FOUND", "Esa versión de la cotización no existe");
   const { credit_hold_ack: _ack, superseded_by_actor_id: _actor, ...view } = structuredClone(snapshot);
+  const catalog = await loadSandboxCatalog();
   return {
     ...view,
+    quote_lines: view.quote_lines.map((line) =>
+      line.matched_sku_id && line.status_override !== "DISCARDED"
+        ? { ...line, ...catalogFreshness(catalog, line.matched_sku_id) }
+        : line,
+    ),
     label: quoteLabel(snapshot.quote.folio, snapshot.revision),
     current_label: quoteLabel(stored.quote.folio, stored.revision),
   };

@@ -52,6 +52,8 @@ const rlsTables = [
   "rfq_source_file",
   "catalog_import_state",
   "catalog_import_sku",
+  "catalog_refresh_pending",
+  "catalog_refresh_event",
   "workspace_customer",
   "workspace_quote",
   "workspace_quote_line",

@@ -16,6 +16,11 @@ import {
   type InboundIdempotencyRecord,
 } from "./idempotency";
 import { resolveLiveInboundEmailDistributor } from "./channel-routes";
+import {
+  handleCatalogInboundEmail,
+  isCatalogInboundRecipient,
+  resolveCatalogInboundDistributor,
+} from "../catalog-email";
 import type { InboundAcceptResult } from "./intake";
 import type { RfqSourceFileInput } from "./rfq-sources";
 import {
@@ -225,8 +230,17 @@ async function revisionLinkedAudit(args: {
 export async function handleThreadedInboundEmail(
   payload: unknown,
   provider?: "postmark" | "resend",
-): Promise<InboundAcceptResult> {
+): Promise<InboundAcceptResult | { ok: true; catalog: true; pending: boolean; applied: boolean }> {
   const email = parseInboundEmailPayload(payload, provider);
+  if (isCatalogInboundRecipient(email.recipients)) {
+    const distributorId = await resolveCatalogInboundDistributor(email.recipients);
+    return handleCatalogInboundEmail({
+      distributorId,
+      sender: email.sender,
+      attachments: email.attachments,
+      messageId: email.messageId,
+    });
+  }
   assertSenderAllowed(email.sender);
   const distributorId = await resolveLiveInboundEmailDistributor(email.recipients);
   const headers = headersFromParsed(email);
@@ -431,10 +445,10 @@ export async function handleThreadedResendReceivedEmail(
 ): Promise<{ ok: true; id: string; deduplicated: boolean }> {
   const webhookSender = firstAddress(event.from);
   const webhookRecipients = allAddresses(event.to);
-  if (webhookSender) assertSenderAllowed(webhookSender);
+  if (webhookSender && !isCatalogInboundRecipient(webhookRecipients)) assertSenderAllowed(webhookSender);
 
   let distributorId: string | null = null;
-  if (webhookRecipients.length > 0) {
+  if (webhookRecipients.length > 0 && !isCatalogInboundRecipient(webhookRecipients)) {
     distributorId = await resolveLiveInboundEmailDistributor(webhookRecipients);
     const existingProvider = await lookupInboundMessage("EMAIL", distributorId, event.email_id.trim());
     if (existingProvider) return ackFor(event.email_id, true);
@@ -460,6 +474,23 @@ export async function handleThreadedResendReceivedEmail(
 
   if (!fetched.from) {
     throw new ApiError(400, "VALIDATION_ERROR", "El correo inbound no trae remitente, destinatario o Message-ID");
+  }
+  if (isCatalogInboundRecipient(fetched.to) || isCatalogInboundRecipient(webhookRecipients)) {
+    const distributorId = await resolveCatalogInboundDistributor(
+      fetched.to.length > 0 ? fetched.to : webhookRecipients,
+    );
+    const attachments = fetched.attachments
+      .filter((file) => file.status === "fetched" && file.buffer)
+      .map((file) => ({ name: file.filename, mime: file.mime, buffer: file.buffer! }));
+    const result = await handleCatalogInboundEmail({
+      distributorId,
+      sender: fetched.from,
+      attachments,
+      messageId: fetched.message_id || event.email_id,
+      extraProviderIds: [event.email_id],
+    });
+    if (result.duplicate) return ackFor(event.email_id, true);
+    return { id: event.email_id, deduplicated: false, ...result };
   }
   assertSenderAllowed(fetched.from);
   if (fetched.to.length === 0) {

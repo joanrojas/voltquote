@@ -127,7 +127,7 @@ describe.skipIf(!canRunPostgresTests())("Postgres-backed catalog imports", () =>
   });
 
   beforeEach(() => {
-    query("TRUNCATE catalog_import_sku, catalog_import_state, workspace_snapshot;");
+    query("TRUNCATE catalog_refresh_event, catalog_refresh_pending, catalog_import_sku, catalog_import_state, workspace_snapshot;");
     resetAll();
     delete process.env.VOLTQUOTE_STORE;
     resetStore(SANDBOX_DISTRIBUTOR_ID);
@@ -215,6 +215,30 @@ describe.skipIf(!canRunPostgresTests())("Postgres-backed catalog imports", () =>
     expect(auditCount()).toBe("2");
   });
 
+  it("rolls back a refresh confirmation with the catalog write on STALE_STORE_REVISION", async () => {
+    const tenant = await sandboxTenant();
+    await commitCatalogUpload(tenant, csv("199.90"), "pg-refresh-stale");
+    const overlay = await refreshCatalogOverlay(SANDBOX_DISTRIBUTOR_ID);
+    const store = await hydrateStore(SANDBOX_DISTRIBUTOR_ID);
+    const staleWorkspace = cloneStore(store);
+    staleWorkspace.revision -= 1;
+    await expect(
+      commitCatalogEntries(SANDBOX_DISTRIBUTOR_ID, staleWorkspace, {
+        expectedRevision: overlay.revision,
+        entries: [
+          {
+            erp_sku_id: "VQPG1",
+            sku: overlay.skus.get("VQPG1")!,
+            price: { ...overlay.prices.get("VQPG1")!, list_price: 1 },
+            stock: [],
+          },
+        ],
+      }),
+    ).rejects.toMatchObject({ status: 409, code: "STALE_STORE_REVISION" });
+    expect(priceOf(SANDBOX_DISTRIBUTOR_ID)).toBe("199.9");
+    expect((await livePriceSnapshot(tenant, "VQPG1"))?.price_updated_at).toBe("2026-12-14T00:00:00-06:00");
+  });
+
   it("isolates tenants with RLS and never lets the app role delete", async () => {
     await commitCatalogUpload(await sandboxTenant(), csv("199.90"), "pg-a");
     expect((await refreshCatalogOverlay(TENANT_B_ID)).skus.size).toBe(0);
@@ -228,6 +252,11 @@ describe.skipIf(!canRunPostgresTests())("Postgres-backed catalog imports", () =>
       expect(query(`${asTenantB} SELECT DISTINCT distributor_id FROM ${table};`)).toBe(TENANT_B_ID);
       expect(() => query(`${asTenantB} DELETE FROM ${table};`)).toThrow(/permission denied/);
     }
+    for (const table of ["catalog_refresh_pending", "catalog_refresh_event"]) {
+      const seen = query(`${asTenantB} SELECT DISTINCT distributor_id FROM ${table};`);
+      expect(seen === "" || seen === TENANT_B_ID).toBe(true);
+    }
+    expect(() => query(`${asTenantB} DELETE FROM catalog_refresh_event;`)).toThrow(/permission denied/);
     expect(() =>
       query(`${asTenantB} INSERT INTO catalog_import_sku (distributor_id, erp_sku_id, revision, sku)
         VALUES ('${SANDBOX_DISTRIBUTOR_ID}', 'X', 1, '{}');`),

@@ -771,7 +771,7 @@
       "effort": "L",
       "depends_on": ["EM-03"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/66",
       "context": "Counter reps need to see inbound email and WhatsApp RFQs arrive without a manual refresh, then inspect the original evidence beside Traffic-Light lines. The inbox still needs a manual reload. Email already arrives, so this no longer waits for WhatsApp voice.",
       "decision": "Poll or stream the inbox every 3-5 seconds while the tab is visible. Toast arrivals in Spanish, for example \"Nueva solicitud por correo\". Show the original email, photo, or PDF beside the lines. Voice playback arrives with CONV-UI. Surface API errors; never fail silently.",
@@ -790,7 +790,9 @@
         "Production-parity screenshot or recording of a request arriving without a reload"
       ],
       "rollback": "Disable auto-refresh and the evidence drawer; restore the previous static inbox.",
-      "evidence": [],
+      "evidence": [
+        "PR #66 — merged to main (05d35f3) with CI Gate green."
+      ],
       "blocked_reason": ""
     },
     {
@@ -831,8 +833,8 @@
       "effort": "M",
       "depends_on": ["W1-MATCH"],
       "gates": [],
-      "status": "active",
-      "pr_url": "https://github.com/joanrojas/voltquote/pull/55",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/67",
       "context": "Counter reps skip green lines. In a local production build, \"1 transformador 45 kva\" matched a junction box as GREEN 100% and was approved with no gate; \"pastillas qo 1p 20a x 6\" became 1 piece GREEN; \"1,500 m cable 12\" became 500 m plus a phantom line. Retested on main 0417fbd: the quantity phrases are fixed. Still wrong: \"50 mt tubo de media\" matches 1-1/2 in PVC and \"tubo conduit de media pared delgada\" matches 2 in (media is 1/2 in); \"100 m cable thw 12\" finds nothing while \"cable 12 thw\" works; \"centro de carga qo 12 espacios\" finds nothing; \"gracias, mándenlo al whatsapp\" and \"porfa para la obra de Apodaca\" become red lines. In the product owner's example message, \"me urge pa mañana\" becomes a red line, \"si no hay cal 12 mándame cal 10\" becomes an extra cable line, \"tubos conduit pared delgada 3/4 con coples\" loses the match that the same text without \"con coples\" gets, and unmatched pliers are offered 2 AWG cable as alternatives.",
       "decision": "GREEN requires a recognised product category (or exact MPN/SKU) that agrees with the match, plus an explicit quantity. Anything assumed is flagged for confirmation. A stated size that the matcher cannot read is never replaced by another size.",
       "acceptance": [
@@ -855,7 +857,7 @@
       ],
       "rollback": "Revert the matcher PR; keep the regression phrases as known failures.",
       "evidence": [
-        "PR #55 — merged to main (b131a0c) with CI Gate green and qa-approved. Stays active: the phrases retested in the context still fail its acceptance."
+        "PR #67 — merged to main (590f648) with CI Gate green. Remaining UX-GREEN phrases from the earlier review are covered."
       ],
       "blocked_reason": ""
     },
@@ -1314,7 +1316,7 @@
       "effort": "M",
       "depends_on": ["WA-04"],
       "gates": [],
-      "status": "active",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/65",
       "context": "The current scorecard passes at 100%, yet a review list of 40 realistic phrases found 25 products and missed 15. The product owner's example message has six products: main 0417fbd gets the cable right, asks correctly about the outlet grade, misses the conduit with couplings, and cannot match three products that the demo catalog does not carry. It also adds two false lines.",
       "decision": "Write at least 150 invented messages in the style of the product owner's example, then have a counter seller check them. Include greetings, urgency, brand options, \"si no hay...\", two products in one line, missing data, and orders split across messages. Add common counter products missing from the demo catalog: boxes, screws, tape, and hand tools. No real customer messages. Hold back a third that developers do not tune on.",
@@ -1335,7 +1337,9 @@
         "Baseline scorecard"
       ],
       "rollback": "Remove the new set from the gates and keep it as a report.",
-      "evidence": [],
+      "evidence": [
+        "PR #65 — merged to main (e2d6e9c) with CI Gate green."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1377,8 +1381,8 @@
       "effort": "S",
       "depends_on": ["UX-CLARITY"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/75",
       "context": "In the example message, chalupas, pliers, and screws are not in the demo catalog. The seller sees the same red line for \"we do not sell it\" and \"we could not read it\", and lost demand is not recorded.",
       "decision": "Separate the two cases. For a product that is not carried, one tap adds \"No lo manejamos\" to the buyer's message and lets the rest of the quote continue. Count these requests for the owner, without buyer names.",
       "acceptance": [
@@ -1396,7 +1400,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Return to discarding the line.",
-      "evidence": [],
+      "evidence": [
+        "PR #75 — merged to main (ade7c54) with CI Gate green."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1437,8 +1443,8 @@
       "effort": "M",
       "depends_on": ["UX-CATALOG"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/72",
       "context": "packages/pricing turns every \"caja\" into 10 pieces. That is wrong for products such as screws sold in boxes of 100. \"5 cajas chalupa\" may mean five boxes or five pieces, because a chalupa is itself a box. The seller must confirm today, but the proposed amount can be wrong.",
       "decision": "Read the pack size of each product from the distributor's catalog. packages/pricing converts with that size. Without a stored size, ask how many pieces the box holds and do not price the line. Remove the general assumption of 10.",
       "acceptance": [
@@ -1457,7 +1463,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Treat every box as a question until the seller types the pieces.",
-      "evidence": [],
+      "evidence": [
+        "PR #72 — merged to main (381c8c4) with CI Gate green."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1468,8 +1476,8 @@
       "effort": "M",
       "depends_on": ["UX-CATALOG"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "active",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/79",
       "context": "ERP sync is deferred because the pilot's ERP is unknown. An Excel or CSV export does not depend on the ERP, and the import already remembers the column mapping.",
       "decision": "Make the repeat load take one step. Accept the export by upload or as an attachment to a private address per distributor from an approved sender. Show what changed before applying unusual changes. No ERP-specific code.",
       "acceptance": [
@@ -1595,8 +1603,8 @@
       "effort": "M",
       "depends_on": ["UX-EDIT", "UX-CONTACTS"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/76",
       "context": "All quotes, customers, and audit events of a distributor live in one JSON record that is rewritten on every save. In a local test with two app instances editing different quotes, 1 of 120 edits was rejected as a conflict. The canonical rfq, quote, and customer tables exist but the app does not quote from them. The 2026-12-23 reviews both flagged this. Those tables reference distributor(id), which AGENTS.md does not allow for app tables, and lack fields the app now uses, such as delivery time, revisions, and confirmations.",
       "decision": "Add RLS tables keyed like 006_workspace_snapshot.sql for quotes, lines, customers, and audit, with one version per quote. Copy the existing data and compare. The app keeps reading and writing workspace_snapshot in this task.",
       "acceptance": [
@@ -1615,7 +1623,9 @@
         "Comparison output from the demo tenant"
       ],
       "rollback": "Drop the new tables; workspace_snapshot is unchanged.",
-      "evidence": [],
+      "evidence": [
+        "PR #76 — merged to main (3b47f76) with CI Gate green. The app still reads and writes workspace_snapshot."
+      ],
       "blocked_reason": ""
     },
     {
@@ -1657,8 +1667,8 @@
       "effort": "M",
       "depends_on": ["W2-SEC"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/73",
       "context": "Every session resolves to the demo distributor and one seller profile. Supervisor approval uses a shared PIN, so the audit cannot say which person approved a discount.",
       "decision": "Resolve distributor, person, and role from the verified identity. Missing or unknown identity fails closed. actor_id stays separate from the ERP user id. The PIN stays until WA-07 replaces it.",
       "acceptance": [
@@ -1678,7 +1688,9 @@
         "Security review notes on the PR"
       ],
       "rollback": "Return to the demo identity on the demo tenant only; never enable it for a real tenant.",
-      "evidence": [],
+      "evidence": [
+        "PR #73 — merged to main (c47038f) with CI Gate green."
+      ],
       "blocked_reason": ""
     },
     {

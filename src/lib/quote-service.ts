@@ -21,6 +21,9 @@ import {
   evaluateDiscountCeiling,
   discountCeilingPct,
   isCopperPriceStale,
+  catalogAgeHours,
+  isCatalogObservationStale,
+  DEFAULT_CATALOG_TTL_HOURS,
 } from "@voltquote/pricing";
 import { creditHoldView, evaluateApprovalGates, gatesAreClear } from "./approval-gates";
 import {
@@ -394,6 +397,10 @@ function unmatchedLine(args: {
     ai_original_sku_id: null,
     min_margin_pct: 0,
     copper_age_hours: null,
+    price_age_hours: null,
+    stock_age_hours: null,
+    price_stale: false,
+    stock_stale: false,
     is_copper_indexed: false,
     stock_by_branch: [],
     qty_available_total: 0,
@@ -634,6 +641,26 @@ function commercialPatchChanged(
     next.uom !== current.requested_uom ||
     next.discount !== current.discount_pct
   );
+}
+
+export function catalogFreshness(
+  catalog: SandboxCatalog,
+  skuId: string,
+  now = runtimeNow(),
+): Pick<WorkspaceQuoteLine, "price_age_hours" | "stock_age_hours" | "price_stale" | "stock_stale"> {
+  const price = catalog.priceBySku.get(skuId);
+  const stock = catalog.stockBySku.get(skuId) ?? [];
+  const stockAt = stock
+    .map((row) => row.snapshot_at)
+    .filter(Boolean)
+    .sort()[0];
+  const ttl = catalog.distributor.copper_ttl_hours || DEFAULT_CATALOG_TTL_HOURS;
+  return {
+    price_age_hours: price ? Math.round(catalogAgeHours(price.price_updated_at, now)) : null,
+    stock_age_hours: stockAt ? Math.round(catalogAgeHours(stockAt, now)) : null,
+    price_stale: price ? isCatalogObservationStale(price.price_updated_at, now, ttl) : false,
+    stock_stale: stockAt ? isCatalogObservationStale(stockAt, now, ttl) : false,
+  };
 }
 
 export function revalidateCopperTtl(stored: StoredRfq, catalog: SandboxCatalog, now = runtimeNow()): void {
@@ -1181,11 +1208,16 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
     applyEffectiveTrafficLight(line);
   });
   const catalog = await loadSandboxCatalog();
+  const quote_lines = stored.quote_lines.map((line) =>
+    line.matched_sku_id && line.status_override !== "DISCARDED"
+      ? { ...line, ...catalogFreshness(catalog, line.matched_sku_id) }
+      : line,
+  );
   const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
   const creditHold = creditHoldView(stored, customer);
   const gates = evaluateApprovalGates(
     stored.quote,
-    stored.quote_lines,
+    quote_lines,
     catalog.distributor,
     tenant.user,
     stored.rfq.customer_id,
@@ -1210,7 +1242,7 @@ export async function getWorkspace(tenant: TenantContext, rfqId: string): Promis
     rfq: stored.rfq,
     rfq_lines: stored.rfq_lines,
     quote: stored.quote,
-    quote_lines: stored.quote_lines,
+    quote_lines,
     customer,
     distributor: catalog.distributor,
     actor: tenant.user,

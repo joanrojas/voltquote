@@ -13,6 +13,7 @@ import {
   type CatalogImportSummary,
   type CatalogIssue,
   type CatalogMapping,
+  type CatalogRefreshComparison,
 } from "@/lib/catalog-fields";
 
 const FIXED_PREFIX = "fijo:";
@@ -22,10 +23,11 @@ const FIXED_OPTIONS: Partial<Record<CatalogFieldKey, ReadonlyArray<{ value: stri
 };
 const MAX_SHOWN_ISSUES = 50;
 
-function uploadForm(file: File, mapping: CatalogMapping | null): FormData {
+function uploadForm(file: File, mapping: CatalogMapping | null, confirmUnusual = false): FormData {
   const form = new FormData();
   form.append("file", file);
   if (mapping) form.append("mapping", JSON.stringify(mapping));
+  if (confirmUnusual) form.append("confirm_unusual", "1");
   return form;
 }
 
@@ -60,6 +62,15 @@ export default function CatalogImportPage() {
   const [busy, setBusy] = useState(false);
   // One key per reviewed file: retrying after a lost response does not import twice.
   const importKey = useRef("");
+  const [confirmUnusual, setConfirmUnusual] = useState(false);
+  const [refreshView, setRefreshView] = useState<{
+    email_loading_enabled: boolean;
+    email_loading_locked_off: boolean;
+    catalog_inbound_email: string | null;
+    approved_senders: string[];
+    pending: { filename: string; comparison: CatalogRefreshComparison } | null;
+  } | null>(null);
+  const [senderDraft, setSenderDraft] = useState("");
 
   async function runPreview(next: File, choice: CatalogMapping | null) {
     setBusy(true);
@@ -67,6 +78,7 @@ export default function CatalogImportPage() {
     setSummary(null);
     if (!choice) setPreview(null);
     setFile(next);
+    setConfirmUnusual(false);
     try {
       if (next.size > 5 * 1024 * 1024) {
         throw new Error("El archivo excede el límite de 5 MB");
@@ -88,6 +100,10 @@ export default function CatalogImportPage() {
 
   async function commitImport() {
     if (!file || !preview) return;
+    if (preview.refresh.needs_confirmation && !confirmUnusual) {
+      setError("Confirma los cambios grandes antes de aplicar esta carga.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -96,7 +112,7 @@ export default function CatalogImportPage() {
       const result = await api<CatalogImportSummary>("/api/catalog/import/commit", {
         method: "POST",
         headers: { "Idempotency-Key": importKey.current },
-        body: uploadForm(file, choice),
+        body: uploadForm(file, choice, confirmUnusual),
       });
       setSummary(result);
     } catch (err) {
@@ -106,8 +122,24 @@ export default function CatalogImportPage() {
     }
   }
 
+  async function loadRefreshView() {
+    try {
+      const view = await api<{
+        email_loading_enabled: boolean;
+        email_loading_locked_off: boolean;
+        catalog_inbound_email: string | null;
+        approved_senders: string[];
+        pending: { filename: string; comparison: CatalogRefreshComparison } | null;
+      }>("/api/catalog/refresh");
+      setRefreshView(view);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "No se pudo leer la carga por correo");
+    }
+  }
+
   const missing = CATALOG_FIELDS.filter((field) => field.required && !selectedValue(mapping, field.key));
   const mustReview = Boolean(preview && (preview.needs_mapping || mappingChanged));
+  const knownColumns = Boolean(preview && !preview.needs_mapping && preview.mapping_source !== "NONE");
 
   return (
     <main className="mx-auto max-w-5xl space-y-4 px-4 py-6">
@@ -129,6 +161,62 @@ export default function CatalogImportPage() {
           Descargar plantilla de ejemplo
         </a>
       </div>
+
+      <EmailRefreshPanel
+        view={refreshView}
+        senderDraft={senderDraft}
+        busy={busy}
+        onLoad={() => void loadRefreshView()}
+        onSenderDraft={setSenderDraft}
+        onSaveSenders={async () => {
+          if (!refreshView) return;
+          setBusy(true);
+          try {
+            await api("/api/catalog/refresh", {
+              method: "PATCH",
+              body: JSON.stringify({
+                approved_senders: [...refreshView.approved_senders, senderDraft].filter(Boolean),
+              }),
+            });
+            setSenderDraft("");
+            await loadRefreshView();
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "No se pudieron guardar los remitentes");
+          } finally {
+            setBusy(false);
+          }
+        }}
+        onToggleEmail={async (enabled) => {
+          setBusy(true);
+          try {
+            await api("/api/catalog/refresh", {
+              method: "PATCH",
+              body: JSON.stringify({ email_loading_enabled: enabled }),
+            });
+            await loadRefreshView();
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "No se pudo cambiar la carga por correo");
+          } finally {
+            setBusy(false);
+          }
+        }}
+        onConfirmPending={async () => {
+          setBusy(true);
+          try {
+            const result = await api<CatalogImportSummary>("/api/catalog/refresh/confirm", {
+              method: "POST",
+              headers: { "Idempotency-Key": newIdempotencyKey() },
+              body: JSON.stringify({ confirm_unusual: true }),
+            });
+            setSummary(result);
+            await loadRefreshView();
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "No se pudo aplicar la carga pendiente");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <p className="text-xs uppercase tracking-wide text-slate-500">Paso 1</p>
@@ -166,7 +254,7 @@ export default function CatalogImportPage() {
         <p className="mt-2 text-xs text-slate-500">Tamaño máximo: 5 MB.</p>
       </section>
 
-      {preview ? (
+      {preview && !knownColumns ? (
         <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs uppercase tracking-wide text-slate-500">Paso 2</p>
           <h3 className="font-semibold">Revisa las columnas</h3>
@@ -241,7 +329,19 @@ export default function CatalogImportPage() {
               rows={preview.sample_rows.map((row) => preview.detected_columns.map((column) => row[column] ?? ""))}
             />
           ) : null}
-          {!mustReview && preview.interpreted_rows.length > 0 ? (
+        </section>
+      ) : null}
+
+      {preview && !mustReview ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p className="text-xs uppercase tracking-wide text-slate-500">{knownColumns ? "Paso 2" : "Paso 3"}</p>
+          <h3 className="font-semibold">Importa los productos</h3>
+          {knownColumns ? (
+            <p className="mt-1 text-sm text-slate-600" data-testid="mapping-status">
+              {mappingStatus(preview)}
+            </p>
+          ) : null}
+          {preview.interpreted_rows.length > 0 ? (
             <SampleTable
               title="Así se van a guardar"
               headers={["SKU", "Descripción", "Marca", "Precio de lista", "Unidad", "Piezas por caja"]}
@@ -257,18 +357,23 @@ export default function CatalogImportPage() {
               ])}
             />
           ) : null}
-        </section>
-      ) : null}
-
-      {preview && !mustReview ? (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p className="text-xs uppercase tracking-wide text-slate-500">Paso 3</p>
-          <h3 className="font-semibold">Importa los productos</h3>
           <p className="mt-1 text-sm text-slate-600">
             {preview.valid_rows} productos listos: {preview.diff_summary.new_skus} nuevos,{" "}
             {preview.diff_summary.updated_skus} con cambios en descripción o unidad y{" "}
             {preview.diff_summary.unchanged_skus} que ya tenías.
           </p>
+          <RefreshComparison comparison={preview.refresh} />
+          {preview.refresh.needs_confirmation ? (
+            <label className="mt-3 flex items-start gap-2 text-sm text-amber-950">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={confirmUnusual}
+                onChange={(e) => setConfirmUnusual(e.target.checked)}
+              />
+              Confirmo estos cambios grandes y quiero aplicarlos al catálogo.
+            </label>
+          ) : null}
           <p className="mt-1 text-sm text-slate-600">
             Si el precio de un producto no cambió, conservamos la fecha de precio que ya tenía.
           </p>
@@ -294,7 +399,12 @@ export default function CatalogImportPage() {
           ) : null}
           <button
             className="mt-3 rounded bg-ink-950 px-3 py-2 text-sm text-white disabled:opacity-40"
-            disabled={busy || preview.valid_rows === 0 || summary !== null}
+            disabled={
+              busy ||
+              preview.valid_rows === 0 ||
+              summary !== null ||
+              (preview.refresh.needs_confirmation && !confirmUnusual)
+            }
             onClick={() => void commitImport()}
           >
             Importar al catálogo
@@ -314,6 +424,118 @@ export default function CatalogImportPage() {
         </p>
       ) : null}
     </main>
+  );
+}
+
+function RefreshComparison({ comparison }: { comparison: CatalogRefreshComparison }) {
+  return (
+    <div className="mt-3 space-y-2 text-sm text-slate-700" data-testid="refresh-comparison">
+      <p>
+        Nuevos: {comparison.new_skus.length}. Con cambios: {comparison.changed_skus.length}. Faltantes:{" "}
+        {comparison.missing_skus.length}.
+      </p>
+      {comparison.missing_skus.length > 0 ? (
+        <p>No vienen en este archivo: {comparison.missing_skus.slice(0, 8).join(", ")}</p>
+      ) : null}
+      {comparison.largest_price_changes.length > 0 ? (
+        <ul className="list-disc pl-5">
+          {comparison.largest_price_changes.map((row) => (
+            <li key={row.erp_sku_id}>
+              {row.erp_sku_id}: {row.previous_price} → {row.next_price} ({row.change_pct}%)
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No hay cambios de precio en esta carga.</p>
+      )}
+      {comparison.confirmation_reasons.map((reason) => (
+        <p key={reason} className="rounded border border-amber-200 bg-amber-50 p-2 text-amber-950">
+          {reason}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function EmailRefreshPanel({
+  view,
+  senderDraft,
+  busy,
+  onLoad,
+  onSenderDraft,
+  onSaveSenders,
+  onToggleEmail,
+  onConfirmPending,
+}: {
+  view: {
+    email_loading_enabled: boolean;
+    email_loading_locked_off: boolean;
+    catalog_inbound_email: string | null;
+    approved_senders: string[];
+    pending: { filename: string; comparison: CatalogRefreshComparison } | null;
+  } | null;
+  senderDraft: string;
+  busy: boolean;
+  onLoad: () => void;
+  onSenderDraft: (value: string) => void;
+  onSaveSenders: () => void;
+  onToggleEmail: (enabled: boolean) => void;
+  onConfirmPending: () => void;
+}) {
+  return (
+    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+      <h3 className="font-semibold">Carga por correo</h3>
+      <p className="mt-1 text-sm text-slate-600">
+        Manda el Excel o CSV a la dirección privada de tu distribuidora. Solo entra si el remitente está aprobado.
+      </p>
+      {!view ? (
+        <button className="mt-3 rounded border border-slate-300 px-3 py-2 text-sm" disabled={busy} onClick={onLoad}>
+          Ver dirección y remitentes
+        </button>
+      ) : (
+        <div className="mt-3 space-y-2 text-sm">
+          <p>
+            Dirección: <span className="font-medium">{view.catalog_inbound_email ?? "Sin asignar"}</span>
+          </p>
+          <p>Carga por correo: {view.email_loading_enabled ? "encendida" : "apagada"}</p>
+          {view.email_loading_locked_off ? (
+            <p>La carga por correo está apagada en el servidor. La carga manual sigue disponible.</p>
+          ) : null}
+          <button
+            className="rounded border border-slate-300 px-3 py-2"
+            disabled={busy || view.email_loading_locked_off}
+            onClick={() => onToggleEmail(!view.email_loading_enabled)}
+          >
+            {view.email_loading_enabled ? "Apagar carga por correo" : "Encender carga por correo"}
+          </button>
+          <p>Remitentes aprobados: {view.approved_senders.join(", ") || "ninguno"}</p>
+          <div className="flex flex-wrap gap-2">
+            <input
+              className="rounded border border-slate-300 px-2 py-1"
+              value={senderDraft}
+              onChange={(e) => onSenderDraft(e.target.value)}
+              placeholder="compras@tudistribuidora.mx"
+            />
+            <button className="rounded border border-slate-300 px-3 py-2" disabled={busy} onClick={onSaveSenders}>
+              Aprobar remitente
+            </button>
+          </div>
+          {view.pending ? (
+            <div className="rounded border border-amber-200 bg-amber-50 p-3">
+              <p>Hay una carga pendiente: {view.pending.filename}</p>
+              <RefreshComparison comparison={view.pending.comparison} />
+              <button
+                className="mt-2 rounded bg-ink-950 px-3 py-2 text-white"
+                disabled={busy}
+                onClick={onConfirmPending}
+              >
+                Confirmar y aplicar
+              </button>
+            </div>
+          ) : null}
+        </div>
+      )}
+    </section>
   );
 }
 
