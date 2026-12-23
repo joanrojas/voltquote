@@ -172,11 +172,14 @@ export function generateCatalog(rng: Rng, targetCount = 2500): GeneratedCatalog 
   unique.push(...generateConduit());
   unique.push(...generateEnclosuresAndLighting());
 
-  // Fill remaining slots with conduit fittings and mounting hardware.
+  // Fill remaining slots with conduit fittings and mounting hardware. Counter products take
+  // the last slots, so every other SKU keeps its seeded price, stock and duplicate.
+  const counter = generateCounterProducts();
   let filler = 0;
-  while (unique.length < Math.floor(targetCount * 0.95)) {
+  while (unique.length < Math.floor(targetCount * 0.95) - counter.length) {
     unique.push(makeFillerSku(filler++));
   }
+  unique.push(...counter);
 
   const duplicateTarget = targetCount - unique.length;
   const duplicates: CatalogSku[] = [];
@@ -736,6 +739,111 @@ function generateEnclosuresAndLighting(): CatalogSku[] {
   return out;
 }
 
+interface CounterProduct {
+  code: string;
+  desc: string;
+  category_raw: string;
+  sat: string;
+  list_mxn: number;
+  brand?: "KLEIN" | "TRUPER" | "3M";
+}
+
+const BOXES = { category_raw: "CAJAS Y TAPAS", sat: "39121300" };
+const SCREWS = { category_raw: "TORNILLERIA", sat: "31161500" };
+const TAPES = { category_raw: "CINTAS", sat: "31201500" };
+const TOOLS = { category_raw: "HERRAMIENTA MANUAL", sat: "27110000" };
+
+/** Everyday counter products outside the quotable categories. Invented codes and prices. */
+const COUNTER_PRODUCTS: CounterProduct[] = [
+  { code: "CHA-GAL-EST", desc: "CHALUPA GALV ESTANDAR", list_mxn: 9, ...BOXES },
+  { code: "CHA-GAL-RFZ", desc: "CHALUPA GALV REFORZADA", list_mxn: 14, ...BOXES },
+  { code: "CHA-PVC", desc: "CHALUPA PVC", list_mxn: 8, ...BOXES },
+  ...["1/2", "3/4", "1"].map((size) => ({
+    code: `CCU-GAL-${size.replace("/", "")}`,
+    desc: `CAJA CUADRADA GALV ${size}`,
+    list_mxn: 24,
+    ...BOXES,
+  })),
+  ...["1/2", "3/4"].map((size) => ({
+    code: `COC-GAL-${size.replace("/", "")}`,
+    desc: `CAJA OCTAGONAL GALV ${size}`,
+    list_mxn: 21,
+    ...BOXES,
+  })),
+  { code: "TCU-GAL", desc: "TAPA CUADRADA GALV", list_mxn: 9, ...BOXES },
+  { code: "SCU-GAL", desc: "SOBRETAPA CUADRADA GALV", list_mxn: 12, ...BOXES },
+  { code: "TOC-GAL", desc: "TAPA OCTAGONAL GALV", list_mxn: 8, ...BOXES },
+  ...["8X1/2", "8X3/4", "8X1", "8X1-1/2", "10X1", "10X1-1/2"].flatMap((size) => [
+    { code: `TAU-${size.replace(/[/-]/g, "")}`, desc: `TORNILLO AUTORROSCANTE ${size}`, list_mxn: 1.2, ...SCREWS },
+    { code: `PIJ-${size.replace(/[/-]/g, "")}`, desc: `PIJA ${size}`, list_mxn: 0.9, ...SCREWS },
+  ]),
+  ...["1/4", "5/16", "3/8"].map((size) => ({
+    code: `TAQ-${size.replace("/", "")}`,
+    desc: `TAQUETE PLASTICO ${size}`,
+    list_mxn: 0.8,
+    ...SCREWS,
+  })),
+  { code: "CIN-S33", desc: "CINTA AISLAR SUPER 33 NEGRA", brand: "3M", list_mxn: 98, ...TAPES },
+  ...["NEGRA", "ROJA", "BLANCA", "VERDE", "AZUL"].map((color) => ({
+    code: `CIN-TFX-${color.slice(0, 3)}`,
+    desc: `CINTA AISLAR TEMFLEX ${color}`,
+    brand: "3M" as const,
+    list_mxn: 32,
+    ...TAPES,
+  })),
+  { code: "CIN-VUL-23", desc: "CINTA VULCANIZABLE 23", brand: "3M", list_mxn: 210, ...TAPES },
+  { code: "CIN-TRU-NEG", desc: "CINTA AISLAR NEGRA", brand: "TRUPER", list_mxn: 18, ...TAPES },
+  { code: "PEL-KLE", desc: "PINZA ELECTRICISTA 9IN", brand: "KLEIN", list_mxn: 980, ...TOOLS },
+  { code: "PEL-TRU", desc: "PINZA ELECTRICISTA 8IN", brand: "TRUPER", list_mxn: 210, ...TOOLS },
+  { code: "PCO-KLE", desc: "PINZA CORTE DIAGONAL 8IN", brand: "KLEIN", list_mxn: 890, ...TOOLS },
+  { code: "PCO-TRU", desc: "PINZA CORTE DIAGONAL 7IN", brand: "TRUPER", list_mxn: 185, ...TOOLS },
+  { code: "PPU-KLE", desc: "PINZA PUNTA 8IN", brand: "KLEIN", list_mxn: 760, ...TOOLS },
+  { code: "PPU-TRU", desc: "PINZA PUNTA 6IN", brand: "TRUPER", list_mxn: 160, ...TOOLS },
+  { code: "PPE-KLE", desc: "PINZA PELACABLE", brand: "KLEIN", list_mxn: 690, ...TOOLS },
+  { code: "PPE-TRU", desc: "PINZA PELACABLE", brand: "TRUPER", list_mxn: 240, ...TOOLS },
+  { code: "DPL-TRU", desc: "DESARMADOR PLANO 1/4", brand: "TRUPER", list_mxn: 58, ...TOOLS },
+  { code: "DCR-TRU", desc: "DESARMADOR CRUZ PH2", brand: "TRUPER", list_mxn: 58, ...TOOLS },
+  { code: "DPL-KLE", desc: "DESARMADOR PLANO 1/4", brand: "KLEIN", list_mxn: 260, ...TOOLS },
+  { code: "DCR-KLE", desc: "DESARMADOR CRUZ PH2", brand: "KLEIN", list_mxn: 260, ...TOOLS },
+  { code: "FLX-5M", desc: "FLEXOMETRO 5M", brand: "TRUPER", list_mxn: 95, ...TOOLS },
+  { code: "FLX-8M", desc: "FLEXOMETRO 8M", brand: "TRUPER", list_mxn: 165, ...TOOLS },
+  { code: "NAV-KLE", desc: "NAVAJA ELECTRICISTA", brand: "KLEIN", list_mxn: 420, ...TOOLS },
+  { code: "GJA-20M", desc: "GUIA JALACABLE 20M", brand: "TRUPER", list_mxn: 390, ...TOOLS },
+  { code: "GJA-30M", desc: "GUIA JALACABLE 30M", brand: "TRUPER", list_mxn: 540, ...TOOLS },
+  { code: "ARS-TRU", desc: "ARCO SEGUETA", brand: "TRUPER", list_mxn: 175, ...TOOLS },
+  ...["1/4", "5/16", "3/8"].map((size) => ({
+    code: `BCO-${size.replace("/", "")}`,
+    desc: `BROCA CONCRETO ${size}`,
+    brand: "TRUPER" as const,
+    list_mxn: 42,
+    ...TOOLS,
+  })),
+];
+
+const COUNTER_LIST_MXN = new Map(COUNTER_PRODUCTS.map((product) => [product.code, product.list_mxn]));
+const COUNTER_BRANDS = { KLEIN: "Klein Tools", TRUPER: "Truper", "3M": "3M" } as const;
+
+function generateCounterProducts(): CatalogSku[] {
+  return COUNTER_PRODUCTS.map(({ code, desc, category_raw, sat, brand }) => ({
+    erp_sku_id: code,
+    erp_code: code,
+    manufacturer_part_number: code,
+    raw_description: brand ? `${desc} ${brand}` : desc,
+    brand_raw: brand ?? "GENERICO",
+    category_raw,
+    selling_uom: "PZA",
+    base_uom: "PZA",
+    pack_conversion_factor: 1,
+    is_copper_indexed: false,
+    is_active: true,
+    sat_clave_prod_serv: sat,
+    updated_at: SNAPSHOT_AT,
+    category: "other",
+    canonical_brand: brand ? COUNTER_BRANDS[brand] : "Genérico",
+    structured_specs: {},
+  }));
+}
+
 const FITTING_KINDS = [
   { code: "CREG", name: "CAJA REGISTRO" },
   { code: "MON", name: "MONITOR PARED DELGADA" },
@@ -872,7 +980,7 @@ function basePriceMxn(sku: CatalogSku, rng: Rng): number {
   if (sku.category === "conduit") return 18 * jitter * Math.max(sku.pack_conversion_factor, 1);
   if (sku.category === "enclosure") return 850 * jitter;
   if (sku.category === "lighting") return 160 * jitter;
-  return 50 * jitter;
+  return (COUNTER_LIST_MXN.get(sku.manufacturer_part_number) ?? 50) * jitter;
 }
 
 function realisticDuplicateId(src: CatalogSku, i: number, used: Set<string>): string {

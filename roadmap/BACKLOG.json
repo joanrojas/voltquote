@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-23T10:10:54Z"
+    "updated_at": "2026-12-23T11:28:55Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -1309,8 +1309,8 @@
       "effort": "M",
       "depends_on": ["WA-04"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "active",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/65",
       "context": "The current scorecard passes at 100%, yet a review list of 40 realistic phrases found 25 products and missed 15. The product owner's example message has six products: main 0417fbd gets the cable right, asks correctly about the outlet grade, misses the conduit with couplings, and cannot match three products that the demo catalog does not carry. It also adds two false lines.",
       "decision": "Write at least 150 invented messages in the style of the product owner's example, then have a counter seller check them. Include greetings, urgency, brand options, \"si no hay...\", two products in one line, missing data, and orders split across messages. Add common counter products missing from the demo catalog: boxes, screws, tape, and hand tools. No real customer messages. Hold back a third that developers do not tune on.",
       "acceptance": [

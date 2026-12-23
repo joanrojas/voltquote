@@ -5,6 +5,9 @@ const dataDir = resolve(process.cwd().includes("ai-matching") ? "../../data/sand
 const dumpMisses = process.argv.includes("--dump-misses");
 const card = await runEval(dataDir, { dumpMisses });
 console.log(formatScorecard(card));
+if (process.argv.includes("--counter-problems")) {
+  console.log(["", ...(card.counter?.tuned.problems ?? [])].join("\n"));
+}
 
 const failures = assertEvalGates(card);
 if (failures.length > 0) {

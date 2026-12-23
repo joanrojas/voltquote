@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:fast": "vitest run",
     "eval": "npm run build && node dist/eval-cli.js",
+    "eval:counter": "npm run build && node dist/eval-cli.js --counter-problems",
     "eval:dump-misses": "npm run build && node dist/eval-cli.js --dump-misses"
   },
   "dependencies": {
