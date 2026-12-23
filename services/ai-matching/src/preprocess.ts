@@ -170,6 +170,35 @@ export function normalizeAsrSlips(text: string): string {
   out = out.replace(/\bun\s+medio\b/gi, "1/2");
   out = out.replace(/\bmedia\s+pulgada\b/gi, "1/2");
   out = out.replace(/\bde\s+tres\s+cuartos\b/gi, "de 3/4");
+  return normalizeSpokenTradeSizes(out);
+}
+
+const CONDUIT_SIZE_CONTEXT =
+  /\b(?:tubos?|tuber[ií]as?|conduit|coples?|codos?|conectores?|poliduc?tos?|contratuercas?|monitores?)\b/i;
+
+/** Spoken trade sizes: "de media" is 1/2 in, never a roll fraction. */
+export function normalizeSpokenTradeSizes(text: string): string {
+  let out = text;
+  out = out.replace(/\bp\s*\/\s*delgada\b/gi, "pared delgada");
+  out = out.replace(/\bp\s*\/\s*gruesa\b/gi, "pared gruesa");
+  out = out.replace(/\bpulgada\s+y\s+media\b/gi, "1-1/2");
+  const conduit = CONDUIT_SIZE_CONTEXT.test(out);
+  if (!conduit && !/\b(?:de\s+)?(?:media|tres\s+cuartos|una?\s+pulgada)\b/i.test(out)) {
+    return out;
+  }
+  out = out.replace(/\bde\s+media\b/gi, "de 1/2");
+  out = out.replace(/\bmedia\s+pulgada\b/gi, "1/2");
+  out = out.replace(
+    /\b((?:tubos?|tuber[ií]as?|conduit|coples?|codos?|conectores?|poliduc?tos?)\s+(?:conduit\s+)?)media\b/gi,
+    "$11/2",
+  );
+  out = out.replace(/\bde\s+tres\s+cuartos\b/gi, "de 3/4");
+  if (conduit) {
+    out = out.replace(/\bde\s+un\s+cuarto\b/gi, "de 1/4");
+    out = out.replace(/\bde\s+una(?:\s+pulgada)?\b/gi, "de 1");
+    out = out.replace(/\buna\s+pulgada\b/gi, "1");
+    out = out.replace(/\bde\s+dos(?:\s+pulgadas?)?\b/gi, "de 2");
+  }
   return out;
 }
 
@@ -208,6 +237,7 @@ export function prepareElectricalQuery(raw: string): string {
   text = normalizeOcrArtifacts(text);
   text = text.replace(/\btres\s+cuartos\b/gi, "3/4");
   text = text.replace(/\bun\s+medio\b/gi, "1/2");
+  text = normalizeSpokenTradeSizes(text);
   text = normalizeFractionQuantities(replaceSpokenNumbers(text));
   text = normalizeAsrSlips(text);
   text = stripVoiceFillers(text);

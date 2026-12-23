@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Rfq, RfqLine } from "@voltquote/schema";
-import { decodeCsvText, extractCsvBom, extractExcelBom, extractWhatsAppLines } from "@voltquote/ai-matching";
+import { decodeCsvText, extractCsvBom, extractExcelBom, extractWhatsAppIntake } from "@voltquote/ai-matching";
 import { ApiError } from "../errors";
 import type { SourcePreview } from "../types";
 import {
@@ -167,7 +167,7 @@ function readCsv(file: RfqSourceFileInput): SourcePart {
   };
 }
 
-function readText(text: string, fileName?: string): SourcePart {
+function readText(text: string, fileName?: string, warnings?: string[]): SourcePart {
   if (text.length > MAX_PASTE_CHARS) {
     throw new ApiError(
       400,
@@ -178,7 +178,13 @@ function readText(text: string, fileName?: string): SourcePart {
   if (fileName && !text.trim()) {
     throw new ApiError(400, "VALIDATION_ERROR", "No contiene texto legible. Envía Excel .xlsx, CSV o pega las partidas.");
   }
-  const lines: RfqSourceLine[] = extractWhatsAppLines(text).map((line) => ({
+  const intake = extractWhatsAppIntake(text);
+  if (warnings) {
+    for (const note of intake.notes) {
+      warnings.push(`Nota del mensaje: «${note.slice(0, 80)}»`);
+    }
+  }
+  const lines: RfqSourceLine[] = intake.lines.map((line) => ({
     ...line,
     source_ref: fileName ? { ...line.source_ref, file: fileName } : line.source_ref,
   }));
@@ -186,7 +192,7 @@ function readText(text: string, fileName?: string): SourcePart {
 }
 
 async function readFile(file: RfqSourceFileInput, warnings: string[]): Promise<SourcePart> {
-  if (file.text !== undefined) return readText(file.text, file.name);
+  if (file.text !== undefined) return readText(file.text, file.name, warnings);
   return /\.xlsx$/i.test(file.name) ? readExcel(file, warnings) : readCsv(file);
 }
 
@@ -289,7 +295,7 @@ export async function readRfqSources(
     }
   }
   if (pasted) {
-    const part = readText(pasted);
+    const part = readText(pasted, undefined, warnings);
     if (part.lines.length === 0 && parts.length > 0) warnings.push("Texto del mensaje: no se tomaron partidas de él.");
     if (part.lines.length > 0 || parts.length > 0) parts.push(part);
   }
