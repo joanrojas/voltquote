@@ -16,7 +16,10 @@ import {
 import { isKnownMaterial, readDocumentIntake, scanForMalware, type DocumentIntake } from "./document-intake";
 import { assertSpreadsheetSafe } from "./email-parser";
 import { MAX_SPREADSHEET_ROWS } from "./limits";
-import { originalDocumentFromFiles, type OriginalDocumentBytes } from "../original-document";
+import {
+  acceptOriginalDocumentFromFiles,
+  type OriginalDocumentBytes,
+} from "../original-document";
 
 export const MAX_PASTE_CHARS = 200_000;
 const MAX_LISTED_TEXT_ROWS = 10;
@@ -320,6 +323,7 @@ export async function readRfqSources(
     throw new ApiError(400, "VALIDATION_ERROR", "No encontramos partidas en la solicitud");
   }
 
+  const original_document = await acceptOriginalDocumentFromFiles(files, warnings);
   const preview: SourcePreview =
     used.length === 1
       ? used[0]!.preview
@@ -332,6 +336,6 @@ export async function readRfqSources(
     preview: warnings.length > 0 ? { ...preview, warnings } : preview,
     source_files: files.map((file) => ({ name: file.name, mime: file.mime })),
     document: null,
-    original_document: originalDocumentFromFiles(files),
+    original_document,
   };
 }
