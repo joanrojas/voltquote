@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-23T11:30:00Z"
+    "updated_at": "2026-12-23T12:12:00Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -641,7 +641,7 @@
       "effort": "S",
       "depends_on": ["IN-01"],
       "gates": [],
-      "status": "todo",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/66",
       "context": "The $0 demo can use Meta's official WhatsApp Business Cloud API test phone number. Live pilot send remains gated on WHATSAPP-CLOUD. Personal-WhatsApp QR scrapers stay forbidden.",
       "decision": "Configure the official Meta Cloud API sandbox with the $0 test phone number, VERIFY_TOKEN, and APP_SECRET. Use the official WhatsApp Business Cloud API only. Completing this sandbox task does not confirm WHATSAPP-CLOUD or authorize buyer-facing send.",
