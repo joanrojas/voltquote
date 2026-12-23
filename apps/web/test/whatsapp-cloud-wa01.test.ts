@@ -366,7 +366,7 @@ describe("WA-01 official Meta WhatsApp Cloud API readiness and webhook", () => {
   it("keeps P1-WA gated on WHATSAPP-CLOUD and does not treat sandbox setup as live send", () => {
     const backlog = JSON.parse(readFileSync(resolve(__dirname, "../../../roadmap/BACKLOG.json"), "utf8")) as {
       gates: Array<{ id: string; status: string }>;
-      tasks: Array<{ id: string; status: string; gates?: string[] }>;
+      tasks: Array<{ id: string; status: string; gates?: string[]; evidence?: string[] }>;
     };
     const gate = backlog.gates.find((entry) => entry.id === "WHATSAPP-CLOUD");
     const live = backlog.tasks.find((entry) => entry.id === "P1-WA");
@@ -374,7 +374,10 @@ describe("WA-01 official Meta WhatsApp Cloud API readiness and webhook", () => {
     expect(gate?.status).toBe("pending");
     expect(live?.gates).toContain("WHATSAPP-CLOUD");
     expect(live?.status).not.toBe("done");
-    expect(sandbox?.status).not.toBe("done");
+    expect(sandbox?.status).toBe("done");
+    expect(sandbox?.evidence?.join(" ")).toMatch(/WHATSAPP-CLOUD remains pending/);
+    expect(sandbox?.evidence?.join(" ")).toMatch(/\+1 \(555\) 634-7164/);
+    expect(sandbox?.evidence?.join(" ")).not.toMatch(/EAAG[A-Za-z0-9]+/);
   });
 });
 
