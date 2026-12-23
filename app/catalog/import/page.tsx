@@ -327,7 +327,19 @@ export default function CatalogImportPage() {
               rows={preview.sample_rows.map((row) => preview.detected_columns.map((column) => row[column] ?? ""))}
             />
           ) : null}
-          {!mustReview && preview.interpreted_rows.length > 0 ? (
+        </section>
+      ) : null}
+
+      {preview && !mustReview ? (
+        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p className="text-xs uppercase tracking-wide text-slate-500">{knownColumns ? "Paso 2" : "Paso 3"}</p>
+          <h3 className="font-semibold">Importa los productos</h3>
+          {knownColumns ? (
+            <p className="mt-1 text-sm text-slate-600" data-testid="mapping-status">
+              {mappingStatus(preview)}
+            </p>
+          ) : null}
+          {preview.interpreted_rows.length > 0 ? (
             <SampleTable
               title="Así se van a guardar"
               headers={["SKU", "Descripción", "Marca", "Precio de lista", "Unidad", "Piezas por caja"]}
@@ -343,13 +355,6 @@ export default function CatalogImportPage() {
               ])}
             />
           ) : null}
-        </section>
-      ) : null}
-
-      {preview && !mustReview ? (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <p className="text-xs uppercase tracking-wide text-slate-500">Paso 3</p>
-          <h3 className="font-semibold">Importa los productos</h3>
           <p className="mt-1 text-sm text-slate-600">
             {preview.valid_rows} productos listos: {preview.diff_summary.new_skus} nuevos,{" "}
             {preview.diff_summary.updated_skus} con cambios en descripción o unidad y{" "}

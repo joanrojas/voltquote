@@ -11,8 +11,16 @@ import {
 import { commitCatalogUpload, previewCatalogUpload } from "./catalog-import";
 import { inboundTenantContext } from "./inbound/idempotency";
 import type { ParsedAttachment } from "./inbound/email-parser";
+import {
+  knownChannelRouteTenantIds,
+  listExactEmailChannelRoutes,
+  resolveInboundEmailDistributor,
+} from "./inbound/channel-routes";
+import { loadSandboxCatalog } from "./sandbox-data";
 
 const CATALOG_LOCAL = /^catalogo(?:[.+].*)?$/i;
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function defaultCatalogInboundEmail(distributorId: string): string {
   if (distributorId === SANDBOX_DISTRIBUTOR_ID) return `catalogo@${SANDBOX_SLUG}.voltquote.mx`;
@@ -27,30 +35,81 @@ export function isCatalogInboundRecipient(recipients: string[]): boolean {
   });
 }
 
+function catalogRecipientToInboundAlias(recipient: string): string | null {
+  const normalized = recipient.trim().toLowerCase();
+  const at = normalized.lastIndexOf("@");
+  if (at < 1) return null;
+  const local = normalized.slice(0, at);
+  const domain = normalized.slice(at + 1);
+  if (local === "catalogo") return `cotizaciones@${domain}`;
+  if (local.startsWith("catalogo+")) return `cotizaciones+${local.slice("catalogo+".length)}@${domain}`;
+  if (local.startsWith("catalogo.")) return `cotizaciones.${local.slice("catalogo.".length)}@${domain}`;
+  return null;
+}
+
+function exactRouteDistributor(alias: string): string | null {
+  try {
+    return resolveInboundEmailDistributor(alias, listExactEmailChannelRoutes()).distributor_id;
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.code === "TENANT_UNMAPPED")) return null;
+    throw error;
+  }
+}
+
+async function demoSlugDistributor(alias: string): Promise<string | null> {
+  const catalog = await loadSandboxCatalog();
+  const slugToId = new Map<string, string>([
+    [catalog.distributor.slug, catalog.distributor.id],
+    [SANDBOX_SLUG, SANDBOX_DISTRIBUTOR_ID],
+    [catalog.tenantB.slug, catalog.tenantB.id],
+    ["otro-tenant-demo", TENANT_B_ID],
+  ]);
+  const email = alias.trim().toLowerCase();
+  const plus = email.match(/^cotizaciones\+([a-z0-9-]+)@/i);
+  const subdomain = email.match(/^cotizaciones@([a-z0-9-]+)\.voltquote\.mx$/i);
+  const slug = plus?.[1] ?? subdomain?.[1] ?? null;
+  return slug && slugToId.has(slug) ? slugToId.get(slug)! : null;
+}
+
 export async function resolveCatalogInboundDistributor(recipients: string[]): Promise<string> {
   const mapped = new Set<string>();
+  const known = new Set(knownChannelRouteTenantIds().map((id) => id.toLowerCase()));
   for (const recipient of recipients) {
     const normalized = recipient.trim().toLowerCase();
-    const [local, domain] = normalized.split("@");
-    if (!local || !domain || !CATALOG_LOCAL.test(local)) continue;
-    if (normalized === defaultCatalogInboundEmail(SANDBOX_DISTRIBUTOR_ID)) mapped.add(SANDBOX_DISTRIBUTOR_ID);
-    if (normalized === defaultCatalogInboundEmail(TENANT_B_ID)) mapped.add(TENANT_B_ID);
-    if (local === `catalogo+${SANDBOX_SLUG}` || domain === `${SANDBOX_SLUG}.voltquote.mx`) {
-      mapped.add(SANDBOX_DISTRIBUTOR_ID);
+    const local = normalized.split("@")[0] ?? "";
+    if (!CATALOG_LOCAL.test(local)) continue;
+
+    const exact = exactRouteDistributor(normalized);
+    if (exact) {
+      mapped.add(exact);
+      continue;
     }
-    if (local === "catalogo+otro-tenant-demo" || domain === "otro-tenant-demo.voltquote.mx") {
-      mapped.add(TENANT_B_ID);
+
+    const inboundAlias = catalogRecipientToInboundAlias(normalized);
+    if (inboundAlias) {
+      const routed = exactRouteDistributor(inboundAlias);
+      if (routed) {
+        mapped.add(routed);
+        continue;
+      }
+      const slugTenant = await demoSlugDistributor(inboundAlias);
+      if (slugTenant) {
+        mapped.add(slugTenant);
+        continue;
+      }
     }
-    if (local === "catalogo" && (domain.endsWith(".resend.app") || domain === "inbound.voltquote.mx")) {
-      mapped.add(SANDBOX_DISTRIBUTOR_ID);
+
+    const plusUuid = local.startsWith("catalogo+") ? local.slice("catalogo+".length) : "";
+    if (UUID_RE.test(plusUuid) && known.has(plusUuid.toLowerCase())) {
+      mapped.add(plusUuid.toLowerCase());
+      continue;
     }
-    const settingsA = await readCatalogRefreshSettings(SANDBOX_DISTRIBUTOR_ID);
-    const settingsB = await readCatalogRefreshSettings(TENANT_B_ID);
-    if (settingsA.catalog_inbound_email && normalized === settingsA.catalog_inbound_email.toLowerCase()) {
-      mapped.add(SANDBOX_DISTRIBUTOR_ID);
-    }
-    if (settingsB.catalog_inbound_email && normalized === settingsB.catalog_inbound_email.toLowerCase()) {
-      mapped.add(TENANT_B_ID);
+
+    for (const distributorId of known) {
+      const settings = await readCatalogRefreshSettings(distributorId);
+      const configured = settings.catalog_inbound_email?.trim().toLowerCase();
+      if (configured && configured === normalized) mapped.add(distributorId);
+      if (normalized === defaultCatalogInboundEmail(distributorId)) mapped.add(distributorId);
     }
   }
   if (mapped.size > 1) {

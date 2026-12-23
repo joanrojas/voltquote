@@ -1,13 +1,21 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { POST as emailPost } from "../../../app/api/webhooks/email/inbound/route";
 import { commitCatalogUpload, previewCatalogUpload } from "../src/lib/catalog-import";
-import { defaultCatalogInboundEmail } from "../src/lib/catalog-email";
+import { defaultCatalogInboundEmail, resolveCatalogInboundDistributor } from "../src/lib/catalog-email";
 import { listCatalogRefreshEvents, writeCatalogRefreshSettings } from "../src/lib/catalog-refresh-store";
 import { createRfq, getWorkspace, searchCatalog } from "../src/lib/quote-service";
 import { refreshCatalogOverlay } from "../src/lib/catalog-overlay";
 import { loadSandboxCatalog } from "../src/lib/sandbox-data";
+import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { TENANT_B_ID } from "../src/lib/types";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
+import {
+  loadDemoChannelRoutes,
+  resetChannelRouteTable,
+  setChannelRouteTable,
+  setKnownChannelRouteTenants,
+} from "../src/lib/inbound/channel-routes";
+import type { TenantContext } from "../src/lib/tenant";
 
 const HEADER =
   "Clave,CodigoFabricante,Descripcion,Marca,Unidad,PrecioLista,Moneda,Costo,Existencia,Sucursal,FechaPrecio";
@@ -50,6 +58,7 @@ function postmarkCatalog(args: {
 describe("OPS-REFRESH catalog reload", () => {
   beforeEach(() => {
     resetAll();
+    resetChannelRouteTable();
     process.env.POSTMARK_WEBHOOK_SECRET = "postmark-ops-refresh-secret";
   });
 
@@ -187,6 +196,72 @@ describe("OPS-REFRESH catalog reload", () => {
     expect((await listCatalogRefreshEvents(TENANT_B_ID)).some((event) => event.kind === "REJECTED_SENDER")).toBe(true);
     expect((await loadSandboxCatalog()).skuById.has("VQISO2")).toBe(false);
     expect(other.distributor_id).toBe(TENANT_B_ID);
+  });
+
+  it("resolves a private catalog address for a distributor that is not a demo tenant", async () => {
+    const pilotId = "00000000-0000-4000-8000-000000000077";
+    setKnownChannelRouteTenants([SANDBOX_DISTRIBUTOR_ID, TENANT_B_ID, pilotId]);
+    setChannelRouteTable([
+      ...loadDemoChannelRoutes(),
+      {
+        id: "00000000-0000-4000-8000-00000000c077",
+        distributor_id: pilotId,
+        channel: "email",
+        address_or_phone_id: defaultCatalogInboundEmail(pilotId),
+        active: true,
+      },
+    ]);
+    await expect(resolveCatalogInboundDistributor([defaultCatalogInboundEmail(pilotId)])).resolves.toBe(pilotId);
+    await expect(resolveCatalogInboundDistributor(["catalogo@ziantuuyun.resend.app"])).rejects.toMatchObject({
+      status: 404,
+      code: "TENANT_UNMAPPED",
+    });
+    expect(await resolveCatalogInboundDistributor([defaultCatalogInboundEmail(SANDBOX_DISTRIBUTOR_ID)])).toBe(
+      SANDBOX_DISTRIBUTOR_ID,
+    );
+  });
+
+  it("does not let a hosted seller confirm a large price jump or many missing products", async () => {
+    const owner = await sandboxTenant();
+    await commitCatalogUpload(
+      owner,
+      csv(["VQOWN1,VQOWN1,GABINETE DUENO,GENERICO,PZA,100.00,MXN,70.00,8,CEDIS_MTY,14/12/2026"]),
+      "owner-jump-1",
+    );
+    const jumped = csv(["VQOWN1,VQOWN1,GABINETE DUENO,GENERICO,PZA,160.00,MXN,70.00,8,CEDIS_MTY,20/12/2026"]);
+    const seller: TenantContext = {
+      ...owner,
+      actor_id: "user:seller-hosted",
+      viewer_mode: "hosted",
+      user: { ...owner.user, role: "REP" },
+    };
+    await expect(commitCatalogUpload(seller, jumped, "seller-jump", null, true)).rejects.toMatchObject({
+      status: 403,
+      code: "FORBIDDEN",
+    });
+    expect((await loadSandboxCatalog()).priceBySku.get("VQOWN1")?.list_price).toBe(100);
+
+    await commitCatalogUpload(
+      owner,
+      csv([
+        "VQOWN1,VQOWN1,GABINETE DUENO,GENERICO,PZA,100.00,MXN,70.00,8,CEDIS_MTY,14/12/2026",
+        "VQOWN2,VQOWN2,DOS,GENERICO,PZA,10.00,MXN,7.00,1,CEDIS_MTY,14/12/2026",
+        "VQOWN3,VQOWN3,TRES,GENERICO,PZA,11.00,MXN,7.00,1,CEDIS_MTY,14/12/2026",
+        "VQOWN4,VQOWN4,CUATRO,GENERICO,PZA,12.00,MXN,7.00,1,CEDIS_MTY,14/12/2026",
+        "VQOWN5,VQOWN5,CINCO,GENERICO,PZA,13.00,MXN,7.00,1,CEDIS_MTY,14/12/2026",
+        "VQOWN6,VQOWN6,SEIS,GENERICO,PZA,14.00,MXN,7.00,1,CEDIS_MTY,14/12/2026",
+      ]),
+      "owner-miss-1",
+      null,
+      true,
+    );
+    const partial = csv(["VQOWN1,VQOWN1,GABINETE DUENO,GENERICO,PZA,100.00,MXN,70.00,8,CEDIS_MTY,14/12/2026"]);
+    const missingPreview = await previewCatalogUpload(owner, partial);
+    expect(missingPreview.refresh.needs_confirmation).toBe(true);
+    await expect(commitCatalogUpload(seller, partial, "seller-miss", null, true)).rejects.toMatchObject({
+      status: 403,
+      code: "FORBIDDEN",
+    });
   });
 
   it("shows price and stock age on a quote when they pass the allowed limit", async () => {
