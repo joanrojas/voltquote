@@ -1,11 +1,19 @@
+import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { POST as emailPost } from "../../../app/api/webhooks/email/inbound/route";
+import { PATCH as refreshPatch } from "../../../app/api/catalog/refresh/route";
 import { commitCatalogUpload, previewCatalogUpload } from "../src/lib/catalog-import";
 import { defaultCatalogInboundEmail, resolveCatalogInboundDistributor } from "../src/lib/catalog-email";
-import { listCatalogRefreshEvents, writeCatalogRefreshSettings } from "../src/lib/catalog-refresh-store";
+import { confirmPendingCatalogRefresh } from "../src/lib/catalog-refresh";
+import {
+  listCatalogRefreshEvents,
+  readCatalogRefreshPending,
+  writeCatalogRefreshSettings,
+} from "../src/lib/catalog-refresh-store";
 import { createRfq, getWorkspace, searchCatalog } from "../src/lib/quote-service";
 import { refreshCatalogOverlay } from "../src/lib/catalog-overlay";
 import { loadSandboxCatalog } from "../src/lib/sandbox-data";
+import { resetResendReceivingClient, setResendReceivingClient } from "../src/lib/inbound/resend-client";
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
 import { TENANT_B_ID } from "../src/lib/types";
 import { resetAll, sandboxTenant, tenantB } from "./helpers";
@@ -23,6 +31,7 @@ function postmarkCatalog(args: {
   from: string;
   csv: string;
   messageId: string;
+  filename?: string;
 }): Request {
   const payload = {
     From: args.from,
@@ -32,7 +41,7 @@ function postmarkCatalog(args: {
     TextBody: "Adjunto catalogo",
     Attachments: [
       {
-        Name: "catalogo.csv",
+        Name: args.filename ?? "catalogo.csv",
         Content: Buffer.from(args.csv, "utf8").toString("base64"),
         ContentType: "text/csv",
       },
@@ -49,19 +58,39 @@ function postmarkCatalog(args: {
   });
 }
 
+const RESEND_SECRET_BYTES = Buffer.from("resend-ops-refresh-secret");
+const RESEND_SECRET = `whsec_${RESEND_SECRET_BYTES.toString("base64")}`;
+
+function svixHeaders(body: string, id = "msg_ops_refresh_resend") {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const digest = createHmac("sha256", RESEND_SECRET_BYTES).update(`${id}.${timestamp}.${body}`).digest("base64");
+  return {
+    "svix-id": id,
+    "svix-timestamp": String(timestamp),
+    "svix-signature": `v1,${digest}`,
+  };
+}
+
 describe("OPS-REFRESH catalog reload", () => {
   const originalDirectory = process.env.VOLTQUOTE_USER_DIRECTORY;
+  const originalResendSecret = process.env.RESEND_WEBHOOK_SECRET;
 
   beforeEach(() => {
     resetAll();
+    resetResendReceivingClient();
     process.env.POSTMARK_WEBHOOK_SECRET = "postmark-ops-refresh-secret";
     if (originalDirectory === undefined) delete process.env.VOLTQUOTE_USER_DIRECTORY;
     else process.env.VOLTQUOTE_USER_DIRECTORY = originalDirectory;
+    if (originalResendSecret === undefined) delete process.env.RESEND_WEBHOOK_SECRET;
+    else process.env.RESEND_WEBHOOK_SECRET = originalResendSecret;
   });
 
   afterEach(() => {
+    resetResendReceivingClient();
     if (originalDirectory === undefined) delete process.env.VOLTQUOTE_USER_DIRECTORY;
     else process.env.VOLTQUOTE_USER_DIRECTORY = originalDirectory;
+    if (originalResendSecret === undefined) delete process.env.RESEND_WEBHOOK_SECRET;
+    else process.env.RESEND_WEBHOOK_SECRET = originalResendSecret;
   });
 
   it("compares a repeat file with known columns and keeps price_updated_at", async () => {
@@ -269,6 +298,153 @@ describe("OPS-REFRESH catalog reload", () => {
       status: 403,
       code: "FORBIDDEN",
     });
+  });
+
+  it("accepts a Resend email.received catalog webhook through the live inbound route", async () => {
+    const tenant = await sandboxTenant();
+    const catalogTo = defaultCatalogInboundEmail(tenant.distributor_id);
+    await writeCatalogRefreshSettings(tenant.distributor_id, {
+      email_loading_enabled: true,
+      approved_senders: ["catalogo@norte.demo"],
+      catalog_inbound_email: catalogTo,
+    });
+    const csvBody = [HEADER, "VQRES1,VQRES1,GABINETE RESEND,GENERICO,PZA,77.00,MXN,40.00,2,CEDIS_MTY,14/12/2026"].join(
+      "\n",
+    );
+    process.env.RESEND_WEBHOOK_SECRET = RESEND_SECRET;
+    setResendReceivingClient({
+      async fetchReceivedEmail() {
+        return {
+          email_id: "resend-catalog-1",
+          message_id: "<catalog-resend@test>",
+          from: "catalogo@norte.demo",
+          to: [catalogTo],
+          subject: "Lista de precios",
+          text: "Adjunto catalogo",
+          html: "",
+          plain_text: "Adjunto catalogo",
+          attachments: [
+            {
+              id: "att-1",
+              filename: "catalogo.csv",
+              mime: "text/csv",
+              status: "fetched",
+              buffer: Buffer.from(csvBody, "utf8"),
+            },
+          ],
+        };
+      },
+    });
+    const payload = JSON.stringify({
+      type: "email.received",
+      data: {
+        email_id: "resend-catalog-1",
+        from: "catalogo@norte.demo",
+        to: [catalogTo],
+        message_id: "<catalog-resend@test>",
+      },
+    });
+    const response = await emailPost(
+      new Request("http://voltquote.test/api/webhooks/email/inbound", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...svixHeaders(payload) },
+        body: payload,
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect((await loadSandboxCatalog()).priceBySku.get("VQRES1")?.list_price).toBe(77);
+  });
+
+  it("does not recreate a confirmed pending catalog refresh when the same webhook is replayed", async () => {
+    const tenant = await sandboxTenant();
+    await commitCatalogUpload(
+      tenant,
+      csv(["VQREP1,VQREP1,GABINETE REPLAY,GENERICO,PZA,100.00,MXN,70.00,8,CEDIS_MTY,14/12/2026"]),
+      "replay-base",
+    );
+    await writeCatalogRefreshSettings(tenant.distributor_id, {
+      email_loading_enabled: true,
+      approved_senders: ["catalogo@norte.demo"],
+      catalog_inbound_email: defaultCatalogInboundEmail(tenant.distributor_id),
+    });
+    const jumped = [HEADER, "VQREP1,VQREP1,GABINETE REPLAY,GENERICO,PZA,160.00,MXN,70.00,8,CEDIS_MTY,20/12/2026"].join(
+      "\n",
+    );
+    const first = await emailPost(
+      postmarkCatalog({
+        to: defaultCatalogInboundEmail(tenant.distributor_id),
+        from: "catalogo@norte.demo",
+        csv: jumped,
+        messageId: "<catalog-replay@test>",
+      }),
+    );
+    expect(first.status).toBe(200);
+    expect(await readCatalogRefreshPending(tenant.distributor_id)).not.toBeNull();
+    await confirmPendingCatalogRefresh(tenant, "replay-confirm", true);
+    expect(await readCatalogRefreshPending(tenant.distributor_id)).toBeNull();
+    const pendingEvents = (await listCatalogRefreshEvents(tenant.distributor_id)).filter((event) => event.kind === "PENDING");
+
+    const replay = await emailPost(
+      postmarkCatalog({
+        to: defaultCatalogInboundEmail(tenant.distributor_id),
+        from: "catalogo@norte.demo",
+        csv: jumped,
+        messageId: "<catalog-replay@test>",
+      }),
+    );
+    expect(replay.status).toBe(200);
+    expect(await readCatalogRefreshPending(tenant.distributor_id)).toBeNull();
+    expect(
+      (await listCatalogRefreshEvents(tenant.distributor_id)).filter((event) => event.kind === "PENDING"),
+    ).toHaveLength(pendingEvents.length);
+    expect((await loadSandboxCatalog()).priceBySku.get("VQREP1")?.list_price).toBe(160);
+  });
+
+  it("stores a catalog email attachment filename of at most 120 characters", async () => {
+    const tenant = await sandboxTenant();
+    await commitCatalogUpload(
+      tenant,
+      csv(["VQLONG1,VQLONG1,GABINETE LARGO,GENERICO,PZA,100.00,MXN,70.00,8,CEDIS_MTY,14/12/2026"]),
+      "long-base",
+    );
+    await writeCatalogRefreshSettings(tenant.distributor_id, {
+      email_loading_enabled: true,
+      approved_senders: ["catalogo@norte.demo"],
+      catalog_inbound_email: defaultCatalogInboundEmail(tenant.distributor_id),
+    });
+    const longName = `${"a".repeat(130)}.csv`;
+    const jumped = [HEADER, "VQLONG1,VQLONG1,GABINETE LARGO,GENERICO,PZA,160.00,MXN,70.00,8,CEDIS_MTY,20/12/2026"].join(
+      "\n",
+    );
+    const response = await emailPost(
+      postmarkCatalog({
+        to: defaultCatalogInboundEmail(tenant.distributor_id),
+        from: "catalogo@norte.demo",
+        csv: jumped,
+        messageId: "<catalog-long-name@test>",
+        filename: longName,
+      }),
+    );
+    expect(response.status).toBe(200);
+    const pending = await readCatalogRefreshPending(tenant.distributor_id);
+    expect(pending).not.toBeNull();
+    expect(pending!.filename.length).toBeGreaterThan(0);
+    expect(pending!.filename.length).toBeLessThanOrEqual(120);
+    expect(pending!.filename.endsWith(".csv")).toBe(true);
+  });
+
+  it("returns 400 when PATCH /api/catalog/refresh receives malformed JSON", async () => {
+    const response = await refreshPatch(
+      new Request("http://voltquote.test/api/catalog/refresh", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: "{bad",
+      }),
+    );
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { error: { code: string; message: string } };
+    expect(body.error.code).toBe("VALIDATION_ERROR");
+    expect(body.error.message).toMatch(/válidos/);
   });
 
   it("shows price and stock age on a quote when they pass the allowed limit", async () => {

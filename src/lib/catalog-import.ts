@@ -717,7 +717,10 @@ async function liveCatalogFor(tenant: TenantContext): Promise<LiveBefore> {
 
 function safeCatalogName(name: string): string {
   const base = name.replace(/\\/g, "/").split("/").pop() ?? "";
-  const cleaned = base.replace(/[^\w.\- ()[\]]+/g, "_").slice(0, 120);
+  const cleaned = base.replace(/[^\w.\- ()[\]]+/g, "_");
   if (!cleaned) throw new ApiError(400, "VALIDATION_ERROR", "Nombre de archivo inválido");
-  return cleaned;
+  if (cleaned.length <= 120) return cleaned;
+  const ext = cleaned.match(/\.[A-Za-z0-9]+$/)?.[0] ?? "";
+  const stem = cleaned.slice(0, Math.max(1, 120 - ext.length));
+  return `${stem}${ext}`.slice(0, 120);
 }

@@ -448,7 +448,7 @@ export async function handleThreadedResendReceivedEmail(
   if (webhookSender && !isCatalogInboundRecipient(webhookRecipients)) assertSenderAllowed(webhookSender);
 
   let distributorId: string | null = null;
-  if (webhookRecipients.length > 0) {
+  if (webhookRecipients.length > 0 && !isCatalogInboundRecipient(webhookRecipients)) {
     distributorId = await resolveLiveInboundEmailDistributor(webhookRecipients);
     const existingProvider = await lookupInboundMessage("EMAIL", distributorId, event.email_id.trim());
     if (existingProvider) return ackFor(event.email_id, true);
@@ -487,7 +487,9 @@ export async function handleThreadedResendReceivedEmail(
       sender: fetched.from,
       attachments,
       messageId: fetched.message_id || event.email_id,
+      extraProviderIds: [event.email_id],
     });
+    if (result.duplicate) return ackFor(event.email_id, true);
     return { id: event.email_id, deduplicated: false, ...result };
   }
   assertSenderAllowed(fetched.from);

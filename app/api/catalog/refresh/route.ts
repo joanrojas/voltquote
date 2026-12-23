@@ -18,7 +18,13 @@ export async function GET(request: Request) {
 
 export async function PATCH(request: Request) {
   return withTenant(request, async (tenant) => {
-    const parsed = PatchSchema.safeParse(await request.json());
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      throw new ApiError(400, "VALIDATION_ERROR", "Los datos de la carga por correo no son válidos.");
+    }
+    const parsed = PatchSchema.safeParse(body);
     if (!parsed.success) {
       throw new ApiError(400, "VALIDATION_ERROR", "Los datos de la carga por correo no son válidos.");
     }

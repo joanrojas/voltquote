@@ -124,7 +124,7 @@ export async function handleInboundEmail(
       ok: true,
       channel: "EMAIL",
       rfq_id: email.messageId,
-      duplicate: false,
+      duplicate: catalog.duplicate,
       thread_rfq_id: null,
       line_count: catalog.applied ? 1 : 0,
     };

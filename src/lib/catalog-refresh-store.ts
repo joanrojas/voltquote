@@ -115,6 +115,17 @@ export function catalogEmailLoadingGloballyEnabled(): boolean {
   return !["0", "false", "off", "no"].includes(raw);
 }
 
+/** Keep pending/event filenames inside the Postgres CHECK of 1..120 characters. */
+export function sanitizeCatalogFilename(name: string | null | undefined): string {
+  const base = (name ?? "").replace(/\\/g, "/").split("/").pop() ?? "";
+  const cleaned = base.replace(/[^\w.\- ()[\]]+/g, "_");
+  if (!cleaned) return "catalogo.csv";
+  if (cleaned.length <= 120) return cleaned;
+  const ext = cleaned.match(/\.[A-Za-z0-9]+$/)?.[0] ?? "";
+  const stem = cleaned.slice(0, Math.max(1, 120 - ext.length));
+  return `${stem}${ext}`.slice(0, 120) || "catalogo.csv";
+}
+
 export async function readCatalogRefreshSettings(distributorId: string): Promise<CatalogRefreshSettings> {
   if (!postgresStoreEnabled()) return readRefreshFile(distributorId).settings;
   try {
@@ -219,10 +230,11 @@ export async function writeCatalogRefreshPending(
   pending: CatalogRefreshPending,
 ): Promise<void> {
   if (pending.mapping != null) CatalogMappingSchema.parse(pending.mapping);
+  const filename = sanitizeCatalogFilename(pending.filename);
   if (!postgresStoreEnabled()) {
     const file = readRefreshFile(distributorId);
     file.pending = {
-      filename: pending.filename,
+      filename,
       content_b64: pending.content.toString("base64"),
       mapping: pending.mapping,
       comparison: pending.comparison,
@@ -248,7 +260,7 @@ export async function writeCatalogRefreshPending(
          created_at = EXCLUDED.created_at`,
       [
         distributorId,
-        pending.filename,
+        filename,
         pending.content,
         pending.mapping == null ? null : JSON.stringify(pending.mapping),
         JSON.stringify(pending.comparison),
@@ -277,12 +289,13 @@ export async function recordCatalogRefreshEvent(
   event: Omit<CatalogRefreshEvent, "created_at"> & { created_at?: string },
 ): Promise<void> {
   const created_at = event.created_at ?? new Date().toISOString();
+  const filename = event.filename == null ? null : sanitizeCatalogFilename(event.filename);
   if (!postgresStoreEnabled()) {
     const file = readRefreshFile(distributorId);
     file.events.push({
       kind: event.kind,
       sender: event.sender,
-      filename: event.filename,
+      filename,
       detail: event.detail,
       created_at,
     });
@@ -294,7 +307,7 @@ export async function recordCatalogRefreshEvent(
     await client.query(
       `INSERT INTO catalog_refresh_event (distributor_id, kind, sender, filename, detail, created_at)
        VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
-      [distributorId, event.kind, event.sender, event.filename, JSON.stringify(event.detail), created_at],
+      [distributorId, event.kind, event.sender, filename, JSON.stringify(event.detail), created_at],
     );
   });
 }

@@ -300,13 +300,14 @@ export async function handleResendReceivedEmail(
     const attachments = fetched.attachments
       .filter((file) => file.status === "fetched" && file.buffer)
       .map((file) => ({ name: file.filename, mime: file.mime, buffer: file.buffer! }));
-    await handleCatalogInboundEmail({
+    const catalog = await handleCatalogInboundEmail({
       distributorId: catalogDistributor,
       sender: fetched.from,
       attachments,
       messageId: fetched.message_id || event.email_id,
+      extraProviderIds: [event.email_id],
     });
-    return ackFor(event.email_id, false);
+    return ackFor(event.email_id, catalog.duplicate);
   }
   assertSenderAllowed(fetched.from);
   if (fetched.to.length === 0) {

@@ -65,6 +65,7 @@ export default function CatalogImportPage() {
   const [confirmUnusual, setConfirmUnusual] = useState(false);
   const [refreshView, setRefreshView] = useState<{
     email_loading_enabled: boolean;
+    email_loading_locked_off: boolean;
     catalog_inbound_email: string | null;
     approved_senders: string[];
     pending: { filename: string; comparison: CatalogRefreshComparison } | null;
@@ -125,6 +126,7 @@ export default function CatalogImportPage() {
     try {
       const view = await api<{
         email_loading_enabled: boolean;
+        email_loading_locked_off: boolean;
         catalog_inbound_email: string | null;
         approved_senders: string[];
         pending: { filename: string; comparison: CatalogRefreshComparison } | null;
@@ -467,6 +469,7 @@ function EmailRefreshPanel({
 }: {
   view: {
     email_loading_enabled: boolean;
+    email_loading_locked_off: boolean;
     catalog_inbound_email: string | null;
     approved_senders: string[];
     pending: { filename: string; comparison: CatalogRefreshComparison } | null;
@@ -495,9 +498,12 @@ function EmailRefreshPanel({
             Dirección: <span className="font-medium">{view.catalog_inbound_email ?? "Sin asignar"}</span>
           </p>
           <p>Carga por correo: {view.email_loading_enabled ? "encendida" : "apagada"}</p>
+          {view.email_loading_locked_off ? (
+            <p>La carga por correo está apagada en el servidor. La carga manual sigue disponible.</p>
+          ) : null}
           <button
             className="rounded border border-slate-300 px-3 py-2"
-            disabled={busy}
+            disabled={busy || view.email_loading_locked_off}
             onClick={() => onToggleEmail(!view.email_loading_enabled)}
           >
             {view.email_loading_enabled ? "Apagar carga por correo" : "Encender carga por correo"}

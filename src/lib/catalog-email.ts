@@ -5,11 +5,12 @@ import {
   catalogEmailLoadingGloballyEnabled,
   readCatalogRefreshSettings,
   recordCatalogRefreshEvent,
+  sanitizeCatalogFilename,
   writeCatalogRefreshPending,
   writeCatalogRefreshSettings,
 } from "./catalog-refresh-store";
 import { commitCatalogUpload, previewCatalogUpload } from "./catalog-import";
-import { inboundTenantContext } from "./inbound/idempotency";
+import { inboundTenantContext, lookupInboundMessage, recordInboundMessage } from "./inbound/idempotency";
 import type { ParsedAttachment } from "./inbound/email-parser";
 import {
   loadDemoChannelRoutes,
@@ -152,101 +153,154 @@ function catalogAttachment(attachments: ParsedAttachment[]): ParsedAttachment | 
   );
 }
 
+async function catalogDeliverySeen(distributorId: string, ids: string[]): Promise<boolean> {
+  for (const id of ids) {
+    if (await lookupInboundMessage("EMAIL", distributorId, id)) return true;
+  }
+  return false;
+}
+
+async function recordCatalogDelivery(args: {
+  distributorId: string;
+  messageId: string;
+  extraIds: string[];
+  sender: string;
+}): Promise<void> {
+  const ids = [...new Set([args.messageId, ...args.extraIds].map((entry) => entry.trim()).filter(Boolean))];
+  for (const providerMessageId of ids) {
+    await recordInboundMessage({
+      channel: "EMAIL",
+      distributor_id: args.distributorId,
+      provider_message_id: providerMessageId,
+      rfq_id: `catalog:${args.messageId}`,
+      in_reply_to: null,
+      thread_rfq_id: null,
+      created_at: Date.now(),
+      message_id: args.messageId,
+      sender: args.sender,
+    });
+  }
+}
+
 export async function handleCatalogInboundEmail(args: {
   distributorId: string;
   sender: string;
   attachments: ParsedAttachment[];
   messageId: string;
-}): Promise<{ ok: true; catalog: true; pending: boolean; applied: boolean }> {
+  extraProviderIds?: string[];
+}): Promise<{ ok: true; catalog: true; pending: boolean; applied: boolean; duplicate: boolean }> {
   const sender = args.sender.trim().toLowerCase();
-  if (!catalogEmailLoadingGloballyEnabled()) {
+  const extraIds = (args.extraProviderIds ?? []).map((entry) => entry.trim()).filter(Boolean);
+  if (await catalogDeliverySeen(args.distributorId, [args.messageId, ...extraIds])) {
+    catalogLog("catalog_email_duplicate", { distributor_id: args.distributorId, duplicate: true });
+    return { ok: true, catalog: true, pending: false, applied: false, duplicate: true };
+  }
+
+  const remember = () =>
+    recordCatalogDelivery({
+      distributorId: args.distributorId,
+      messageId: args.messageId,
+      extraIds,
+      sender,
+    });
+
+  try {
+    if (!catalogEmailLoadingGloballyEnabled()) {
+      await recordCatalogRefreshEvent(args.distributorId, {
+        kind: "REJECTED_DISABLED",
+        sender,
+        filename: null,
+        detail: { reason: "email_loading_off" },
+      });
+      throw new ApiError(403, "CATALOG_EMAIL_DISABLED", "La carga de catálogo por correo está apagada.");
+    }
+
+    let settings = await readCatalogRefreshSettings(args.distributorId);
+    if (!settings.catalog_inbound_email) {
+      settings = { ...settings, catalog_inbound_email: defaultCatalogInboundEmail(args.distributorId) };
+      await writeCatalogRefreshSettings(args.distributorId, settings);
+    }
+    if (!settings.email_loading_enabled) {
+      await recordCatalogRefreshEvent(args.distributorId, {
+        kind: "REJECTED_DISABLED",
+        sender,
+        filename: null,
+        detail: { reason: "tenant_email_loading_off" },
+      });
+      throw new ApiError(403, "CATALOG_EMAIL_DISABLED", "La carga de catálogo por correo está apagada.");
+    }
+
+    const approved = settings.approved_senders.map((entry) => entry.toLowerCase());
+    if (!approved.includes(sender)) {
+      const rejectedName = catalogAttachment(args.attachments)?.name;
+      await recordCatalogRefreshEvent(args.distributorId, {
+        kind: "REJECTED_SENDER",
+        sender,
+        filename: rejectedName ? sanitizeCatalogFilename(rejectedName) : null,
+        detail: { message_id: args.messageId },
+      });
+      catalogLog("catalog_email_rejected", {
+        distributor_id: args.distributorId,
+        reason: "unapproved_sender",
+      });
+      throw new ApiError(403, "SENDER_FORBIDDEN", "El remitente no está autorizado para cargar el catálogo.");
+    }
+
+    const file = catalogAttachment(args.attachments);
+    if (!file) {
+      throw new ApiError(400, "VALIDATION_ERROR", "Adjunta un archivo de catálogo .xlsx, .csv o .txt.");
+    }
+
+    const tenant = await inboundTenantContext(args.distributorId);
+    const preview = await previewCatalogUpload(tenant, { name: file.name, bytes: file.buffer });
+    const filename = preview.filename;
+    if (preview.needs_mapping) {
+      await recordCatalogRefreshEvent(args.distributorId, {
+        kind: "PENDING",
+        sender,
+        filename,
+        detail: { reason: "mapping_required" },
+      });
+      throw new ApiError(
+        422,
+        "CATALOG_MAPPING_REQUIRED",
+        "Este archivo necesita que elijas las columnas una vez en Cargar catálogo.",
+      );
+    }
+
+    if (preview.refresh.needs_confirmation) {
+      await writeCatalogRefreshPending(args.distributorId, {
+        filename,
+        content: file.buffer,
+        mapping: preview.mapping,
+        comparison: preview.refresh,
+        source: "EMAIL",
+        sender,
+        created_at: new Date().toISOString(),
+      });
+      await recordCatalogRefreshEvent(args.distributorId, {
+        kind: "PENDING",
+        sender,
+        filename,
+        detail: { reasons: preview.refresh.confirmation_reasons },
+      });
+      catalogLog("catalog_email_pending", { distributor_id: args.distributorId, pending: true });
+      await remember();
+      return { ok: true, catalog: true, pending: true, applied: false, duplicate: false };
+    }
+
+    await commitCatalogUpload(tenant, { name: filename, bytes: file.buffer }, `EMAIL:${args.messageId}`);
     await recordCatalogRefreshEvent(args.distributorId, {
-      kind: "REJECTED_DISABLED",
+      kind: "EMAIL_ACCEPTED",
       sender,
-      filename: null,
-      detail: { reason: "email_loading_off" },
+      filename,
+      detail: { applied: true },
     });
-    throw new ApiError(403, "CATALOG_EMAIL_DISABLED", "La carga de catálogo por correo está apagada.");
+    catalogLog("catalog_email_applied", { distributor_id: args.distributorId, applied: true });
+    await remember();
+    return { ok: true, catalog: true, pending: false, applied: true, duplicate: false };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) await remember();
+    throw error;
   }
-
-  let settings = await readCatalogRefreshSettings(args.distributorId);
-  if (!settings.catalog_inbound_email) {
-    settings = { ...settings, catalog_inbound_email: defaultCatalogInboundEmail(args.distributorId) };
-    await writeCatalogRefreshSettings(args.distributorId, settings);
-  }
-  if (!settings.email_loading_enabled) {
-    await recordCatalogRefreshEvent(args.distributorId, {
-      kind: "REJECTED_DISABLED",
-      sender,
-      filename: null,
-      detail: { reason: "tenant_email_loading_off" },
-    });
-    throw new ApiError(403, "CATALOG_EMAIL_DISABLED", "La carga de catálogo por correo está apagada.");
-  }
-
-  const approved = settings.approved_senders.map((entry) => entry.toLowerCase());
-  if (!approved.includes(sender)) {
-    await recordCatalogRefreshEvent(args.distributorId, {
-      kind: "REJECTED_SENDER",
-      sender,
-      filename: catalogAttachment(args.attachments)?.name ?? null,
-      detail: { message_id: args.messageId },
-    });
-    catalogLog("catalog_email_rejected", {
-      distributor_id: args.distributorId,
-      reason: "unapproved_sender",
-    });
-    throw new ApiError(403, "SENDER_FORBIDDEN", "El remitente no está autorizado para cargar el catálogo.");
-  }
-
-  const file = catalogAttachment(args.attachments);
-  if (!file) {
-    throw new ApiError(400, "VALIDATION_ERROR", "Adjunta un archivo de catálogo .xlsx, .csv o .txt.");
-  }
-
-  const tenant = await inboundTenantContext(args.distributorId);
-  const preview = await previewCatalogUpload(tenant, { name: file.name, bytes: file.buffer });
-  if (preview.needs_mapping) {
-    await recordCatalogRefreshEvent(args.distributorId, {
-      kind: "PENDING",
-      sender,
-      filename: file.name,
-      detail: { reason: "mapping_required" },
-    });
-    throw new ApiError(
-      422,
-      "CATALOG_MAPPING_REQUIRED",
-      "Este archivo necesita que elijas las columnas una vez en Cargar catálogo.",
-    );
-  }
-
-  if (preview.refresh.needs_confirmation) {
-    await writeCatalogRefreshPending(args.distributorId, {
-      filename: file.name,
-      content: file.buffer,
-      mapping: preview.mapping,
-      comparison: preview.refresh,
-      source: "EMAIL",
-      sender,
-      created_at: new Date().toISOString(),
-    });
-    await recordCatalogRefreshEvent(args.distributorId, {
-      kind: "PENDING",
-      sender,
-      filename: file.name,
-      detail: { reasons: preview.refresh.confirmation_reasons },
-    });
-    catalogLog("catalog_email_pending", { distributor_id: args.distributorId, pending: true });
-    return { ok: true, catalog: true, pending: true, applied: false };
-  }
-
-  await commitCatalogUpload(tenant, { name: file.name, bytes: file.buffer }, `EMAIL:${args.messageId}`);
-  await recordCatalogRefreshEvent(args.distributorId, {
-    kind: "EMAIL_ACCEPTED",
-    sender,
-    filename: file.name,
-    detail: { applied: true },
-  });
-  catalogLog("catalog_email_applied", { distributor_id: args.distributorId, applied: true });
-  return { ok: true, catalog: true, pending: false, applied: true };
 }
