@@ -26,7 +26,7 @@ export function tenantB(): TenantContext {
     id: "00000000-0000-4000-8000-000000000199",
     distributor_id: TENANT_B_ID,
     email: "otro@tenant.demo",
-    full_name: "Usuario Tenant B",
+    full_name: "Usuario de la otra distribuidora",
     role: "REP",
     max_discount_override_pct: 0,
   };

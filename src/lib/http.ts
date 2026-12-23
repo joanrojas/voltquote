@@ -5,6 +5,7 @@ import { resolveDemoSessionActor } from "./demo-session";
 import { logUnexpectedError } from "./error-log";
 import { ApiError, errorEnvelope } from "./errors";
 import { clientIpFromHeaders } from "./pin-rate-limit";
+import { assertOwnerDashboardAccess, isOwnerDashboardPath } from "./roles";
 import { resolveTenant, type TenantContext } from "./tenant";
 import { withDistributorStore } from "./store";
 import {
@@ -40,17 +41,20 @@ export async function withTenant(
     const identity = await requireIdentity(request);
     if (!(identity instanceof Response)) {
       const ctx = withClientIp(await resolveTenant(actorFromIdentity(identity)), request);
+      assertOwnerDashboardAccessIfNeeded(request, ctx);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
     const demoActor = resolveDemoSessionActor(request);
     if (demoActor) {
       const ctx = withClientIp(await resolveTenant(demoActor), request);
+      assertOwnerDashboardAccessIfNeeded(request, ctx);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
     if (!isHostedViewerMode()) {
       const ctx = withClientIp(await resolveTenant(localDevActor()), request);
+      assertOwnerDashboardAccessIfNeeded(request, ctx);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
@@ -78,6 +82,12 @@ export function toErrorResponse(error: unknown, request: Request): NextResponse 
 
 function withClientIp(ctx: TenantContext, request: Request): TenantContext {
   return { ...ctx, client_ip: clientIpFromHeaders(request.headers) };
+}
+
+function assertOwnerDashboardAccessIfNeeded(request: Request, ctx: TenantContext): void {
+  if (isOwnerDashboardPath(requestPathname(request))) {
+    assertOwnerDashboardAccess(ctx);
+  }
 }
 
 export function json(data: unknown, status = 200): NextResponse {
