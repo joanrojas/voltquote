@@ -696,5 +696,142 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
     expect(() => asAppLocal(tenantA, "DELETE FROM audit_event;")).toThrow();
     expect(asAppLocal(tenantA, "SELECT count(*) FROM audit_event;")).toBe("1");
   });
+
+  it("applies 013_workspace_rows cleanly and rolls it back in a transaction", () => {
+    resetTestDatabase();
+    applyMigrations({ through: "012_catalog_import.sql" });
+
+    expect(query("SELECT to_regclass('public.workspace_quote') IS NULL;")).toBe("t");
+
+    const migrationSql = readFileSync(join(migrationsDir, "013_workspace_rows.sql"), "utf8");
+    query(`
+      BEGIN;
+      ${migrationSql}
+      SELECT to_regclass('public.workspace_quote') IS NOT NULL
+         AND to_regclass('public.workspace_quote_line') IS NOT NULL
+         AND to_regclass('public.workspace_customer') IS NOT NULL
+         AND to_regclass('public.workspace_audit_event') IS NOT NULL;
+      ROLLBACK;
+    `);
+
+    expect(query("SELECT to_regclass('public.workspace_quote') IS NULL;")).toBe("t");
+    applyMigrationFile("013_workspace_rows.sql");
+    expect(query("SELECT to_regclass('public.workspace_quote') IS NOT NULL;")).toBe("t");
+    expect(
+      query(`
+        SELECT relrowsecurity AND relforcerowsecurity
+        FROM pg_class
+        WHERE relname IN (
+          'workspace_customer',
+          'workspace_quote',
+          'workspace_quote_line',
+          'workspace_audit_event'
+        )
+        ORDER BY relname;
+      `),
+    ).toBe("t\nt\nt\nt");
+    expect(
+      query(`
+        SELECT count(*)
+        FROM information_schema.table_constraints
+        WHERE constraint_type = 'FOREIGN KEY'
+          AND table_name IN (
+            'workspace_customer',
+            'workspace_quote',
+            'workspace_quote_line',
+            'workspace_audit_event'
+          )
+          AND constraint_name IN (
+            SELECT constraint_name
+            FROM information_schema.constraint_column_usage
+            WHERE table_name = 'distributor'
+          );
+      `),
+    ).toBe("0");
+  });
+
+  it("isolates workspace quote, line, customer, and audit rows by distributor_id", () => {
+    resetTestDatabase();
+    applyMigrations();
+
+    const tenantA = "00000000-0000-4000-8000-00000000000a";
+    const tenantB = "00000000-0000-4000-8000-00000000000b";
+    const customerA = "cust-CLI-A";
+    const customerB = "cust-CLI-B";
+    const rfqA = "00000000-0000-4000-8000-0000000000a2";
+    const rfqB = "00000000-0000-4000-8000-0000000000b2";
+    const quoteA = "00000000-0000-4000-8000-0000000000a3";
+    const quoteB = "00000000-0000-4000-8000-0000000000b3";
+    const lineA = "00000000-0000-4000-8000-0000000000a4";
+    const lineB = "00000000-0000-4000-8000-0000000000b4";
+    const rfqLineA = "00000000-0000-4000-8000-0000000000a5";
+    const rfqLineB = "00000000-0000-4000-8000-0000000000b5";
+    const auditA = "00000000-0000-4000-8000-0000000000a6";
+    const auditB = "00000000-0000-4000-8000-0000000000b6";
+
+    const insertTenant = (tenant: string, customer: string, rfq: string, quote: string, line: string, rfqLine: string, audit: string, folio: string) => {
+      asAppLocal(
+        tenant,
+        `INSERT INTO workspace_customer (
+           distributor_id, id, erp_customer_id, commercial_name, commercial_terms, default_discount_pct,
+           segment, price_list_code, credit_status, payment_terms_days, created_at, source, payload
+         ) VALUES (
+           '${tenant}', '${customer}', 'CLI-${folio}', 'Cliente ${folio}', 'CONTADO', 0,
+           'MOSTRADOR', 'LISTA', 'ACTIVE', 0, NOW(), 'MANUAL', '{}'::jsonb
+         );
+         INSERT INTO workspace_quote (
+           distributor_id, rfq_id, quote_id, customer_id, channel, rfq_status, received_at, folio,
+           version, currency, fx_rate_applied, subtotal, iva_amount, grand_total, overall_margin_pct,
+           valid_until, quote_status, line_count, payload
+         ) VALUES (
+           '${tenant}', '${rfq}', '${quote}', '${customer}', 'WEB', 'IN_REVIEW', NOW(), '${folio}',
+           1, 'MXN', 20.45, 100.00, 16.00, 116.00, 20, DATE '2026-12-31', 'DRAFT', 1, '{}'::jsonb
+         );
+         INSERT INTO workspace_quote_line (
+           distributor_id, id, rfq_id, quote_id, rfq_line_id, line_number, match_type, traffic_light,
+           quoted_qty, quoted_uom, unit_list_price, discount_pct, unit_net_price, unit_cost, line_total,
+           line_margin_pct, status_override, raw_text, requested_qty, requested_uom, payload
+         ) VALUES (
+           '${tenant}', '${line}', '${rfq}', '${quote}', '${rfqLine}', 1, 'EXACT', 'GREEN',
+           1, 'PZA', 100, 0, 100, 80, 100, 20, 'ACTIVE', 'linea', 1, 'PZA', '{}'::jsonb
+         );
+         INSERT INTO workspace_audit_event (
+           distributor_id, id, entity_type, entity_id, action, payload, created_at, event
+         ) VALUES (
+           '${tenant}', '${audit}', 'quote', '${quote}', 'CREATE', '{}'::jsonb, NOW(), '{}'::jsonb
+         );`,
+      );
+    };
+
+    insertTenant(tenantA, customerA, rfqA, quoteA, lineA, rfqLineA, auditA, "COT-A");
+    insertTenant(tenantB, customerB, rfqB, quoteB, lineB, rfqLineB, auditB, "COT-B");
+
+    expect(asAppLocal(tenantA, "SELECT folio FROM workspace_quote;")).toBe("COT-A");
+    expect(asAppLocal(tenantB, "SELECT folio FROM workspace_quote;")).toBe("COT-B");
+    expect(asAppLocal(tenantA, "SELECT count(*) FROM workspace_quote_line;")).toBe("1");
+    expect(asAppLocal(tenantA, "SELECT commercial_name FROM workspace_customer;")).toBe("Cliente COT-A");
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM workspace_audit_event;")).toBe("1");
+    expect(asAppLocal(null, "SELECT count(*) FROM workspace_quote;")).toBe("0");
+
+    expect(() =>
+      asAppLocal(
+        tenantA,
+        `INSERT INTO workspace_customer (
+           distributor_id, id, erp_customer_id, commercial_name, commercial_terms, default_discount_pct,
+           segment, price_list_code, credit_status, payment_terms_days, created_at, source, payload
+         ) VALUES (
+           '${tenantB}', 'cust-HACK', 'HACK', 'Hack', 'CONTADO', 0,
+           'MOSTRADOR', 'LISTA', 'ACTIVE', 0, NOW(), 'MANUAL', '{}'::jsonb
+         );`,
+      ),
+    ).toThrow();
+
+    asAppLocal(tenantA, `UPDATE workspace_quote SET title = 'Hack' WHERE distributor_id = '${tenantB}';`);
+    expect(asAppLocal(tenantB, "SELECT title IS NULL FROM workspace_quote;")).toBe("t");
+    expect(() => asAppLocal(tenantA, "UPDATE workspace_audit_event SET action = 'HACK';")).toThrow();
+    expect(() => asAppLocal(tenantA, "DELETE FROM workspace_audit_event;")).toThrow();
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM workspace_quote;")).toBe("1");
+  });
 });
+
 
