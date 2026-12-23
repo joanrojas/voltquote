@@ -111,7 +111,7 @@ export interface RunEvalOptions {
   dumpMisses?: boolean;
 }
 
-export async function runEval(dataDir: string, options: RunEvalOptions = {}): Promise<EvalScorecard> {
+async function loadContext(dataDir: string): Promise<EvalContext> {
   if (!existsSync(join(dataDir, "golden_rfqs.json")) || !existsSync(join(dataDir, "golden_rfqs_wa04.json"))) {
     await generateSandbox({ outDir: dataDir });
   }
@@ -121,17 +121,13 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
   const stock = readJsonl<CanonicalStockRecord>(join(dataDir, "stock.jsonl"));
   const customers = readJsonl<CanonicalCustomerRecord>(join(dataDir, "customers.jsonl"));
   const equivalents = JSON.parse(readFileSync(join(dataDir, "brand_equivalents.json"), "utf8")) as BrandEquivalent[];
+  return { dataDir, skus, prices, stock, customers, equivalents };
+}
+
+export async function runEval(dataDir: string, options: RunEvalOptions = {}): Promise<EvalScorecard> {
+  const ctx = await loadContext(dataDir);
   const goldens = JSON.parse(readFileSync(join(dataDir, "golden_rfqs.json"), "utf8")) as GoldenRfq[];
   const wa04 = JSON.parse(readFileSync(join(dataDir, "golden_rfqs_wa04.json"), "utf8")) as Wa04GoldenRfq[];
-
-  const ctx: EvalContext = {
-    dataDir,
-    skus,
-    prices,
-    stock,
-    customers,
-    equivalents,
-  };
 
   const typed = await scoreGoldenSuite(goldens, ctx, "typed");
   const voice = await scoreGoldenSuite(
@@ -151,7 +147,8 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
     handwritten_photo: photo,
   };
 
-  const read = messageReader(ctx);
+  const readLine = lineReader(ctx);
+  const read = (message: string) => extractWhatsAppLines(message).map(readLine);
   combined.messy = scoreMessyPhrases(read);
   const { problems: _heldBack, ...held } = scoreCounterMessages(HELD_COUNTER_MESSAGES, read, alignExtractedLines);
   combined.counter = { tuned: scoreCounterMessages(COUNTER_MESSAGES, read, alignExtractedLines), held };
@@ -187,39 +184,45 @@ function expectedLight(rfq: GoldenRfq, gold: GoldenRfq["lines"][number]): Traffi
   return ASSUMED_QTY_GOLDENS.has(`${rfq.id}:${gold.line_number}`) ? "YELLOW" : gold.expected_traffic_light;
 }
 
-/** Reads a message the way the quote screen does: extract, match, then price for the light. */
-function messageReader(ctx: EvalContext): (message: string) => ReadLine[] {
+export type LineReader = (line: ExtractedLine) => ReadLine;
+
+/** The matcher and pricing of the counter scorecard, for comparing another way of reading. */
+export async function openLineReader(dataDir: string): Promise<LineReader> {
+  return lineReader(await loadContext(dataDir));
+}
+
+/** Turns an extracted line into what the quote screen shows: match, then price for the light. */
+function lineReader(ctx: EvalContext): LineReader {
   const matcher = new HybridSkuMatcher(enrichCatalog(ctx.skus), ctx.equivalents, ctx.stock);
   const skuById = new Map(ctx.skus.map((s) => [s.erp_sku_id, s]));
   const priceBySku = new Map(ctx.prices.map((p) => [p.erp_sku_id, p]));
   const stockBySku = group(ctx.stock);
   const customer = ctx.customers[0]!;
-  return (message) =>
-    extractWhatsAppLines(message).map((line) => {
-      const match = matcher.match(line.raw_text, {
-        uom: line.parsed_uom,
-        qty: line.parsed_qty,
-        brand: line.parsed_brand,
-        mpn: line.parsed_mpn,
-        sku: line.parsed_sku,
-      });
-      const light = classifyBffTrafficLight({
-        extractedLine: line,
-        match,
-        gold: { requested_qty: 1, requested_uom: "PZA" },
-        skuById,
-        priceBySku,
-        stockBySku,
-        customer,
-      });
-      return {
-        raw_text: line.raw_text,
-        qty: line.parsed_qty,
-        uom: line.parsed_uom,
-        description: match.top?.sku.raw_description ?? null,
-        light,
-      };
+  return (line) => {
+    const match = matcher.match(line.raw_text, {
+      uom: line.parsed_uom,
+      qty: line.parsed_qty,
+      brand: line.parsed_brand,
+      mpn: line.parsed_mpn,
+      sku: line.parsed_sku,
     });
+    const light = classifyBffTrafficLight({
+      extractedLine: line,
+      match,
+      gold: { requested_qty: 1, requested_uom: "PZA" },
+      skuById,
+      priceBySku,
+      stockBySku,
+      customer,
+    });
+    return {
+      raw_text: line.raw_text,
+      qty: line.parsed_qty,
+      uom: line.parsed_uom,
+      description: match.top?.sku.raw_description ?? null,
+      light,
+    };
+  };
 }
 
 function scoreMessyPhrases(read: (message: string) => ReadLine[]): { phrases: number; failures: string[] } {

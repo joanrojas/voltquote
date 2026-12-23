@@ -505,7 +505,7 @@ function lineFromColumns(
   };
 }
 
-function explicitMpn(text: string, guess: string | null): string | null {
+export function explicitMpn(text: string, guess: string | null): string | null {
   if (!guess) return null;
   return normalizeMpn(text).includes(normalizeMpn(guess)) ? guess : null;
 }
