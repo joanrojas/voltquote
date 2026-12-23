@@ -642,7 +642,7 @@
       "depends_on": ["IN-01"],
       "gates": [],
       "status": "todo",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/66",
       "context": "The $0 demo can use Meta's official WhatsApp Business Cloud API test phone number. Live pilot send remains gated on WHATSAPP-CLOUD. Personal-WhatsApp QR scrapers stay forbidden.",
       "decision": "Configure the official Meta Cloud API sandbox with the $0 test phone number, VERIFY_TOKEN, and APP_SECRET. Use the official WhatsApp Business Cloud API only. Completing this sandbox task does not confirm WHATSAPP-CLOUD or authorize buyer-facing send.",
       "acceptance": [
@@ -659,7 +659,10 @@
         "Note that WHATSAPP-CLOUD remains pending"
       ],
       "rollback": "Remove sandbox webhook credentials and keep WhatsApp intake on copy-paste summaries.",
-      "evidence": [],
+      "evidence": [
+        "Official Meta WhatsApp Business Cloud API sandbox is configured with test number +1 (555) 634-7164. Production has WHATSAPP_VERIFY_TOKEN, WHATSAPP_APP_SECRET, WHATSAPP_ACCESS_TOKEN and WHATSAPP_PHONE_NUMBER_ID. GET hub verification on https://voltquote-hazel.vercel.app/api/webhooks/whatsapp succeeds. Secrets omitted.",
+        "WHATSAPP-CLOUD remains pending. Sandbox setup does not authorize live buyer send."
+      ],
       "blocked_reason": ""
     },
     {
@@ -768,8 +771,8 @@
       "effort": "L",
       "depends_on": ["EM-03"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "active",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/66",
       "context": "Counter reps need to see inbound email and WhatsApp RFQs arrive without a manual refresh, then inspect the original evidence beside Traffic-Light lines. The inbox still needs a manual reload. Email already arrives, so this no longer waits for WhatsApp voice.",
       "decision": "Poll or stream the inbox every 3-5 seconds while the tab is visible. Toast arrivals in Spanish, for example \"Nueva solicitud por correo\". Show the original email, photo, or PDF beside the lines. Voice playback arrives with CONV-UI. Surface API errors; never fail silently.",
       "acceptance": [
@@ -1402,7 +1405,7 @@
       "effort": "M",
       "depends_on": ["W1-PRICING"],
       "gates": [],
-      "status": "todo",
+      "status": "blocked",
       "pr_url": "",
       "context": "Dollar-priced products use a fixed 20.45 MXN per USD, so their quotes drift from the real cost.",
       "decision": "Store a dated rate per distributor, loaded daily from the official Banxico FIX rate. The owner can set a different rate or a margin over it. packages/pricing applies it. Each quote keeps the rate it was approved with.",
@@ -1422,7 +1425,7 @@
       ],
       "rollback": "Let the owner type the rate by hand and stop the daily load.",
       "evidence": [],
-      "blocked_reason": ""
+      "blocked_reason": "Deferred by the product owner on 2026-12-23: Joan does not think a daily exchange rate is needed."
     },
     {
       "id": "PACK-UNITS",
@@ -2074,7 +2077,7 @@
       "phase": "P1",
       "track": "connectors",
       "effort": "L",
-      "depends_on": ["P1-TENANT", "OPS-REFRESH", "FX-DAILY", "PACK-UNITS"],
+      "depends_on": ["P1-TENANT", "OPS-REFRESH", "PACK-UNITS"],
       "gates": ["PILOT-DISTRIBUTOR"],
       "status": "todo",
       "pr_url": "",

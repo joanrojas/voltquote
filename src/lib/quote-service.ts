@@ -1394,7 +1394,12 @@ async function persistExtractedRfq(args: {
   titleFallback: string;
   project_name?: string | null;
 }): Promise<RfqWorkspaceResponse> {
-  const { lines, preview, source_files, document } = args.sources;
+  const { lines, preview, source_files, document, original_document } = args.sources;
+  const storedOriginal = document
+    ? { file_name: document.name, mime: document.mime, content: document.buffer }
+    : original_document
+      ? { file_name: original_document.name, mime: original_document.mime, content: original_document.buffer }
+      : undefined;
   const stored = await persistNewRfq({
     catalog: args.catalog,
     tenant: args.tenant,
@@ -1408,9 +1413,7 @@ async function persistExtractedRfq(args: {
     title: args.project_name || args.title || source_files[0]?.name || args.titleFallback,
     project_name: args.project_name ?? null,
     golden_rfq_id: null,
-    source_file: document
-      ? { file_name: document.name, mime: document.mime, content: document.buffer }
-      : undefined,
+    source_file: storedOriginal,
   });
   const workspace = await getWorkspace(args.tenant, stored.rfq.id);
   writeIdempotent(args.tenant.distributor_id, args.route, args.idempotency, 201, workspace);

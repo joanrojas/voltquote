@@ -16,6 +16,7 @@ import {
 import { isKnownMaterial, readDocumentIntake, scanForMalware, type DocumentIntake } from "./document-intake";
 import { assertSpreadsheetSafe } from "./email-parser";
 import { MAX_SPREADSHEET_ROWS } from "./limits";
+import { originalDocumentFromFiles, type OriginalDocumentBytes } from "../original-document";
 
 export const MAX_PASTE_CHARS = 200_000;
 const MAX_LISTED_TEXT_ROWS = 10;
@@ -54,6 +55,8 @@ export interface RfqSources {
   preview: SourcePreview;
   source_files: Rfq["source_files"];
   document: DocumentIntake | null;
+  /** Photo or PDF bytes kept for the review pane. Never stored in workspace_snapshot. */
+  original_document: OriginalDocumentBytes | null;
 }
 
 interface SourcePart {
@@ -227,6 +230,7 @@ async function readSingleDocument(input: RfqSourcesInput): Promise<RfqSources | 
     },
     source_files: [{ name: document.name, mime: file.mime }],
     document,
+    original_document: { name: document.name, mime: document.mime, buffer: document.buffer },
   };
 }
 
@@ -328,5 +332,6 @@ export async function readRfqSources(
     preview: warnings.length > 0 ? { ...preview, warnings } : preview,
     source_files: files.map((file) => ({ name: file.name, mime: file.mime })),
     document: null,
+    original_document: originalDocumentFromFiles(files),
   };
 }

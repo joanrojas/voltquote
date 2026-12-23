@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { AlertBanner } from "@/components/ui/feedback";
+import { SOURCE_LOAD_ERROR } from "@/lib/inbox-live";
 import type { SourcePreview, SourcePreviewLine, WorkspaceQuoteLine } from "@/lib/types";
 
-const LOAD_ERROR = "No se pudo cargar el archivo original. Recarga la página o pide la lista de nuevo.";
+const LOAD_ERROR = SOURCE_LOAD_ERROR;
 
 function isActive(line: SourcePreviewLine, active: WorkspaceQuoteLine | null): boolean {
   return Boolean(active && line.line_numbers.includes(active.line_number));

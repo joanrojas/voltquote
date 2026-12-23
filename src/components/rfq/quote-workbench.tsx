@@ -17,6 +17,11 @@ import { api, newIdempotencyKey } from "@/lib/api-client";
 import { partitionExceptionReview } from "@/lib/exception-review";
 import { fetchQuotePdf, saveFile } from "@/lib/quote-pdf-client";
 import { lineElementId, SOURCE_KIND_LABEL, workbenchEnterAction } from "@/components/rfq/workbench-utils";
+import {
+  originalMediaFile,
+  originalSourceLabel,
+  shouldOpenOriginalByDefault,
+} from "@/lib/inbox-live";
 import type { ApprovalGateResult, RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
 type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR" | "DISCARDED";
@@ -285,9 +290,21 @@ export function QuoteWorkbench() {
     );
   }
 
-  const isDocument = data.source_preview.kind === "DOCUMENT";
-  // A photo or PDF opens with its original visible: the rep has to compare it.
-  const sourceOpen = sourceToggle ?? isDocument;
+  const originalMedia = originalMediaFile(data.rfq.source_files);
+  const isDocument = data.source_preview.kind === "DOCUMENT" || Boolean(originalMedia);
+  // A photo, PDF, or inbound email opens with its original visible beside the lines.
+  const sourceOpen =
+    sourceToggle ??
+    shouldOpenOriginalByDefault({
+      channel: data.rfq.channel,
+      previewKind: data.source_preview.kind,
+      hasMedia: Boolean(originalMedia),
+    });
+  const sourceLabel = originalSourceLabel({
+    channel: data.rfq.channel,
+    previewKind: data.source_preview.kind,
+    media: originalMedia,
+  });
   const draft = data.quote.status === "DRAFT";
   const creditAcknowledged = Boolean(data.credit_hold && data.credit_hold.status === creditAck);
   // The server checks the acknowledgement again when the quote is approved.
@@ -364,31 +381,36 @@ export function QuoteWorkbench() {
         </div>
       ) : null}
 
-      {sourceOpen ? (
-        <section
-          className={`overflow-auto border-b border-slate-200 bg-white ${isDocument ? "max-h-[55vh]" : "max-h-40"}`}
-        >
-          <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-[11px] uppercase tracking-wide text-slate-500">
-            <span>Lista original · {SOURCE_KIND_LABEL[data.source_preview.kind]}</span>
-            <button className="normal-case tracking-normal text-copper-700 underline" onClick={() => setSourceToggle(false)}>
-              Ocultar
-            </button>
-          </div>
-          <SourcePane
-            rfqId={rfqId}
-            preview={data.source_preview}
-            active={active}
-            onSelectLine={(lineNumber) => {
-              const hit = lines.find((line) => line.line_number === lineNumber);
-              if (!hit) return;
-              setActiveId(hit.id);
-              if (!visible.some((line) => line.id === hit.id)) setLane("ALL");
-            }}
-          />
-        </section>
-      ) : null}
-
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        {sourceOpen ? (
+          <section
+            data-testid="source-beside-lines"
+            className={`overflow-auto border-b border-slate-200 bg-white lg:w-[min(42%,520px)] lg:shrink-0 lg:border-b-0 lg:border-r ${
+              isDocument ? "max-h-[55vh] lg:max-h-none" : "max-h-56 lg:max-h-none"
+            }`}
+          >
+            <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-[11px] uppercase tracking-wide text-slate-500">
+              <span>
+                {sourceLabel} · {SOURCE_KIND_LABEL[data.source_preview.kind]}
+              </span>
+              <button className="normal-case tracking-normal text-copper-700 underline" onClick={() => setSourceToggle(false)}>
+                Ocultar
+              </button>
+            </div>
+            <SourcePane
+              rfqId={rfqId}
+              preview={data.source_preview}
+              originalMedia={originalMedia}
+              active={active}
+              onSelectLine={(lineNumber) => {
+                const hit = lines.find((line) => line.line_number === lineNumber);
+                if (!hit) return;
+                setActiveId(hit.id);
+                if (!visible.some((line) => line.id === hit.id)) setLane("ALL");
+              }}
+            />
+          </section>
+        ) : null}
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <BomReviewTable
             data={data}
