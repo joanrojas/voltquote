@@ -5,7 +5,12 @@ import { resolveDemoSessionActor } from "./demo-session";
 import { logUnexpectedError } from "./error-log";
 import { ApiError, errorEnvelope } from "./errors";
 import { clientIpFromHeaders } from "./pin-rate-limit";
-import { assertOwnerDashboardAccess, isOwnerDashboardPath } from "./roles";
+import {
+  assertOwnerDashboardAccess,
+  assertSupervisorMarginOverrideAccess,
+  isOwnerDashboardPath,
+  isQuoteLinePatchPath,
+} from "./roles";
 import { resolveTenant, type TenantContext } from "./tenant";
 import { withDistributorStore } from "./store";
 import {
@@ -41,20 +46,20 @@ export async function withTenant(
     const identity = await requireIdentity(request);
     if (!(identity instanceof Response)) {
       const ctx = withClientIp(await resolveTenant(actorFromIdentity(identity)), request);
-      assertOwnerDashboardAccessIfNeeded(request, ctx);
+      await assertRoleGates(request, ctx);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
     const demoActor = resolveDemoSessionActor(request);
     if (demoActor) {
       const ctx = withClientIp(await resolveTenant(demoActor), request);
-      assertOwnerDashboardAccessIfNeeded(request, ctx);
+      await assertRoleGates(request, ctx);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
     if (!isHostedViewerMode()) {
       const ctx = withClientIp(await resolveTenant(localDevActor()), request);
-      assertOwnerDashboardAccessIfNeeded(request, ctx);
+      await assertRoleGates(request, ctx);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
@@ -84,9 +89,24 @@ function withClientIp(ctx: TenantContext, request: Request): TenantContext {
   return { ...ctx, client_ip: clientIpFromHeaders(request.headers) };
 }
 
-function assertOwnerDashboardAccessIfNeeded(request: Request, ctx: TenantContext): void {
+async function requestHasMarginOverride(request: Request): Promise<boolean> {
+  if (request.method !== "PATCH" || !isQuoteLinePatchPath(requestPathname(request))) return false;
+  const contentType = request.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) return false;
+  try {
+    const body = (await request.clone().json()) as { margin_override?: unknown };
+    return Boolean(body && typeof body === "object" && body.margin_override);
+  } catch {
+    return false;
+  }
+}
+
+async function assertRoleGates(request: Request, ctx: TenantContext): Promise<void> {
   if (isOwnerDashboardPath(requestPathname(request))) {
     assertOwnerDashboardAccess(ctx);
+  }
+  if (await requestHasMarginOverride(request)) {
+    assertSupervisorMarginOverrideAccess(ctx);
   }
 }
 

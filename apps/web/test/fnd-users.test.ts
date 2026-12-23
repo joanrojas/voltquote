@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as getAnalytics } from "../../app/api/analytics/route";
 import { GET as getRfq, POST as postRfq } from "../../app/api/rfqs/route";
 import { GET as getRfqById } from "../../app/api/rfqs/[id]/route";
+import { PATCH as patchLine } from "../../app/api/rfqs/[id]/lines/[lineId]/route";
 import { GET as getSession } from "../../app/api/session/route";
 import CustomersPage from "../../app/clientes/page";
 import HomePage from "../../app/page";
@@ -19,6 +20,7 @@ import { resetAll } from "./helpers";
 
 const ACCESS_CODE = "fnd-users-access-code";
 const SESSION_SECRET = "fnd-users-session-secret";
+const TEST_SUPERVISOR_PIN = `pin-${crypto.randomUUID()}`;
 
 const identityState = vi.hoisted(() => ({
   current: null as null | {
@@ -59,6 +61,7 @@ const ORIGINAL_ENV = {
   VOLTQUOTE_DEMO_ACCESS_CODE: process.env.VOLTQUOTE_DEMO_ACCESS_CODE,
   VOLTQUOTE_SESSION_SECRET: process.env.VOLTQUOTE_SESSION_SECRET,
   VOLTQUOTE_USER_DIRECTORY: process.env.VOLTQUOTE_USER_DIRECTORY,
+  VOLTQUOTE_SUPERVISOR_PIN: process.env.VOLTQUOTE_SUPERVISOR_PIN,
 };
 
 function restoreEnv(name: keyof typeof ORIGINAL_ENV, value: string | undefined) {
@@ -110,6 +113,7 @@ describe("FND-USERS identity, roles, and tenant isolation", () => {
     resetDemoLoginRateLimit();
     resetAll();
     identityState.current = null;
+    process.env.VOLTQUOTE_SUPERVISOR_PIN = TEST_SUPERVISOR_PIN;
   });
 
   afterEach(() => {
@@ -119,6 +123,7 @@ describe("FND-USERS identity, roles, and tenant isolation", () => {
     restoreEnv("VOLTQUOTE_DEMO_ACCESS_CODE", ORIGINAL_ENV.VOLTQUOTE_DEMO_ACCESS_CODE);
     restoreEnv("VOLTQUOTE_SESSION_SECRET", ORIGINAL_ENV.VOLTQUOTE_SESSION_SECRET);
     restoreEnv("VOLTQUOTE_USER_DIRECTORY", ORIGINAL_ENV.VOLTQUOTE_USER_DIRECTORY);
+    restoreEnv("VOLTQUOTE_SUPERVISOR_PIN", ORIGINAL_ENV.VOLTQUOTE_SUPERVISOR_PIN);
     resetDemoLoginRateLimit();
   });
 
@@ -185,6 +190,20 @@ describe("FND-USERS identity, roles, and tenant isolation", () => {
     expect(tenant.distributor_id).toBe(SANDBOX_DISTRIBUTOR_ID);
     expect(tenant.user.id).toBe(SANDBOX_REP_ID);
     expect(tenant.distributor_id).not.toBe(TENANT_B_ID);
+  });
+
+  it("fails closed when hosted resolveTenant is called without a verified viewer", async () => {
+    await expect(resolveTenant()).rejects.toMatchObject({
+      status: 401,
+      code: "UNAUTHENTICATED",
+    });
+
+    delete process.env.VERCEL;
+    delete process.env.CURSOR_APP_ID;
+    const local = await resolveTenant();
+    expect(local.actor_id).toBe("local-dev");
+    expect(local.user.id).toBe(SANDBOX_REP_ID);
+    expect(local.user.role).toBe("REP");
   });
 
   it("fails closed for unknown and inactive hosted identities", async () => {
@@ -276,6 +295,95 @@ describe("FND-USERS identity, roles, and tenant isolation", () => {
     person("dueno@norte.demo", "user:3", "Owner");
     const ownerAnalytics = await getAnalytics(hostedRequest("/api/analytics"));
     expect(ownerAnalytics.status).toBe(200);
+  });
+
+  it("blocks a hosted seller from a supervisor PIN override and still lets a supervisor use the PIN", async () => {
+    person("ventas@norte.demo", "user:31", "Seller");
+    const created = await postRfq(
+      hostedRequest("/api/rfqs", {
+        method: "POST",
+        headers: { "content-type": "application/json", "Idempotency-Key": "fnd-users-margin-seller" },
+        body: JSON.stringify({ golden_rfq_id: "GOLD-TRAP-16" }),
+      }),
+    );
+    expect(created.status).toBe(201);
+    const workspace = (await created.json()) as {
+      rfq: { id: string };
+      quote: { version: number };
+      quote_lines: Array<{ id: string; flags: string[] }>;
+    };
+    const floorLine = workspace.quote_lines.find((line) => line.flags.includes("BELOW_MARGIN_FLOOR"));
+    expect(floorLine).toBeTruthy();
+
+    const sellerOverride = await patchLine(
+      hostedRequest(`/api/rfqs/${workspace.rfq.id}/lines/${floorLine!.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_quote_version: workspace.quote.version,
+          margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: TEST_SUPERVISOR_PIN },
+        }),
+      }),
+      { params: Promise.resolve({ id: workspace.rfq.id, lineId: floorLine!.id }) },
+    );
+    expect(sellerOverride.status).toBe(403);
+    const sellerBody = (await sellerOverride.json()) as { error?: { message?: string } };
+    expect(sellerBody.error?.message).toMatch(/supervisor o el dueño/);
+
+    person("supervisor@norte.demo", "user:32", "Supervisor");
+    const supervisorOverride = await patchLine(
+      hostedRequest(`/api/rfqs/${workspace.rfq.id}/lines/${floorLine!.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_quote_version: workspace.quote.version,
+          margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: TEST_SUPERVISOR_PIN },
+        }),
+      }),
+      { params: Promise.resolve({ id: workspace.rfq.id, lineId: floorLine!.id }) },
+    );
+    expect(supervisorOverride.status).toBe(200);
+  });
+
+  it("keeps the demo access-code PIN override on the demo tenant", async () => {
+    const loginResponse = await loginDemo();
+    const cookie = cookieFrom(loginResponse);
+    const created = await postRfq(
+      hostedRequest("/api/rfqs", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Idempotency-Key": "fnd-users-margin-demo",
+          cookie: `${DEMO_SESSION_COOKIE}=${cookie}`,
+        },
+        body: JSON.stringify({ golden_rfq_id: "GOLD-TRAP-16" }),
+      }),
+    );
+    expect(created.status).toBe(201);
+    const workspace = (await created.json()) as {
+      rfq: { id: string; distributor_id: string };
+      quote: { version: number };
+      quote_lines: Array<{ id: string; flags: string[] }>;
+    };
+    expect(workspace.rfq.distributor_id).toBe(SANDBOX_DISTRIBUTOR_ID);
+    const floorLine = workspace.quote_lines.find((line) => line.flags.includes("BELOW_MARGIN_FLOOR"));
+    expect(floorLine).toBeTruthy();
+
+    const demoOverride = await patchLine(
+      hostedRequest(`/api/rfqs/${workspace.rfq.id}/lines/${floorLine!.id}`, {
+        method: "PATCH",
+        headers: {
+          "content-type": "application/json",
+          cookie: `${DEMO_SESSION_COOKIE}=${cookie}`,
+        },
+        body: JSON.stringify({
+          expected_quote_version: workspace.quote.version,
+          margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: TEST_SUPERVISOR_PIN },
+        }),
+      }),
+      { params: Promise.resolve({ id: workspace.rfq.id, lineId: floorLine!.id }) },
+    );
+    expect(demoOverride.status).toBe(200);
   });
 
   it("stops Tenant A from reading or changing Tenant B", async () => {

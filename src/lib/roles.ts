@@ -38,6 +38,20 @@ export function assertOwnerDashboardAccess(tenant: TenantContext): void {
   requireOwnerRole(tenant);
 }
 
+/**
+ * Shared PIN stays until WA-07. Hosted sellers still cannot use it.
+ * Demo access-code sessions and local development keep the current demo PIN flow
+ * on the demo tenant only.
+ */
+export function assertSupervisorMarginOverrideAccess(tenant: TenantContext): void {
+  if (tenant.viewer_mode === "local_dev" || isDemoActorId(tenant.actor_id)) return;
+  requireSupervisorRole(tenant);
+}
+
 export function isOwnerDashboardPath(pathname: string): boolean {
   return pathname === "/api/analytics" || pathname.startsWith("/api/analytics/");
+}
+
+export function isQuoteLinePatchPath(pathname: string): boolean {
+  return /^\/api\/rfqs\/[^/]+\/lines\/[^/]+$/.test(pathname);
 }
