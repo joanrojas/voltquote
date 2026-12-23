@@ -83,6 +83,10 @@ export interface WorkspaceQuoteLine extends Omit<QuoteLine, "candidate_alternati
   ai_original_sku_id: string | null;
   min_margin_pct: number;
   copper_age_hours: number | null;
+  price_age_hours?: number | null;
+  stock_age_hours?: number | null;
+  price_stale?: boolean;
+  stock_stale?: boolean;
   is_copper_indexed: boolean;
   stock_by_branch: BranchStockView[];
   qty_available_total: number;

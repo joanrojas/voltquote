@@ -1,4 +1,11 @@
-import { D, isBoxUom } from "@voltquote/pricing";
+import {
+  D,
+  isBoxUom,
+  isLargePriceJump,
+  isManyMissing,
+  LARGEST_PRICE_CHANGES,
+  priceChangePercent,
+} from "@voltquote/pricing";
 import {
   CanonicalPriceRecordSchema,
   CanonicalSkuRecordSchema,
@@ -14,6 +21,7 @@ import type {
   CatalogImportSummary,
   CatalogIssue,
   CatalogMapping,
+  CatalogRefreshComparison,
 } from "./catalog-fields";
 import { catalogFieldLabel } from "./catalog-fields";
 import { explainIssue, resolveMapping, type ResolvedMapping } from "./catalog-mapping";
@@ -116,6 +124,87 @@ export async function previewCatalogUpload(
     warnings: rows.warnings.slice(0, MAX_LISTED_ISSUES),
     notices: resolved.profile ? noticesFor(resolved.mapping) : [],
     diff_summary: diff,
+    refresh: resolved.profile
+      ? compareCatalogRefresh(before, rows)
+      : emptyRefresh(),
+  };
+}
+
+export function emptyRefresh(): CatalogRefreshComparison {
+  return {
+    new_skus: [],
+    changed_skus: [],
+    missing_skus: [],
+    largest_price_changes: [],
+    needs_confirmation: false,
+    confirmation_reasons: [],
+  };
+}
+
+const LISTED_REFRESH_SKUS = 50;
+
+export function compareCatalogRefresh(before: LiveBefore, rows: CheckedRows): CatalogRefreshComparison {
+  const incoming = new Set(rows.skus.map((sku) => sku.erp_sku_id));
+  const new_skus: string[] = [];
+  const changed_skus: string[] = [];
+  const priceChanges: CatalogRefreshComparison["largest_price_changes"] = [];
+
+  for (const sku of rows.skus) {
+    const previousSku = before.live.skus.get(sku.erp_sku_id);
+    const nextPrice = rows.prices.find((price) => price.erp_sku_id === sku.erp_sku_id);
+    const previousPrice = nextPrice
+      ? before.live.prices.get(priceKey(nextPrice))
+      : [...before.live.prices.values()].find((price) => price.erp_sku_id === sku.erp_sku_id);
+    if (!previousSku) {
+      new_skus.push(sku.erp_sku_id);
+      continue;
+    }
+    const textChanged =
+      previousSku.raw_description !== sku.raw_description ||
+      previousSku.selling_uom !== sku.selling_uom ||
+      (previousSku.pack_size ?? null) !== (sku.pack_size ?? null);
+    const priceChanged =
+      previousPrice && nextPrice
+        ? !D(previousPrice.list_price).eq(nextPrice.list_price) || previousPrice.currency !== nextPrice.currency
+        : Boolean(nextPrice);
+    const previousStock = before.live.stock.get(`${sku.erp_sku_id}::${rows.stock.find((row) => row.erp_sku_id === sku.erp_sku_id)?.branch_code ?? ""}`);
+    const nextStock = rows.stock.find((row) => row.erp_sku_id === sku.erp_sku_id);
+    const stockChanged = Boolean(
+      nextStock && (!previousStock || previousStock.qty_on_hand !== nextStock.qty_on_hand),
+    );
+    if (textChanged || priceChanged || stockChanged) changed_skus.push(sku.erp_sku_id);
+    if (previousPrice && nextPrice && previousPrice.currency === nextPrice.currency) {
+      priceChanges.push({
+        erp_sku_id: sku.erp_sku_id,
+        previous_price: previousPrice.list_price,
+        next_price: nextPrice.list_price,
+        change_pct: priceChangePercent(previousPrice.list_price, nextPrice.list_price),
+      });
+    }
+  }
+
+  const previousImported = [...before.overlay.skus.keys()];
+  const missing_skus = previousImported.filter((id) => !incoming.has(id));
+  priceChanges.sort((a, b) => D(b.change_pct).abs().cmp(D(a.change_pct).abs()));
+  const largest_price_changes = priceChanges
+    .filter((row) => !D(row.change_pct).eq(0))
+    .slice(0, LARGEST_PRICE_CHANGES);
+
+  const confirmation_reasons: string[] = [];
+  if (largest_price_changes.some((row) => isLargePriceJump(row.previous_price, row.next_price))) {
+    confirmation_reasons.push("Hay precios que cambian 25% o más.");
+  }
+  if (isManyMissing(missing_skus.length, previousImported.length)) {
+    confirmation_reasons.push("Faltan muchos productos que ya estaban en tu catálogo.");
+  }
+
+  return {
+    new_skus: new_skus.slice(0, LISTED_REFRESH_SKUS),
+    changed_skus: changed_skus.slice(0, LISTED_REFRESH_SKUS),
+    missing_skus: missing_skus.slice(0, LISTED_REFRESH_SKUS),
+    largest_price_changes,
+    needs_confirmation: confirmation_reasons.length > 0,
+    confirmation_reasons,
   };
 }
 
@@ -124,6 +213,7 @@ export async function commitCatalogUpload(
   file: CatalogFile,
   idempotency: string,
   requested: CatalogMapping | null = null,
+  confirmUnusual = false,
 ): Promise<CatalogImportSummary> {
   const distributorId = tenant.distributor_id;
   const store = await hydrateStore(distributorId);
@@ -153,6 +243,15 @@ export async function commitCatalogUpload(
     throw new ApiError(422, "CATALOG_EMPTY", "No hay productos válidos para importar. Revisa las filas con error.", {
       errors: rows.errors.slice(0, 50),
     });
+  }
+  const refresh = compareCatalogRefresh({ overlay, live: liveBefore }, rows);
+  if (refresh.needs_confirmation && !confirmUnusual) {
+    throw new ApiError(
+      409,
+      "CATALOG_CONFIRMATION_REQUIRED",
+      "Esta carga tiene cambios grandes. Revísalos y confírmalos antes de aplicarlos.",
+      { refresh },
+    );
   }
 
   const { run, live } = ingest(distributorId, liveBefore, rows, {

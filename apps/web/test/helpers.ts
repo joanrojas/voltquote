@@ -1,5 +1,9 @@
 import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { resetCatalogOverlay } from "../src/lib/catalog-overlay";
+import { removeCatalogRefreshFiles } from "../src/lib/catalog-refresh-store";
+import { sandboxStoreDir } from "../src/lib/store";
 import { setDocumentVisionExtractor } from "../src/lib/inbound/vision-extractor";
 import { resetWhatsAppExtractors } from "../src/lib/inbound/whatsapp-parser";
 import { resetPinRateLimit } from "../src/lib/pin-rate-limit";
@@ -45,6 +49,16 @@ export function resetAll() {
   resetSandboxCatalogCache();
   resetPinRateLimit();
   resetCatalogOverlay();
+  removeCatalogRefreshFiles();
+  const seed = join(sandboxStoreDir(), "__sandbox_inbox_seed.json");
+  if (existsSync(seed)) {
+    try {
+      const parsed = JSON.parse(readFileSync(seed, "utf8")) as { audit?: Array<{ action?: string }> };
+      if (parsed.audit?.some((event) => event.action === "SYNC_CATALOG")) rmSync(seed, { force: true });
+    } catch {
+      rmSync(seed, { force: true });
+    }
+  }
   resetWhatsAppExtractors();
   setDocumentVisionExtractor(null);
   invalidateMergedCatalog();

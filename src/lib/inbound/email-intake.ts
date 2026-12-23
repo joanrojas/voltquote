@@ -12,6 +12,11 @@ import {
   recordInboundMessage,
 } from "./idempotency";
 import {
+  handleCatalogInboundEmail,
+  isCatalogInboundRecipient,
+  resolveCatalogInboundDistributor,
+} from "../catalog-email";
+import {
   getResendReceivingClient,
   type FetchedResendEmail,
   type ResendEmailReceivedEvent,
@@ -271,10 +276,10 @@ export async function handleResendReceivedEmail(
 ): Promise<ResendInboundAck> {
   const webhookSender = firstAddress(event.from);
   const webhookRecipients = allAddresses(event.to);
-  if (webhookSender) assertSenderAllowed(webhookSender);
+  if (webhookSender && !isCatalogInboundRecipient(webhookRecipients)) assertSenderAllowed(webhookSender);
 
   let distributorId: string | null = null;
-  if (webhookRecipients.length > 0) {
+  if (webhookRecipients.length > 0 && !isCatalogInboundRecipient(webhookRecipients)) {
     distributorId = await resolveLiveInboundEmailDistributor(webhookRecipients);
     const existing = await lookupInboundMessage("EMAIL", distributorId, inboundDedupeId(event));
     if (existing) return ackFor(event.email_id, true);
@@ -287,6 +292,21 @@ export async function handleResendReceivedEmail(
 
   if (!fetched.from) {
     throw new ApiError(400, "VALIDATION_ERROR", "El correo inbound no trae remitente, destinatario o Message-ID");
+  }
+  if (isCatalogInboundRecipient(fetched.to) || isCatalogInboundRecipient(webhookRecipients)) {
+    const catalogDistributor = await resolveCatalogInboundDistributor(
+      fetched.to.length > 0 ? fetched.to : webhookRecipients,
+    );
+    const attachments = fetched.attachments
+      .filter((file) => file.status === "fetched" && file.buffer)
+      .map((file) => ({ name: file.filename, mime: file.mime, buffer: file.buffer! }));
+    await handleCatalogInboundEmail({
+      distributorId: catalogDistributor,
+      sender: fetched.from,
+      attachments,
+      messageId: fetched.message_id || event.email_id,
+    });
+    return ackFor(event.email_id, false);
   }
   assertSenderAllowed(fetched.from);
   if (fetched.to.length === 0) {

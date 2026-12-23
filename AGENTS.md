@@ -70,7 +70,8 @@ Never auto-swap incompatible mounts or series (for example Square D QO vs Siemen
 
 ### ERP & Channel Boundaries
 
-- ERP ingestion is read-only during quoting. `price_updated_at` is never overwritten by `synced_at`.
+- ERP ingestion is read-only during quoting. `price_updated_at` is never overwritten by `synced_at` or by catalog reimports.
+- Repeat catalog price and stock loads may arrive by upload or at a private per-distributor address. Only approved senders are accepted; unapproved files are rejected and recorded. Turn off email loading with `CATALOG_EMAIL_LOADING=off` and keep manual upload.
 - ERP write/export happens ONLY on buyer-confirmed `WON` quotes.
 - CFDI 4.0 timbrado stays inside the ERP.
 - Use the official Meta WhatsApp Business Cloud API only. No personal-WhatsApp QR scrapers.

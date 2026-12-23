@@ -12,6 +12,11 @@ import {
   type InboundChannel,
 } from "./idempotency";
 import { resolveLiveInboundEmailDistributor } from "./channel-routes";
+import {
+  handleCatalogInboundEmail,
+  isCatalogInboundRecipient,
+  resolveCatalogInboundDistributor,
+} from "../catalog-email";
 import type { RfqSourceFileInput } from "./rfq-sources";
 import {
   extractWhatsAppBom,
@@ -107,6 +112,23 @@ export async function handleInboundEmail(
   provider?: "postmark" | "resend",
 ): Promise<InboundAcceptResult> {
   const email = parseInboundEmailPayload(payload, provider);
+  if (isCatalogInboundRecipient(email.recipients)) {
+    const distributorId = await resolveCatalogInboundDistributor(email.recipients);
+    const catalog = await handleCatalogInboundEmail({
+      distributorId,
+      sender: email.sender,
+      attachments: email.attachments,
+      messageId: email.messageId,
+    });
+    return {
+      ok: true,
+      channel: "EMAIL",
+      rfq_id: email.messageId,
+      duplicate: false,
+      thread_rfq_id: null,
+      line_count: catalog.applied ? 1 : 0,
+    };
+  }
   assertSenderAllowed(email.sender);
   const distributorId = await resolveLiveInboundEmailDistributor(email.recipients);
   const existing = await lookupInboundMessage("EMAIL", distributorId, email.messageId);

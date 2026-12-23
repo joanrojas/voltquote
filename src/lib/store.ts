@@ -100,6 +100,8 @@ export function readSandboxInboxSeedSnapshot(): MemoryStore | null {
 
 export function writeSandboxInboxSeedSnapshot(store: MemoryStore): void {
   if (!store.seeded || store.rfqs.size === 0 || !store.customersSeeded) return;
+  // A catalog import is tenant data, not part of the Golden RFQ inbox seed.
+  if (store.audit.some((event) => event.action === "SYNC_CATALOG")) return;
   const dir = sandboxStoreDir();
   mkdirSync(dir, { recursive: true });
   const path = sandboxInboxSeedSnapshotPath();

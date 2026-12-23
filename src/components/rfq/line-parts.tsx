@@ -274,6 +274,11 @@ export function LineAvailability({ line, ctx }: LinePartProps) {
           .map((branch) => `${branch.branch_code.replace("SUC_", "").replace("CEDIS_", "")}: ${branch.qty_available}`)
           .join(" | ") || "—"}
       </div>
+      {line.stock_stale ? (
+        <div className={`${NOTE} bg-amber-100 text-amber-950`} data-testid="stale-stock-age">
+          Existencia de hace {formatAgeHours(line.stock_age_hours)}. Vuelve a cargar el catálogo si ya cambió.
+        </div>
+      ) : null}
       {line.matched_sku_id && (line.flags.includes("ZERO_STOCK") || line.qty_available_total <= 0) ? (
         <div className={`${NOTE} bg-rose-100 font-medium text-rose-800`}>
           {deliveryTimeCoversZeroStock(line) ? "Sin existencia" : "Sin existencia — indica el tiempo de entrega"}
@@ -308,6 +313,11 @@ export function LinePrice({ line, ctx }: LinePartProps) {
   return (
     <>
       <MoneyCell amount={line.unit_net_price} currency={ctx.data.quote.currency} />
+      {line.price_stale ? (
+        <div className={`${NOTE} bg-amber-100 text-amber-950`} data-testid="stale-price-age">
+          Precio de hace {formatAgeHours(line.price_age_hours)}. Confirma que sigue vigente.
+        </div>
+      ) : null}
       {line.is_copper_indexed ? (
         <div className={`${NOTE} ${line.flags.includes("STALE_COPPER") ? "bg-amber-100" : "bg-emerald-50"}`}>
           {copperTtlLabel(line.copper_age_hours, ctx.data.distributor.copper_ttl_hours)}
@@ -483,4 +493,11 @@ export function LineReasons({ line, ctx }: LinePartProps) {
       ) : null}
     </div>
   );
+}
+
+function formatAgeHours(ageHours: number | null | undefined): string {
+  if (ageHours == null || !Number.isFinite(ageHours)) return "un tiempo desconocido";
+  if (ageHours < 48) return `${Math.max(1, Math.round(ageHours))} h`;
+  const days = Math.max(1, Math.round(ageHours / 24));
+  return `${days} día${days === 1 ? "" : "s"}`;
 }

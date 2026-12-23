@@ -42,6 +42,22 @@ export interface CatalogIssue {
   message: string;
 }
 
+export interface CatalogPriceChange {
+  erp_sku_id: string;
+  previous_price: number;
+  next_price: number;
+  change_pct: number;
+}
+
+export interface CatalogRefreshComparison {
+  new_skus: string[];
+  changed_skus: string[];
+  missing_skus: string[];
+  largest_price_changes: CatalogPriceChange[];
+  needs_confirmation: boolean;
+  confirmation_reasons: string[];
+}
+
 export interface CatalogImportPreview {
   filename: string;
   /** ERP name when its headers were recognized. */
@@ -71,6 +87,7 @@ export interface CatalogImportPreview {
   warnings: CatalogIssue[];
   notices: string[];
   diff_summary: { new_skus: number; updated_skus: number; unchanged_skus: number };
+  refresh: CatalogRefreshComparison;
 }
 
 export interface CatalogImportSummary {

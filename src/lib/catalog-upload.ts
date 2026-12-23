@@ -6,6 +6,7 @@ import { parseMultipartCapped } from "./upload-cap";
 export async function readCatalogUpload(request: Request): Promise<{
   file: { name: string; bytes: Buffer };
   mapping: CatalogMapping | null;
+  confirm_unusual: boolean;
 }> {
   const form = await parseMultipartCapped(request);
   const value = form.get("file") ?? form.get("catalog") ?? form.get("files");
@@ -16,8 +17,10 @@ export async function readCatalogUpload(request: Request): Promise<{
   if (mapping instanceof File) {
     throw new ApiError(400, "VALIDATION_ERROR", "La selección de columnas no es válida. Vuelve a elegirlas.");
   }
+  const confirm = form.get("confirm_unusual");
   return {
     file: { name: value.name, bytes: Buffer.from(await value.arrayBuffer()) },
     mapping: parseCatalogMapping(mapping),
+    confirm_unusual: confirm === "1" || confirm === "true",
   };
 }
