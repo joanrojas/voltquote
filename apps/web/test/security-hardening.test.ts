@@ -234,15 +234,16 @@ describe("Tier 3 security hardening", () => {
     const viewer = actorFromIdentity({
       verified: true,
       sub: "user:4242",
-      email: "ada@example.com",
+      email: "ventas@norte.demo",
       name: "Ada Viewer",
       kind: "person",
       simulated: false,
     });
     const tenant = await resolveTenant(viewer);
     expect(tenant.actor_id).toBe("user:4242");
-    expect(tenant.user.full_name).toContain("Ada Viewer");
+    expect(tenant.user.full_name).toBe("Mariana Ventas Internas");
     expect(tenant.user.id).toBe(SANDBOX_REP_ID);
+    expect(tenant.actor_id).not.toBe(tenant.user.id);
 
     const created = await createRfq(tenant, { pasted_text: "3 pastillas QO de 20", customer_erp_id: "CLI-0482" }, "idem-actor");
     const line = created.quote_lines[0]!;

@@ -5,6 +5,12 @@ import { resolveDemoSessionActor } from "./demo-session";
 import { logUnexpectedError } from "./error-log";
 import { ApiError, errorEnvelope } from "./errors";
 import { clientIpFromHeaders } from "./pin-rate-limit";
+import {
+  assertOwnerDashboardAccess,
+  assertSupervisorMarginOverrideAccess,
+  isOwnerDashboardPath,
+  isQuoteLinePatchPath,
+} from "./roles";
 import { resolveTenant, type TenantContext } from "./tenant";
 import { withDistributorStore } from "./store";
 import {
@@ -40,17 +46,20 @@ export async function withTenant(
     const identity = await requireIdentity(request);
     if (!(identity instanceof Response)) {
       const ctx = withClientIp(await resolveTenant(actorFromIdentity(identity)), request);
+      await assertRoleGates(request, ctx);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
     const demoActor = resolveDemoSessionActor(request);
     if (demoActor) {
       const ctx = withClientIp(await resolveTenant(demoActor), request);
+      await assertRoleGates(request, ctx);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
     if (!isHostedViewerMode()) {
       const ctx = withClientIp(await resolveTenant(localDevActor()), request);
+      await assertRoleGates(request, ctx);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
@@ -78,6 +87,33 @@ export function toErrorResponse(error: unknown, request: Request): NextResponse 
 
 function withClientIp(ctx: TenantContext, request: Request): TenantContext {
   return { ...ctx, client_ip: clientIpFromHeaders(request.headers) };
+}
+
+type MarginOverrideInspection = "present" | "absent" | "unreadable";
+
+async function inspectMarginOverride(request: Request): Promise<MarginOverrideInspection | null> {
+  if (request.method !== "PATCH" || !isQuoteLinePatchPath(requestPathname(request))) return null;
+  try {
+    // request.json() on the line route ignores Content-Type, so inspect the raw body the same way.
+    const text = await request.clone().text();
+    const body = JSON.parse(text) as unknown;
+    if (body && typeof body === "object" && "margin_override" in body && (body as { margin_override?: unknown }).margin_override) {
+      return "present";
+    }
+    return "absent";
+  } catch {
+    return "unreadable";
+  }
+}
+
+async function assertRoleGates(request: Request, ctx: TenantContext): Promise<void> {
+  if (isOwnerDashboardPath(requestPathname(request))) {
+    assertOwnerDashboardAccess(ctx);
+  }
+  const inspection = await inspectMarginOverride(request);
+  if (inspection === "present" || inspection === "unreadable") {
+    assertSupervisorMarginOverrideAccess(ctx);
+  }
 }
 
 export function json(data: unknown, status = 200): NextResponse {

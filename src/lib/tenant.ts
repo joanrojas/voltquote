@@ -1,7 +1,7 @@
-import { SANDBOX_DISTRIBUTOR_ID } from "@voltquote/schema";
-import { loadSandboxCatalog } from "./sandbox-data";
-import { SANDBOX_REP_ID, TENANT_B_ID, type AppUser } from "./types";
-import type { ViewerActor } from "./viewer-identity";
+import { ApiError } from "./errors";
+import { TENANT_B_ID, type AppUser } from "./types";
+import { publicDirectoryUser, resolveDirectoryMember } from "./user-directory";
+import { isHostedViewerMode, localDevActor, type ViewerActor } from "./viewer-identity";
 
 export interface TenantContext {
   distributor_id: string;
@@ -24,25 +24,15 @@ export function publicActor(user: AppUser): AppUser {
 }
 
 export async function resolveTenant(viewer?: ViewerActor): Promise<TenantContext> {
-  const catalog = await loadSandboxCatalog();
-  const sandboxRep = catalog.users.find((entry) => entry.id === SANDBOX_REP_ID) ?? catalog.users[0]!;
-  const actor = viewer ?? {
-    actor_id: sandboxRep.id,
-    email: sandboxRep.email,
-    full_name: sandboxRep.full_name,
-    viewer_mode: "local_dev" as const,
-    simulated: true,
-  };
-
-  const user = publicActor({
-    ...sandboxRep,
-    email: actor.email,
-    full_name: actor.full_name,
-  });
+  if (!viewer && isHostedViewerMode()) {
+    throw new ApiError(401, "UNAUTHENTICATED", "Inicia sesión para continuar");
+  }
+  const actor = viewer ?? localDevActor();
+  const member = publicDirectoryUser(resolveDirectoryMember(actor));
 
   return {
-    distributor_id: SANDBOX_DISTRIBUTOR_ID,
-    user,
+    distributor_id: member.distributor_id,
+    user: publicActor(member),
     actor_id: actor.actor_id,
     viewer_mode: actor.viewer_mode,
   };

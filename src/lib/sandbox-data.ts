@@ -24,6 +24,7 @@ import {
   TENANT_B_ID,
   type AppUser,
 } from "./types";
+import { SANDBOX_OWNER_ID, TENANT_B_REP_ID } from "./user-directory";
 import type { Distributor } from "@voltquote/schema";
 import { applyCatalogOverlay, refreshCatalogOverlay, type CatalogOverlay } from "./catalog-overlay";
 
@@ -168,6 +169,22 @@ async function loadBaseSandboxCatalog(): Promise<SandboxCatalog> {
       full_name: "Carlos Supervisor",
       role: "SUPERVISOR",
       max_discount_override_pct: 15,
+    },
+    {
+      id: SANDBOX_OWNER_ID,
+      distributor_id: SANDBOX_DISTRIBUTOR_ID,
+      email: "dueno@norte.demo",
+      full_name: "Elena Dueña",
+      role: "OWNER",
+      max_discount_override_pct: 25,
+    },
+    {
+      id: TENANT_B_REP_ID,
+      distributor_id: TENANT_B_ID,
+      email: "otro@tenant.demo",
+      full_name: "Usuario de la otra distribuidora",
+      role: "REP",
+      max_discount_override_pct: 0,
     },
   ];
 

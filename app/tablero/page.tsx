@@ -5,6 +5,7 @@ import { loadOwnerDashboard } from "@/lib/analytics";
 import { parseAnalyticsQuery } from "@/lib/analytics-schemas";
 import { ApiError } from "@/lib/errors";
 import { withDistributorStore } from "@/lib/store";
+import { assertOwnerDashboardAccess } from "@/lib/roles";
 import { resolveTenant } from "@/lib/tenant";
 import { resolveViewerActor } from "@/lib/viewer-identity";
 
@@ -26,9 +27,20 @@ export default async function TableroPage({ searchParams }: { searchParams: Prom
     const actor = await resolveViewerActor(await headers());
     const query = parseAnalyticsQuery(toSearchParams(await searchParams));
     const tenant = await resolveTenant(actor);
+    assertOwnerDashboardAccess(tenant);
     const dashboard = await withDistributorStore(tenant.distributor_id, () => loadOwnerDashboard(tenant, query));
     return <OwnerDashboardView {...dashboard} />;
   } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      return (
+        <main className="mx-auto max-w-3xl px-4 py-10" data-testid="tablero-forbidden">
+          <h2 className="text-2xl font-semibold">Tablero del dueño</h2>
+          <p className="mt-3 rounded border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950" role="alert">
+            {error.message}
+          </p>
+        </main>
+      );
+    }
     if (error instanceof ApiError && error.status === 401) {
       return (
         <main className="mx-auto max-w-3xl px-4 py-10" data-testid="tablero-signed-out">

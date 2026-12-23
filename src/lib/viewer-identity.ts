@@ -1,6 +1,7 @@
 import { getIdentity } from "@cursor/identity";
 import { resolveDemoSessionActor } from "./demo-session";
 import { ApiError } from "./errors";
+import { assertActiveMember } from "./user-directory";
 
 export type ViewerMode = "hosted" | "local_dev";
 
@@ -84,15 +85,20 @@ export function localDevActor(): ViewerActor {
 
 export async function resolveViewerActor(request: Request | Headers): Promise<ViewerActor> {
   const identity = await getIdentity(asIdentityRequest(request));
+  let actor: ViewerActor | null = null;
   if (identity.verified) {
-    return actorFromIdentity(identity as VerifiedViewer);
+    actor = actorFromIdentity(identity as VerifiedViewer);
+  } else {
+    const demoActor = resolveDemoSessionActor(request);
+    if (demoActor) {
+      actor = demoActor;
+    } else if (!isHostedViewerMode()) {
+      actor = localDevActor();
+    }
   }
-  const demoActor = resolveDemoSessionActor(request);
-  if (demoActor) {
-    return demoActor;
+  if (!actor) {
+    throw new ApiError(401, "UNAUTHENTICATED", "Inicia sesión para continuar");
   }
-  if (!isHostedViewerMode()) {
-    return localDevActor();
-  }
-  throw new ApiError(401, "UNAUTHENTICATED", "Inicia sesión para continuar");
+  assertActiveMember(actor);
+  return actor;
 }
