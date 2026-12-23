@@ -148,7 +148,8 @@ export interface ApprovalGateResult {
     | "UNASSIGNED_CUSTOMER"
     | "INCOMPLETE_QUOTE_HEADER"
     | "NO_PRICED_LINES"
-    | "DISCOUNT_CEILING";
+    | "DISCOUNT_CEILING"
+    | "UNRESOLVED_PACK_SIZE";
   blocked: boolean;
   message: string;
   line_ids: string[];

@@ -364,6 +364,7 @@ async function checkRows(
     }
   });
 
+  const packSizes = packSizeBySku(table, columns);
   const skus: CanonicalSkuRecord[] = [];
   for (const sku of parsed.skus) {
     if (rejected.has(sku.erp_sku_id)) continue;
@@ -374,7 +375,7 @@ async function checkRows(
       !`${sku.erp_sku_id}${sku.raw_description}${sku.brand_raw}`.includes("[object Object]") &&
       CanonicalPriceRecordSchema.safeParse(priceBySku.get(sku.erp_sku_id)).success;
     if (readable) {
-      const withPack = applyPackSize(sku, table, columns, live.skus.get(sku.erp_sku_id));
+      const withPack = applyPackSize(sku, packSizes, live.skus.get(sku.erp_sku_id));
       skus.push(keepKnownText(withPack, live.skus.get(sku.erp_sku_id), Boolean(columns.manufacturer_part_number)));
     }
     else reject(null, sku.erp_sku_id.slice(0, MAX_SKU_CHARS), "ROW_INVALID", explainIssue("ROW_INVALID", "", null));
@@ -424,6 +425,14 @@ function keepKnownText(
   };
 }
 
+function parsePackSize(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return null;
+  const size = D(trimmed);
+  if (!size.isInteger() || size.lte(0)) return null;
+  return size.toNumber();
+}
+
 function packSizeIssue(raw: string): { code: string; message: string } | null {
   if (!raw) return null;
   if (hasAmbiguousComma(raw)) {
@@ -432,15 +441,7 @@ function packSizeIssue(raw: string): { code: string; message: string } | null {
       message: `Piezas por caja: no sabemos si "${raw}" usa coma decimal. Escribe un entero, por ejemplo 100.`,
     };
   }
-  try {
-    const size = D(raw.replace(/[^\d.-]/g, "") || raw);
-    if (!size.isFinite() || !size.isInteger() || size.lte(0)) {
-      return {
-        code: "INVALID_PACK_SIZE",
-        message: `Piezas por caja: "${raw}" no es válido. Usa un entero mayor que cero, por ejemplo 100.`,
-      };
-    }
-  } catch {
+  if (parsePackSize(raw) == null) {
     return {
       code: "INVALID_PACK_SIZE",
       message: `Piezas por caja: "${raw}" no es válido. Usa un entero mayor que cero, por ejemplo 100.`,
@@ -449,16 +450,26 @@ function packSizeIssue(raw: string): { code: string; message: string } | null {
   return null;
 }
 
+/** Last row wins, matching the price-repeat rule. Built once per import. */
+function packSizeBySku(table: CatalogTable, columns: CatalogMapping["columns"]): Map<string, string> {
+  const sizes = new Map<string, string>();
+  if (!columns.pack_size || !columns.erp_sku_id) return sizes;
+  for (const row of table.rows) {
+    const sku = (row.cells[columns.erp_sku_id] ?? "").trim();
+    if (!sku) continue;
+    sizes.set(sku, (row.cells[columns.pack_size] ?? "").trim());
+  }
+  return sizes;
+}
+
 function applyPackSize(
   sku: CanonicalSkuRecord,
-  table: CatalogTable,
-  columns: CatalogMapping["columns"],
+  packSizes: Map<string, string>,
   previous: CanonicalSkuRecord | undefined,
 ): CanonicalSkuRecord {
-  const row = table.rows.find((entry) => (entry.cells[columns.erp_sku_id ?? ""] ?? "").trim() === sku.erp_sku_id);
-  const raw = columns.pack_size ? (row?.cells[columns.pack_size] ?? "").trim() : "";
-  if (raw) {
-    const size = D(raw.replace(/[^\d.-]/g, "") || raw).toNumber();
+  const raw = packSizes.get(sku.erp_sku_id) ?? "";
+  const size = raw ? parsePackSize(raw) : null;
+  if (size != null) {
     return {
       ...sku,
       pack_size: size,
@@ -467,7 +478,12 @@ function applyPackSize(
   }
   if (isBoxUom(sku.selling_uom)) {
     // Parser defaults used to write 10. Without a catalog size the box stays unknown.
-    return { ...sku, pack_size: previous?.pack_size ?? null, pack_conversion_factor: previous?.pack_size ?? 1 };
+    const kept = previous?.pack_size ?? null;
+    return {
+      ...sku,
+      pack_size: kept,
+      pack_conversion_factor: kept ?? 1,
+    };
   }
   return { ...sku, pack_size: previous?.pack_size ?? sku.pack_size ?? null };
 }

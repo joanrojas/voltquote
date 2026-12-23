@@ -162,12 +162,14 @@ export function convertToSellingUom(input: UomConversionInput): UomConversionRes
     return fail(qty, sellingUom, "Cantidad debe ser mayor a cero");
   }
 
-  const factor = packFactor(input.sku);
   const boxSize = storedBoxSize(input.sku);
   const involvesBox = isBoxUom(requestedUom) || isBoxUom(sellingUom);
   if (involvesBox && !boxSize) {
     return fail(qty, sellingUom, MISSING_BOX_SIZE_QUESTION);
   }
+  // A box-sold SKU converts with the catalog/seller pack size, even when the
+  // stored pack_conversion_factor is still 1 because the size was missing at import.
+  const factor = isBoxUom(sellingUom) && boxSize ? boxSize : packFactor(input.sku);
 
   // Same selling unit: quote as-is. This is the guard against the 100× blowup
   // (never treat a RLL100 list price as a per-meter price).

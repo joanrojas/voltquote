@@ -294,6 +294,34 @@ describe("guided catalog import", () => {
     expect(catalog.skuById.get("VQPACKBAD")).toBeUndefined();
   });
 
+  it("rejects compound pack-size text and keeps the last duplicate SKU pack size", async () => {
+    const tenant = await sandboxTenant();
+    const bad = [
+      "Clave,Descripcion,Unidad,PrecioLista,Moneda,PiezasPorCaja",
+      "VQPACKX,TORNILLO COMPUESTO,PZA,1.20,MXN,10x2",
+      "VQPACKY,TORNILLO FRASE,PZA,1.20,MXN,1 caja = 50",
+    ].join("\n");
+    const preview = await previewCatalogUpload(tenant, {
+      name: "empaque-malo.csv",
+      bytes: Buffer.from(bad, "utf8"),
+    });
+    expect(preview.errors.filter((issue) => issue.error_code === "INVALID_PACK_SIZE")).toHaveLength(2);
+    expect(preview.valid_rows).toBe(0);
+
+    const dup = [
+      "Clave,Descripcion,Unidad,PrecioLista,Moneda,PiezasPorCaja",
+      "VQPACKDUP,TORNILLO DUP,PZA,1.20,MXN,50",
+      "VQPACKDUP,TORNILLO DUP,PZA,1.20,MXN,100",
+    ].join("\n");
+    await commitCatalogUpload(
+      tenant,
+      { name: "empaque-dup.csv", bytes: Buffer.from(dup, "utf8") },
+      "commit-pack-dup-1",
+    );
+    const catalog = await loadSandboxCatalog();
+    expect(catalog.skuById.get("VQPACKDUP")?.pack_size).toBe(100);
+  });
+
   it("does not assume a box holds 10 pieces when the catalog omits pack size", async () => {
     const tenant = await sandboxTenant();
     const csv = [

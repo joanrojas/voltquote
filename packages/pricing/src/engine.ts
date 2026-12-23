@@ -9,7 +9,7 @@ import type {
 } from "@voltquote/schema";
 import { DEFAULT_COPPER_TTL_HOURS, IVA_RATE } from "@voltquote/schema";
 import { D, Decimal, money2, money4, pct2, toNumber } from "./decimal.js";
-import { convertToSellingUom, MISSING_BOX_SIZE_QUESTION, normalizeUom } from "./uom.js";
+import { convertToSellingUom, isBoxUom, MISSING_BOX_SIZE_QUESTION, normalizeUom } from "./uom.js";
 
 export interface PricingContext {
   fx_usd_mxn: number;
@@ -190,7 +190,13 @@ export function priceLine(input: PriceLineInput, ctx: PricingContext): PricedLin
 
   const skuForUom =
     input.pack_size_override != null
-      ? { ...input.sku, pack_size: input.pack_size_override }
+      ? {
+          ...input.sku,
+          pack_size: input.pack_size_override,
+          pack_conversion_factor: isBoxUom(input.sku.selling_uom)
+            ? input.pack_size_override
+            : input.sku.pack_conversion_factor,
+        }
       : input.sku;
   const uom = convertToSellingUom({
     requested_qty: input.requested_qty,

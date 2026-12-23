@@ -1600,11 +1600,12 @@ export async function patchQuoteLine(
 
   const requested_qty = body.requested_qty ?? body.quoted_qty ?? current.requested_qty;
   const requested_uom = body.requested_uom ?? body.quoted_uom ?? current.requested_uom;
+  let nextPackSizeOverride = current.pack_size_override ?? null;
   if (body.pack_size !== undefined) {
     if (!Number.isInteger(body.pack_size) || body.pack_size <= 0) {
       throw new ApiError(400, "VALIDATION_ERROR", "Las piezas por caja deben ser un entero mayor que cero");
     }
-    current.pack_size_override = body.pack_size;
+    nextPackSizeOverride = body.pack_size;
   }
   if (!Number.isFinite(requested_qty) || requested_qty <= 0) {
     throw new ApiError(400, "VALIDATION_ERROR", "La cantidad debe ser un número mayor a cero");
@@ -1661,26 +1662,31 @@ export async function patchQuoteLine(
       status_override: current.status_override,
       discount_is_manual: discountIsManual,
       discount_manual_sku_id: discountManualSkuId,
-      pack_size_override: skuChanged ? null : current.pack_size_override,
+      pack_size_override: skuChanged ? null : nextPackSizeOverride,
     },
   });
   updated.discount_is_manual = discountIsManual;
   updated.discount_manual_sku_id = discountManualSkuId;
 
+  const packSizeChanged =
+    (updated.pack_size_override ?? null) !== (current.pack_size_override ?? null) ||
+    updated.quoted_qty !== current.quoted_qty;
   if (
     commercialPatchChanged(current, {
       sku: updated.matched_sku_id,
       qty: updated.requested_qty,
       uom: updated.requested_uom,
       discount: updated.discount_pct,
-    })
+    }) ||
+    packSizeChanged
   ) {
     clearLineApprovals(updated);
   }
   if (
     skuChanged ||
     updated.requested_qty !== current.requested_qty ||
-    updated.requested_uom !== current.requested_uom
+    updated.requested_uom !== current.requested_uom ||
+    packSizeChanged
   ) {
     updated.review_confirmation = null;
     updated.delivery_time =

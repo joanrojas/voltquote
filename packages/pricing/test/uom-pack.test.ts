@@ -154,6 +154,65 @@ describe("box pack size from the catalog", () => {
     expect(formatBoxContents(D("1.5"), 100)).toBe("1.5 cajas (150 pzas)");
   });
 
+  it("quotes pieces of a box-sold SKU with the seller pack size, not factor 1", () => {
+    const boxSku = sku({
+      selling_uom: "CJA10",
+      base_uom: "PZA",
+      pack_conversion_factor: 1,
+      pack_size: 100,
+    });
+    const conversion = convertToSellingUom({
+      requested_qty: 50,
+      requested_uom: "PZA",
+      sku: boxSku,
+    });
+    expect(conversion.error).toBeNull();
+    expect(conversion.quoted_qty.toString()).toBe("1");
+    expect(conversion.quoted_uom).toBe("CJA10");
+    expect(conversion.quoted_base_qty.toString()).toBe("100");
+    expect(conversion.pack_display).toBe("1 caja (100 pzas)");
+
+    const priced = priceLine(
+      {
+        sku: sku({
+          selling_uom: "CAJA",
+          base_uom: "PZA",
+          pack_conversion_factor: 1,
+        }),
+        price: {
+          erp_sku_id: "TAU-8X1",
+          price_list_code: "LISTA_BASE",
+          currency: "MXN",
+          list_price: 120,
+          unit_cost: 70,
+          min_margin_pct: 12,
+          price_updated_at: "2026-12-20T08:00:00-06:00",
+        },
+        customer,
+        stock: [
+          {
+            erp_sku_id: "TAU-8X1",
+            branch_code: "CEDIS_MTY",
+            branch_name: "CEDIS Monterrey",
+            qty_on_hand: 20,
+            qty_committed: 0,
+            qty_available: 20,
+            snapshot_at: "2026-12-20T08:00:00-06:00",
+          },
+        ],
+        requested_qty: 50,
+        requested_uom: "PZA",
+        pack_size_override: 100,
+        match_type: "EXACT",
+      },
+      { fx_usd_mxn: 20.45, now: NOW },
+    );
+    expect(priced.quoted_qty).toBe(1);
+    expect(priced.quoted_uom).toBe("CJA10");
+    expect(priced.pack_display).toBe("1 caja (100 pzas)");
+    expect(priced.line_subtotal).toBe(120);
+  });
+
   it("uses a seller pack-size answer only after it is typed", () => {
     const priced = priceLine(
       {
