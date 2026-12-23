@@ -71,8 +71,47 @@ export function extractWhatsAppLines(message: string): ExtractedLine[] {
 
 export function extractWhatsAppIntake(message: string): WhatsAppIntake {
   const notes: string[] = [];
-  const lines = extractPreparedLines(message, (raw) => splitRfqProse(raw, notes), notes);
+  const lines = applyConversationEdits(
+    extractPreparedLines(message, (raw) => splitRfqProse(raw, notes), notes),
+    notes,
+  );
   return { lines, notes: [...new Set(notes.map((note) => note.trim()).filter(Boolean))] };
+}
+
+const QTY_CORRECTION =
+  /^(?:perdon[,!]?\s*)?(?:que\s+sean|mejor(?:\s+sean)?|deja(?:lo|la|los|las)?\s+en)\s+(\d+(?:\.\d+)?)\s*$/i;
+const CANCEL_LINE = /\b(?:ya\s+no|cancela(?:los|las|r|lo|la)?)\b/i;
+
+/** Later WhatsApp lines can correct a quantity or cancel an earlier item. */
+export function applyConversationEdits(lines: ExtractedLine[], notes: string[]): ExtractedLine[] {
+  const kept: ExtractedLine[] = [];
+  for (const line of lines) {
+    const folded = stripAccents(line.raw_text).toLowerCase().replace(/[.;:]+$/g, "").trim();
+    const correction = QTY_CORRECTION.exec(folded);
+    if (correction && kept.length > 0) {
+      kept[kept.length - 1] = { ...kept[kept.length - 1]!, parsed_qty: Number(correction[1]) };
+      notes.push(line.raw_text);
+      continue;
+    }
+    if (CANCEL_LINE.test(folded) && !productNoun(line.raw_text)) {
+      const size = parseMexicanElectricalQuery(line.raw_text).specs.conduit_inches
+        ?? folded.match(/\b(1-1\/2|1\/2|3\/4|1)\b/)?.[1];
+      if (size) {
+        for (let i = kept.length - 1; i >= 0; i--) {
+          const prev = kept[i]!;
+          const prevSize = parseMexicanElectricalQuery(prev.raw_text).specs.conduit_inches;
+          if (prevSize === size) {
+            notes.push(prev.raw_text);
+            kept.splice(i, 1);
+          }
+        }
+      }
+      notes.push(line.raw_text);
+      continue;
+    }
+    kept.push(line);
+  }
+  return kept.map((line, idx) => ({ ...line, line_number: idx + 1 }));
 }
 
 export function extractVoiceTranscriptLines(message: string): ExtractedLine[] {

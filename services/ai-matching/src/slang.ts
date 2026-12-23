@@ -256,8 +256,9 @@ export function parseMexicanElectricalQuery(raw: string): ParsedQuery {
     if (/\bGFCI\b/.test(text) || /\bFALLA TIERRA\b/.test(text)) specs.series = "GFCI-20";
   }
   if (/\bAPAGADOR(?:ES)?\b/.test(text)) {
-    if (/\b3\s*VIAS?\b/.test(text) || /\bTRES VIAS\b/.test(text)) specs.series = "APAG-3V";
-    else specs.series = specs.series ?? "APAG-SEN";
+    if (/\b3\s*VIAS?\b/.test(text) || /\bTRES VIAS\b/.test(text) || /\bESCALERA\b/.test(text)) {
+      specs.series = "APAG-3V";
+    } else specs.series = specs.series ?? "APAG-SEN";
   }
   if (/\bCANALETA\b/.test(text)) {
     const dim = text.match(/\b(\d{2})\s*[X×]\s*(\d{2})\b/);

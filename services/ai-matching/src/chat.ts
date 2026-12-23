@@ -20,7 +20,7 @@ const CHAT_WORDS = new Set(
   obra domicilio sucursal mostrador pago credito factura facturado transferencia efectivo iva incluido
   ok okay vale listo sale va perfecto excelente bien claro adjunto anexo lista pronto posible antes temprano hora horas hrs am pm
   echame mientras entonces luego aqui ahi alla atte atentamente cordialmente pa pal
-  mandenlo mandalo mandelo mandenlos mandalos mandenos mandame`
+  mandenlo mandalo mandelo mandenlos mandalos mandenos mandame perdon`
     .split(/\s+/)
     .filter(Boolean),
 );

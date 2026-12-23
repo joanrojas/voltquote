@@ -521,7 +521,11 @@ function attributeCompatible(parsed: ParsedQuery, sku: EnrichedSkuRecord): boole
       if (!sku.structured_specs.voltage_v || sku.structured_specs.voltage_v !== parsed.specs.voltage_v) return false;
     }
   }
-  if (parsed.specs.series && sku.structured_specs.series && parsed.category === "load_center") {
+  if (
+    parsed.specs.series &&
+    sku.structured_specs.series &&
+    (parsed.category === "load_center" || parsed.category === "wiring_device")
+  ) {
     if (sku.structured_specs.series !== parsed.specs.series) return false;
   }
   if (parsed.specs.spaces && sku.structured_specs.spaces && sku.structured_specs.spaces !== parsed.specs.spaces) {

@@ -375,6 +375,47 @@ describe("UX-GREEN: remaining counter phrases", () => {
     }
   });
 
+  it("does not GREEN a conduit whose wall type was not stated", () => {
+    const [line] = sandboxQuote("tubo conduit de 3/4 15 tramos");
+    expect(line!.qty).toBe(15);
+    expect(line!.match.parsed.specs.conduit_type).toBeUndefined();
+    expect(line!.match.extra_flags).toContain("MISSING_SPEC");
+    expect(matcherAllowsGreen(line!.match)).toBe(false);
+  });
+
+  it("applies a later quantity correction and does not keep the old count GREEN", () => {
+    const intake = extractWhatsAppIntake("10 pastillas qo 1x15\nperdon\nque sean 8");
+    expect(intake.lines).toHaveLength(1);
+    expect(intake.lines[0]!.parsed_qty).toBe(8);
+    expect(intake.notes.join(" ")).toMatch(/que sean 8/i);
+    const match = sandboxMatcher.match(intake.lines[0]!.raw_text, {
+      qty: intake.lines[0]!.parsed_qty,
+      uom: intake.lines[0]!.parsed_uom,
+    });
+    expect(match.top?.sku.raw_description).toMatch(/QO 1P 15A/);
+    expect(intake.lines[0]!.parsed_qty).not.toBe(10);
+  });
+
+  it("drops a cancelled conduit line instead of leaving it GREEN", () => {
+    const intake = extractWhatsAppIntake(
+      "4 codos pared delgada 1/2\n4 codos pared delgada 3/4\nlos de 1/2 ya no, cancelalos",
+    );
+    expect(intake.lines.map((line) => line.raw_text)).toEqual(["4 codos pared delgada 3/4"]);
+    expect(intake.notes.join(" ")).toMatch(/1\/2/);
+    const [kept] = sandboxQuote(
+      "4 codos pared delgada 1/2\n4 codos pared delgada 3/4\nlos de 1/2 ya no, cancelalos",
+    );
+    expect(kept!.match.top?.sku.raw_description).toMatch(/CODO PARED DELGADA 3\/4/);
+  });
+
+  it("reads 'apagador de escalera' as a 3-way switch, not a single-pole", () => {
+    const parsed = parseMexicanElectricalQuery("3 apagador d escalera blanco leviton");
+    expect(parsed.specs.series).toBe("APAG-3V");
+    const [line] = sandboxQuote("3 apagador d escalera blanco leviton");
+    expect(line!.match.top?.sku.raw_description).toMatch(/APAGADOR 3 VIAS/);
+    expect(line!.match.top?.sku.raw_description).not.toMatch(/SENCILLO/);
+  });
+
   it("keeps urgency and fallback notes on the product owner's example", () => {
     const intake = extractWhatsAppIntake(
       [
