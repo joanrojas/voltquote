@@ -15,7 +15,7 @@ import { AlertBanner } from "@/components/ui/feedback";
 import { TableSkeleton } from "@/components/ui/skeleton";
 import { api, newIdempotencyKey } from "@/lib/api-client";
 import { partitionExceptionReview } from "@/lib/exception-review";
-import { quoteFileName } from "@/lib/quote-revision-view";
+import { fetchQuotePdf, saveFile } from "@/lib/quote-pdf-client";
 import { lineElementId, SOURCE_KIND_LABEL, workbenchEnterAction } from "@/components/rfq/workbench-utils";
 import type { ApprovalGateResult, RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
@@ -251,23 +251,7 @@ export function QuoteWorkbench() {
     if (!data) return;
     setPdfBusy(true);
     try {
-      const response = await fetch(`/api/rfqs/${rfqId}/export/pdf`, {
-        method: "POST",
-        headers: { "Idempotency-Key": newIdempotencyKey() },
-        body: JSON.stringify({ expected_revision: data.revision }),
-      });
-      if (!response.ok) {
-        const payload = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
-        throw new Error(payload?.error?.message ?? "No se pudo exportar el PDF");
-      }
-      const blob = await response.blob();
-      if (!blob.size) throw new Error("El PDF llegó vacío. Reintenta la descarga.");
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = quoteFileName(data.quote.folio, data.revision);
-      anchor.click();
-      URL.revokeObjectURL(url);
+      saveFile((await fetchQuotePdf(data)).file);
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
       setToast({ kind: "ok", text: "PDF descargado correctamente." });
     } catch (error) {

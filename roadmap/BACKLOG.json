@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-23T09:27:12Z"
+    "updated_at": "2026-12-23T10:10:54Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -1249,8 +1249,8 @@
       "effort": "S",
       "depends_on": ["UX-CONTACTS", "UX-OUTPUT"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "done",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/64",
       "context": "After approval the seller copies the text, downloads the PDF, finds the buyer in WhatsApp, and returns to mark the quote as sent. This last step can shrink now, without the Cloud API.",
       "decision": "On a phone, use the system share sheet with the PDF and text. Elsewhere, open the official wa.me link with the saved number and text. The seller sends from their own WhatsApp, so WHATSAPP-CLOUD is not involved. VoltQuote cannot see that send, so the seller confirms it before the quote becomes SENT.",
       "acceptance": [
@@ -1268,7 +1268,9 @@
         "Merged PR with a green CI Gate"
       ],
       "rollback": "Hide the action and keep Copiar para WhatsApp and Descargar PDF.",
-      "evidence": [],
+      "evidence": [
+        "PR #64 — Playwright on a production build covers a missing and an invalid number, the chat link, the PDF download, a cancelled share, and drafts. Sharing on a real phone is not yet tested."
+      ],
       "blocked_reason": ""
     },
     {

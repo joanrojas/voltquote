@@ -75,7 +75,7 @@ describe("one primary action per quote state", () => {
     const created = await createRfq(tenant, { pasted_text: "3 pastillas QO 1P 20A", customer_id: BUYER }, "ux-won");
     const id = created.rfq.id;
     await approveQuote(tenant, id, created.quote.version, "ux-won-approve");
-    expectPrimary(await getWorkspace(tenant, id), "Marcar como enviada", "Marcar como enviada");
+    expectPrimary(await getWorkspace(tenant, id), "Enviar por WhatsApp", "Enviar por WhatsApp");
     await markQuoteSent(tenant, id, "ux-won-send");
     expectPrimary(await getWorkspace(tenant, id), "Ganada", "Ganada");
     await markQuoteWon(tenant, id, "ux-won-won");

@@ -168,6 +168,7 @@ describe("SLA by quote status", () => {
 describe("next actions", () => {
   function panel(status: RfqWorkspaceResponse["quote"]["status"], loss_reason: string | null = null) {
     const workspace = {
+      rfq: { id: "r1", customer_id: "c1" },
       quote: { status, folio: "COT-1", loss_reason },
       quote_lines: [],
       totals: { grand_total: 1160, currency: "MXN" },
@@ -199,12 +200,14 @@ describe("next actions", () => {
   it("offers send on approved quotes, then won or lost, without internal status names", () => {
     expect(panel("DRAFT")).toBe("");
     const approved = panel("APPROVED");
+    expect(approved).toContain("Enviar por WhatsApp");
     expect(approved).toContain("Marcar como enviada");
     expect(approved).not.toContain(">Perdida<");
     const sent = panel("SENT");
     expect(sent).toContain(">Ganada<");
     expect(sent).toContain(">Perdida<");
     expect(sent).not.toContain("Marcar como enviada");
+    expect(sent).not.toContain("Enviar por WhatsApp");
     const lost = panel("LOST", "SIN_STOCK");
     expect(lost).toContain("Sin existencia");
     for (const markup of [approved, sent, panel("WON"), lost]) {
