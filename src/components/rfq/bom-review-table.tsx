@@ -1,15 +1,22 @@
 "use client";
 
+import { Fragment } from "react";
 import { ActionButton } from "@/components/ui/action-button";
 import { EmptyState } from "@/components/ui/feedback";
 import { MoneyCell } from "@/components/ui/money-cell";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { needsReadingReview, requiresNomDisclaimer } from "@/lib/exception-review";
+import {
+  lineAttentionReasons,
+  lineStatusLabel,
+  needsReadingReview,
+  pendingReviewFlags,
+  requiresNomDisclaimer,
+} from "@/lib/exception-review";
 import { copperTtlLabel, formatConfidence, formatPct } from "@/lib/money";
 import type { RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
 
-type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR";
+type Lane = "EXCEPTION" | "ALL" | "RED" | "YELLOW" | "GREEN" | "POR_COTIZAR" | "DISCARDED";
 
 function trafficTone(light: WorkspaceQuoteLine["traffic_light"]) {
   if (light === "GREEN") return "green" as const;
@@ -76,6 +83,8 @@ export function BomReviewTable({
     ],
     ["POR_COTIZAR", `Por Cotizar (${lines.filter((line) => line.status_override === "POR_COTIZAR").length})`],
   ];
+  const discardedCount = lines.filter((line) => line.status_override === "DISCARDED").length;
+  if (discardedCount > 0 || lane === "DISCARDED") lanes.push(["DISCARDED", `Descartadas (${discardedCount})`]);
 
   return (
     <section className="min-w-0 flex-1 overflow-auto bg-steel-50" data-testid="bom-review">
@@ -130,10 +139,13 @@ export function BomReviewTable({
               </tr>
             ) : null}
             {visible.map((line) => {
-              const pending = line.status_override === "POR_COTIZAR";
+              const discarded = line.status_override === "DISCARDED";
+              const pending = discarded || line.status_override === "POR_COTIZAR";
+              const reasons = pending ? [] : lineAttentionReasons(line);
+              const needsReview = !pending && pendingReviewFlags(line).length > 0;
               return (
+                <Fragment key={line.id}>
                 <tr
-                  key={line.id}
                   className={`cursor-pointer border-t border-slate-200 ${
                     activeId === line.id ? "bg-amber-50" : "bg-white"
                   }`}
@@ -141,7 +153,7 @@ export function BomReviewTable({
                 >
                   <td className="px-2 py-2 align-top">
                     <div className="flex items-center gap-1">
-                      <StatusBadge tone={trafficTone(line.traffic_light)}>{line.traffic_light}</StatusBadge>
+                      <StatusBadge tone={trafficTone(line.traffic_light)}>{lineStatusLabel(line)}</StatusBadge>
                       <span className="vq-tabular">{line.line_number}</span>
                     </div>
                     <div className="mt-1 text-[10px] text-slate-500">{formatConfidence(line.match_confidence)}</div>
@@ -168,6 +180,9 @@ export function BomReviewTable({
                       </div>
                     ) : line.reading_note ? (
                       <div className="mt-1 text-[10px] text-emerald-700">Lectura confirmada</div>
+                    ) : null}
+                    {line.review_confirmation && !pending && !needsReview ? (
+                      <div className="mt-1 text-[10px] text-emerald-700">Línea revisada y confirmada</div>
                     ) : null}
                   </td>
                   <td className="px-2 py-2 align-top">
@@ -337,7 +352,7 @@ export function BomReviewTable({
                             className="vq-tabular w-12 rounded border border-slate-300 px-1 py-1"
                             type="number"
                             min={0}
-                            max={line.discount_ceiling_pct}
+                            max={data.max_discount_pct ?? undefined}
                             step="0.1"
                             defaultValue={line.discount_pct}
                             disabled={!draft}
@@ -350,7 +365,15 @@ export function BomReviewTable({
                           />
                           <span>%</span>
                         </label>
-                        <div className="text-[10px] text-slate-500">Tope {line.discount_ceiling_pct}%</div>
+                        <div className="text-[10px] text-slate-500">Contrato: {line.discount_ceiling_pct}%</div>
+                        {data.max_discount_pct != null ? (
+                          <div
+                            className="text-[10px] text-slate-500"
+                            title="Máximo que acepta el sistema. Bajo el piso de margen se pide PIN de supervisor."
+                          >
+                            Máximo permitido: {data.max_discount_pct}%
+                          </div>
+                        ) : null}
                       </>
                     )}
                   </td>
@@ -407,7 +430,7 @@ export function BomReviewTable({
                         )}
                       </div>
                     ) : null}
-                    {line.traffic_light === "RED" && line.status_override !== "POR_COTIZAR" ? (
+                    {draft && line.traffic_light === "RED" && !pending ? (
                       <button
                         className="mt-1 block underline"
                         onClick={(event) => {
@@ -418,7 +441,7 @@ export function BomReviewTable({
                         Marcar Por Cotizar
                       </button>
                     ) : null}
-                    {line.status_override === "POR_COTIZAR" ? (
+                    {draft && pending ? (
                       <button
                         className="mt-1 block underline"
                         onClick={(event) => {
@@ -429,20 +452,59 @@ export function BomReviewTable({
                         Restaurar línea
                       </button>
                     ) : null}
-                    <button
-                      className="mt-1 block text-slate-600 underline"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        onPatch({ lineId: line.id, discard_line: true });
-                      }}
-                    >
-                      Descartar línea
-                    </button>
+                    {draft && !discarded ? (
+                      <button
+                        className="mt-1 block text-slate-600 underline"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          onPatch({ lineId: line.id, discard_line: true });
+                        }}
+                      >
+                        Descartar línea
+                      </button>
+                    ) : null}
                   </td>
                   <td className="px-2 py-2 text-right align-top">
                     {pending ? <span>—</span> : <MoneyCell amount={line.line_total} currency={data.quote.currency} />}
                   </td>
                 </tr>
+                {reasons.length > 0 ? (
+                  <tr
+                    className={`cursor-pointer ${activeId === line.id ? "bg-amber-50" : "bg-white"}`}
+                    data-testid={`line-reasons-${line.line_number}`}
+                    onClick={() => onSelect(line.id)}
+                  >
+                    <td className="px-2 pb-2" colSpan={10}>
+                      <div
+                        className={`flex flex-wrap items-center gap-2 rounded px-2 py-1 ${
+                          line.traffic_light === "RED" ? "bg-rose-50 text-rose-900" : "bg-amber-50 text-amber-950"
+                        }`}
+                      >
+                        <ul className="min-w-0 flex-1 space-y-0.5">
+                          {reasons.map((item) => (
+                            <li key={item.code}>
+                              <span className="font-medium">{item.reason}</span> {item.action}
+                            </li>
+                          ))}
+                        </ul>
+                        {draft && needsReview ? (
+                          <ActionButton
+                            variant="secondary"
+                            className="px-2 py-1 text-xs"
+                            disabled={busyLine === line.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onPatch({ lineId: line.id, confirm_review: true });
+                            }}
+                          >
+                            Confirmar línea: {line.sku?.erp_code}, {line.requested_qty} {line.requested_uom}
+                          </ActionButton>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                ) : null}
+                </Fragment>
               );
             })}
           </tbody>

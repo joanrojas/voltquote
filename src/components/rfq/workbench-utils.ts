@@ -8,6 +8,10 @@ export const QUOTE_STATUS_LABEL: Record<string, string> = {
   LOST: "Perdida",
 };
 
+export function bulkGreenShortcut(userAgent: string): string {
+  return /Macintosh|Mac OS X|iPad|iPhone/.test(userAgent) ? "Cmd+Enter" : "Ctrl+Enter";
+}
+
 export function channelLabel(channel: string): string {
   switch (channel) {
     case "WEB":

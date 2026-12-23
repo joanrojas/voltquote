@@ -101,6 +101,15 @@ export interface WorkspaceQuoteLine extends Omit<QuoteLine, "candidate_alternati
   /** Why a photo/PDF line must be compared with the original. Null when the reading is clear. */
   reading_note?: string | null;
   reading_confirmed_by_user_id?: string | null;
+  /** Covers only this SKU, quantity, unit and these flags. Absent on drafts saved before it existed. */
+  review_confirmation?: {
+    user_id: string;
+    confirmed_at: string;
+    sku_code: string | null;
+    quantity: number;
+    uom: string;
+    flags: QuoteLineFlag[];
+  } | null;
   approval_snapshot?: {
     sku_code: string | null;
     quantity: number;
@@ -115,6 +124,8 @@ export interface ApprovalGateResult {
     | "UNRESOLVED_RED_LINES"
     | "UNACKNOWLEDGED_UOM"
     | "UNCONFIRMED_READING"
+    | "UNCONFIRMED_LINE_REVIEW"
+    | "CREDIT_HOLD"
     | "UNCONFIRMED_EQUIVALENT"
     | "EXPIRED_COPPER_TTL"
     | "BELOW_MARGIN_FLOOR"
@@ -125,6 +136,13 @@ export interface ApprovalGateResult {
   blocked: boolean;
   message: string;
   line_ids: string[];
+}
+
+/** Status only: VoltQuote has no credit limits or balances. */
+export interface CreditHoldView {
+  status: string;
+  label: string;
+  acknowledged: boolean;
 }
 
 export interface QuoteTotalsView {
@@ -252,6 +270,9 @@ export interface RfqWorkspaceResponse {
   project_name: string | null;
   golden_rfq_id: string | null;
   whatsapp_summary: string | null;
+  credit_hold: CreditHoldView | null;
+  /** Highest discount the server accepts for this buyer and user. */
+  max_discount_pct: number | null;
 }
 
 export interface PatchQuoteLineRequest {
@@ -267,6 +288,7 @@ export interface PatchQuoteLineRequest {
   discard_line?: boolean;
   confirm_uom?: boolean;
   confirm_reading?: boolean;
+  confirm_review?: boolean;
   confirm_equivalent_nom_disclaimer?: boolean;
   confirm_stale_copper?: boolean;
   copper_confirm_note?: string;
@@ -286,6 +308,13 @@ export interface StoredRfq {
   project_name: string | null;
   golden_rfq_id: string | null;
   source_preview: SourcePreview;
+  credit_hold_ack?: {
+    customer_id: string | null;
+    credit_status: string;
+    user_id: string;
+    actor_id: string;
+    acknowledged_at: string;
+  } | null;
   /** When the rep marked the quote as sent. Missing on quotes sent before this field existed. */
   sent_at?: string;
 }
