@@ -372,20 +372,19 @@ export function expandQueryForRetrieval(raw: string, parsed: ParsedQuery): strin
 }
 
 function extractBrand(text: string): string | null {
+  let best: { brand: string; index: number } | null = null;
   for (const row of BRAND_ALIASES) {
-    if (row.aliases.some((a) => new RegExp(`\\b${a}\\b`).test(text))) return row.brand;
+    for (const alias of row.aliases) {
+      const hit = new RegExp(`\\b${alias}\\b`).exec(text);
+      if (!hit) continue;
+      if (!best || hit.index < best.index) best = { brand: row.brand, index: hit.index };
+    }
   }
-  return null;
+  return best?.brand ?? null;
 }
 
 function extractCategory(text: string): SkuCategory | null {
-  if (/\bCENTROS?(?: DE)? CARGA\b|\bQOD[\s\-]?\d/.test(text) || /\bQOD\b/.test(text) || /\bTABLERO\b/.test(text)) {
-    return "load_center";
-  }
   if (/\b(PASTILLA|PASTILLAS|PASTILLITAS|PASTIYA|PASTIAS|INT TERM|INTERRUPTOR(?:ES)? TERMOMAG(?:NETICO)?S?|BREAKER|CAJA MOLDEADA|POWERPACT|TMAX|3VA)\b/.test(text)) {
-    return "breaker";
-  }
-  if (/\b(QO|QP|QOB|BR|SH200|THQL|THQP|THQB|HOMELINE)\b/.test(text) && !/\bQOD\b/.test(text)) {
     return "breaker";
   }
   if (UNKNOWN_BREAKER_BRAND_RE.test(text) && /\b(?:[123]\s*P(?:OLOS?)?|\d{1,3}\s*A|PASTILLA|BREAKER|INT(?:ERRUPTOR)?)\b/.test(text)) {
@@ -395,6 +394,12 @@ function extractCategory(text: string): SkuCategory | null {
     return "breaker";
   }
   if (/\bINTERRUPTOR PRINCIPAL\b/.test(text)) return "breaker";
+  if (/\bCENTROS?(?: DE)? CARGA\b|\bQOD[\s\-]?\d/.test(text) || /\bQOD\b/.test(text) || /\bTABLERO\b/.test(text)) {
+    return "load_center";
+  }
+  if (/\b(QO|QP|QOB|BR|SH200|THQL|THQP|THQB|HOMELINE)\b/.test(text) && !/\bQOD\b/.test(text)) {
+    return "breaker";
+  }
   if (/\bCONTACTOR(?:ES)?\b/.test(text) || /\bLC1D\d/.test(text) || /\b3RT\d/.test(text) || /\bDILM\d/.test(text)) {
     return "contactor";
   }

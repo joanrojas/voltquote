@@ -48,21 +48,33 @@ export function isQuoteNote(text: string): boolean {
   const folded = stripAccents(text).toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
   if (!folded) return true;
   if (isFallbackOnlyCondition(folded)) return true;
-  if (productNoun(text) || /\d/.test(folded)) return false;
+  // Unknown product words stay lines: "apartarrayos para mañana".
+  if (productNoun(text) || hasUnknownProductWord(folded) || /\d/.test(folded)) return false;
   if (/\b(?:me urge|urgente|pa manana|para manana|urge)\b/.test(folded)) return true;
   if (/\b(?:whatsapp|mandenlo|mandalo|mandelo|manden)\b/.test(folded)) return true;
   if (/\bobra de\b/.test(folded)) return true;
   if (/\b(?:me pasas precio|pasame precio|pasas precio|pasame el precio)\b/.test(folded)) return true;
-  // Unknown product words stay lines: "apartarrayos para mañana".
-  const leftover = folded.split(" ").filter((word) => word && !CHAT_WORDS.has(word) && !PHONE_WORDS.has(word));
-  if (leftover.length > 0 && leftover.some((word) => word.length >= 5 && !/^(?:mandenlo|mandalo|whatsapp)$/.test(word))) {
-    return false;
-  }
   return /\b(?:urge|urgente|whatsapp|obra|gracias|porfa|precio)\b/.test(folded);
 }
 
+function leftoverWords(folded: string): string[] {
+  return folded.split(" ").filter((word) => word && !CHAT_WORDS.has(word) && !PHONE_WORDS.has(word));
+}
+
+function hasUnknownProductWord(folded: string): boolean {
+  const leftover = leftoverWords(folded);
+  if (leftover.length === 0) return false;
+  // "porfa para la obra de Apodaca": the only unknown word is the job-site name.
+  if (/\bobra de\b/.test(folded) && leftover.length === 1) return false;
+  return leftover.some((word) => word.length >= 5 && !/^(?:mandenlo|mandalo|whatsapp)$/.test(word));
+}
+
 function isFallbackOnlyCondition(folded: string): boolean {
-  if (!/\bsi no hay\b/.test(folded)) return false;
+  const idx = folded.search(/\bsi no hay\b/);
+  if (idx < 0) return false;
+  const before = folded.slice(0, idx).trim();
+  // A product or count before "si no hay" stays a BOM line.
+  if (before && (productNoun(before) || hasUnknownProductWord(before) || /\d/.test(before))) return false;
   // "si no hay QO 20A ponle 3 pastillas Siemens QP" still orders a product.
   if (/\b\d+(?:[.,]\d+)?\s*(?:pzas?|piezas?|rollos?|metros?|m|tramos?|pastillas?|cajas?)\b/.test(folded)) {
     return false;

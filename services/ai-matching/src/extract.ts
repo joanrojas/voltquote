@@ -79,7 +79,7 @@ export function extractWhatsAppIntake(message: string): WhatsAppIntake {
 }
 
 const QTY_CORRECTION =
-  /^(?:perdon[,!]?\s*)?(?:que\s+sean|mejor(?:\s+sean)?|deja(?:lo|la|los|las)?\s+en)\s+(\d+(?:\.\d+)?)\s*$/i;
+  /^(?:(?:no|perdon)[,!]?\s*)*(?:mejor\s+)?(?:que\s+sean|sean|mejor|deja(?:lo|la|los|las)?\s+en)\s+(\d+(?:\.\d+)?)\s*$/i;
 const CANCEL_LINE = /\b(?:ya\s+no|cancela(?:los|las|r|lo|la)?)\b/i;
 
 /** Later WhatsApp lines can correct a quantity or cancel an earlier item. */
@@ -89,7 +89,8 @@ export function applyConversationEdits(lines: ExtractedLine[], notes: string[]):
     const folded = stripAccents(line.raw_text).toLowerCase().replace(/[.;:]+$/g, "").trim();
     const correction = QTY_CORRECTION.exec(folded);
     if (correction && kept.length > 0) {
-      kept[kept.length - 1] = { ...kept[kept.length - 1]!, parsed_qty: Number(correction[1]) };
+      const qty = Number(correction[1]);
+      if (qty > 0) kept[kept.length - 1] = { ...kept[kept.length - 1]!, parsed_qty: qty };
       notes.push(line.raw_text);
       continue;
     }

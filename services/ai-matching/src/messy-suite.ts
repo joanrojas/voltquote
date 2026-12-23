@@ -97,7 +97,7 @@ export const MESSY_PHRASES: MessyPhrase[] = [
       { qty: null, lights: NOT_GREEN, sku: /COPLE PARED DELGADA 3\/4/ },
     ],
   },
-  { message: "2 pinzas d electricista klein", lines: [{ qty: 2, ...NO_MATCH }] },
+  { message: "2 pinzas d electricista klein", lines: [{ qty: 2, lights: NOT_GREEN, sku: /PINZA ELECTRICISTA .*KLEIN/ }] },
   { message: "tubo conduit de 3/4 15 tramos", lines: [{ qty: 15, uom: "TRM3M", lights: NOT_GREEN, sku: /TUBO CONDUIT PARED (?:DELGADA|GRUESA) 3\/4/ }] },
   { message: "10 pastillas qo 1x15\nperdon\nque sean 8", lines: [{ qty: 8, lights: ["GREEN"], sku: /QO 1P 15A/ }] },
   { message: "4 codos pared delgada 1/2\n4 codos pared delgada 3/4\nlos de 1/2 ya no, cancelalos", lines: [{ qty: 4, lights: ["GREEN"], sku: /CODO PARED DELGADA 3\/4/ }] },

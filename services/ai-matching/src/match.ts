@@ -353,8 +353,8 @@ function shouldLeaveUnmatched(parsed: ParsedQuery): boolean {
   if (
     parsed.category === "conduit" &&
     parsed.specs.conduit_inches &&
-    parsed.specs.conduit_inches !== undefined &&
-    /\bMEDIA\b/.test(normalizeText(parsed.raw))
+    /\b(?:DE\s+MEDIA|MEDIA\s+PULGADA)\b/.test(normalizeText(parsed.raw)) &&
+    !/\bPULGADA\s+Y\s+MEDIA\b/.test(normalizeText(parsed.raw))
   ) {
     return parsed.specs.conduit_inches !== "1/2";
   }
