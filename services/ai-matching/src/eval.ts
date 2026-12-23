@@ -13,6 +13,15 @@ import type {
 import { DEFAULT_FX_USD_MXN } from "@voltquote/schema";
 import { priceLine, priceQuote } from "@voltquote/pricing";
 import { generateSandbox, type CatalogSku, type Wa04GoldenRfq } from "@voltquote/sandbox";
+import {
+  assertCounterGates,
+  formatCounterScorecard,
+  scoreCounterMessages,
+  type CounterScorecard,
+  type ReadLine,
+} from "./counter-eval.js";
+import { HELD_COUNTER_MESSAGES } from "./counter-messages-held.js";
+import { COUNTER_MESSAGES } from "./counter-messages.js";
 import { enrichCatalog } from "./enrich.js";
 import {
   extractCsvBomFile,
@@ -92,6 +101,8 @@ export interface EvalScorecard {
   price_text_leaks: number;
   /** Messy counter phrases whose lines, quantities or lights were not trustworthy. */
   messy?: { phrases: number; failures: string[] };
+  /** Whole messages as buyers write them. Gated against the recorded baseline, not against 100%. */
+  counter?: CounterScorecard;
   channel?: EvalChannelName;
   channels?: Partial<Record<Exclude<EvalChannelName, "combined">, EvalScorecard>>;
 }
@@ -140,7 +151,10 @@ export async function runEval(dataDir: string, options: RunEvalOptions = {}): Pr
     handwritten_photo: photo,
   };
 
-  combined.messy = scoreMessyPhrases(ctx);
+  const read = messageReader(ctx);
+  combined.messy = scoreMessyPhrases(read);
+  const { problems: _heldBack, ...held } = scoreCounterMessages(HELD_COUNTER_MESSAGES, read, alignExtractedLines);
+  combined.counter = { tuned: scoreCounterMessages(COUNTER_MESSAGES, read, alignExtractedLines), held };
 
   if (options.dumpMisses) {
     console.log(formatMissDump(combined.misses));
@@ -173,21 +187,15 @@ function expectedLight(rfq: GoldenRfq, gold: GoldenRfq["lines"][number]): Traffi
   return ASSUMED_QTY_GOLDENS.has(`${rfq.id}:${gold.line_number}`) ? "YELLOW" : gold.expected_traffic_light;
 }
 
-function scoreMessyPhrases(ctx: EvalContext): { phrases: number; failures: string[] } {
+/** Reads a message the way the quote screen does: extract, match, then price for the light. */
+function messageReader(ctx: EvalContext): (message: string) => ReadLine[] {
   const matcher = new HybridSkuMatcher(enrichCatalog(ctx.skus), ctx.equivalents, ctx.stock);
   const skuById = new Map(ctx.skus.map((s) => [s.erp_sku_id, s]));
   const priceBySku = new Map(ctx.prices.map((p) => [p.erp_sku_id, p]));
   const stockBySku = group(ctx.stock);
   const customer = ctx.customers[0]!;
-  const failures: string[] = [];
-  for (const phrase of MESSY_PHRASES) {
-    const lines = extractWhatsAppLines(phrase.message);
-    if (lines.length !== phrase.lines.length) {
-      failures.push(`"${phrase.message}": ${lines.length} lines, expected ${phrase.lines.length}`);
-      continue;
-    }
-    lines.forEach((line, idx) => {
-      const want: MessyExpectedLine = phrase.lines[idx]!;
+  return (message) =>
+    extractWhatsAppLines(message).map((line) => {
       const match = matcher.match(line.raw_text, {
         uom: line.parsed_uom,
         qty: line.parsed_qty,
@@ -204,10 +212,30 @@ function scoreMessyPhrases(ctx: EvalContext): { phrases: number; failures: strin
         stockBySku,
         customer,
       });
-      const description = match.top?.sku.raw_description ?? null;
+      return {
+        raw_text: line.raw_text,
+        qty: line.parsed_qty,
+        uom: line.parsed_uom,
+        description: match.top?.sku.raw_description ?? null,
+        light,
+      };
+    });
+}
+
+function scoreMessyPhrases(read: (message: string) => ReadLine[]): { phrases: number; failures: string[] } {
+  const failures: string[] = [];
+  for (const phrase of MESSY_PHRASES) {
+    const lines = read(phrase.message);
+    if (lines.length !== phrase.lines.length) {
+      failures.push(`"${phrase.message}": ${lines.length} lines, expected ${phrase.lines.length}`);
+      continue;
+    }
+    lines.forEach((line, idx) => {
+      const want: MessyExpectedLine = phrase.lines[idx]!;
+      const { description, light } = line;
       const problems = [
-        line.parsed_qty !== want.qty ? `qty ${line.parsed_qty} != ${want.qty}` : null,
-        want.uom && line.parsed_uom !== want.uom ? `uom ${line.parsed_uom} != ${want.uom}` : null,
+        line.qty !== want.qty ? `qty ${line.qty} != ${want.qty}` : null,
+        want.uom && line.uom !== want.uom ? `uom ${line.uom} != ${want.uom}` : null,
         !want.lights.includes(light) ? `light ${light} not in ${want.lights.join("/")}` : null,
         want.sku && !(description && want.sku.test(description)) ? `sku ${description} !~ ${want.sku}` : null,
         want.sku === null && description ? `matched ${description}` : null,
@@ -648,6 +676,8 @@ export function assertEvalGates(card: EvalScorecard): string[] {
     }
     if (!card.messy) failures.push("missing messy phrase scorecard");
     else failures.push(...card.messy.failures.map((failure) => `messy phrase ${failure}`));
+    if (!card.counter) failures.push("missing counter language scorecard");
+    else failures.push(...assertCounterGates(card.counter));
     const wa04Rfqs =
       (card.channels.voice_transcript?.rfq_count ?? 0) + (card.channels.handwritten_photo?.rfq_count ?? 0);
     const wa04Lines =
@@ -743,6 +773,7 @@ export function formatScorecard(card: EvalScorecard): string {
     }
   }
   if (card.messy) blocks.push("", `Messy phrases:            ${card.messy.phrases} (${card.messy.failures.length} failures)`);
+  if (card.counter) blocks.push("", formatCounterScorecard(card.counter));
   return blocks.join("\n");
 }
 
@@ -803,12 +834,12 @@ async function extractGolden(dataDir: string, rfq: GoldenRfq): Promise<Extracted
   return extractWhatsAppLines(message);
 }
 
-export function alignExtractedLines(
-  goldLines: GoldenRfq["lines"],
-  extracted: ExtractedLine[],
-): Map<number, ExtractedLine> {
+export function alignExtractedLines<Line extends { raw_text: string }>(
+  goldLines: Array<Pick<GoldenRfq["lines"][number], "line_number" | "raw_text">>,
+  extracted: Line[],
+): Map<number, Line> {
   const used = new Set<number>();
-  const aligned = new Map<number, ExtractedLine>();
+  const aligned = new Map<number, Line>();
   const scorePair = (gold: string, got: string): number => {
     const forms = [
       [normalizeText(gold), normalizeText(got)],

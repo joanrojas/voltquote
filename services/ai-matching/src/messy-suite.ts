@@ -21,10 +21,10 @@ const NO_MATCH = { lights: ["RED"] as TrafficLight[], sku: null };
 export const MESSY_PHRASES: MessyPhrase[] = [
   // Products outside the known categories never match on a shared number.
   { message: "1 transformador 45 kva 220/127", lines: [{ qty: 1, ...NO_MATCH }] },
-  { message: "cinta super 33", lines: [{ qty: null, ...NO_MATCH }] },
+  { message: "cinta super 33", lines: [{ qty: null, lights: ["YELLOW"], sku: /SUPER 33/ }] },
   { message: "multimetro fluke 117", lines: [{ qty: null, ...NO_MATCH }] },
   { message: "foco led 9w 10 pza", lines: [{ qty: 10, uom: "PZA", ...NO_MATCH }] },
-  { message: "3 chalupas", lines: [{ qty: 3, ...NO_MATCH }] },
+  { message: "3 chalupas", lines: [{ qty: 3, lights: NOT_GREEN }] },
   { message: "5 clavijas leviton", lines: [{ qty: 5, ...NO_MATCH }] },
   { message: "10 abrazaderas para tubo conduit 3/4", lines: [{ qty: 10, ...NO_MATCH }] },
   { message: "5 zapatas para cable 2/0 condumex", lines: [{ qty: 5, ...NO_MATCH }] },
@@ -68,7 +68,7 @@ export const MESSY_PHRASES: MessyPhrase[] = [
     message: "Hola buen dia\nTel 81 1234 5678\nnecesito para mañana\nAv. Constitución 1200 Col. Centro\n3 pastillas QO 1p 20a",
     lines: [{ qty: 3, lights: ["GREEN"], sku: /QO 1P 20A/ }],
   },
-  { message: "hola necesito cinta aislante", lines: [{ qty: null, ...NO_MATCH }] },
+  { message: "hola necesito cinta aislante", lines: [{ qty: null, lights: NOT_GREEN }] },
   { message: "pedido: 3 transformadores 45 kva", lines: [{ qty: 3, ...NO_MATCH }] },
   {
     message: "50m poliducto naranja 3/4, 10 codos pared delgada 3/4",

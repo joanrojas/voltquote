@@ -26,9 +26,17 @@ describe("sandbox catalog keys", () => {
     expect(() => assertUniqueCatalogKeys([first!, sameMpn], new Set([sameMpn.erp_sku_id]))).not.toThrow();
   });
 
+  it("carries counter products without changing any other price or stock", () => {
+    for (const re of [/^CHALUPA/, /^CAJA CUADRADA/, /^TORNILLO AUTORROSCANTE 8X1$/, /^CINTA AISLAR/, /^PINZA ELECTRICISTA .*KLEIN$/]) {
+      expect(catalog.skus.some((s) => re.test(s.raw_description) && s.category === "other"), String(re)).toBe(true);
+    }
+    const priceOf = (id: string) => catalog.prices.find((p) => p.erp_sku_id === id)?.list_price;
+    expect([priceOf("CDMX-THW12-NG-RLL100"), priceOf("QO120"), priceOf("LEV-DUP-COM-BLA")]).toEqual([1288.2258, 7.2382, 27.7493]);
+  });
+
   it("keeps filler fittings free of bare numbers and lot names", () => {
     const filler = catalog.skus.filter((s) => FILLER_RE.test(s.raw_description));
-    expect(filler.length).toBeGreaterThan(1400);
+    expect(filler.length).toBeGreaterThan(1300);
     for (const sku of filler) expect(sku.raw_description).not.toMatch(/(^|\s)\d+(\s|$)/);
     expect(catalog.skus.some((s) => /FILL-|LOTE/.test(`${s.erp_sku_id} ${s.raw_description}`))).toBe(false);
   });

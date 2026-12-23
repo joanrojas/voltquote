@@ -7,3 +7,7 @@ export * from "./match.js";
 export * from "./extract.js";
 export * from "./eval.js";
 export * from "./messy-suite.js";
+export * from "./counter-eval.js";
+export { counterText, type CounterLine, type CounterMessage, type CounterQuestion } from "./counter-suite.js";
+export { COUNTER_MESSAGES } from "./counter-messages.js";
+export { HELD_COUNTER_MESSAGES } from "./counter-messages-held.js";
