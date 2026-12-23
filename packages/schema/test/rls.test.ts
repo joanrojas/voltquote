@@ -710,7 +710,9 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
       SELECT to_regclass('public.workspace_quote') IS NOT NULL
          AND to_regclass('public.workspace_quote_line') IS NOT NULL
          AND to_regclass('public.workspace_customer') IS NOT NULL
-         AND to_regclass('public.workspace_audit_event') IS NOT NULL;
+         AND to_regclass('public.workspace_audit_event') IS NOT NULL
+         AND to_regclass('public.workspace_state') IS NOT NULL
+         AND to_regclass('public.workspace_lost_sale') IS NOT NULL;
       ROLLBACK;
     `);
 
@@ -725,11 +727,13 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
           'workspace_customer',
           'workspace_quote',
           'workspace_quote_line',
-          'workspace_audit_event'
+          'workspace_audit_event',
+          'workspace_state',
+          'workspace_lost_sale'
         )
         ORDER BY relname;
       `),
-    ).toBe("t\nt\nt\nt");
+    ).toBe("t\nt\nt\nt\nt\nt");
     expect(
       query(`
         SELECT count(*)
@@ -739,7 +743,9 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
             'workspace_customer',
             'workspace_quote',
             'workspace_quote_line',
-            'workspace_audit_event'
+            'workspace_audit_event',
+            'workspace_state',
+            'workspace_lost_sale'
           )
           AND constraint_name IN (
             SELECT constraint_name
@@ -799,6 +805,18 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
            distributor_id, id, entity_type, entity_id, action, payload, created_at, event
          ) VALUES (
            '${tenant}', '${audit}', 'quote', '${quote}', 'CREATE', '{}'::jsonb, NOW(), '{}'::jsonb
+         );
+         INSERT INTO workspace_state (
+           distributor_id, folio_seq, seeded, customers_seeded, revision, golden_index, idempotency, payload
+         ) VALUES (
+           '${tenant}', 2, TRUE, TRUE, 3, '[]'::jsonb, '[]'::jsonb, '{}'::jsonb
+         );
+         INSERT INTO workspace_lost_sale (
+           distributor_id, id, rfq_id, quote_id, sku_code, reason, lost_amount_centavos,
+           actor_id, recorded_at, scope, buyer_key, buyer_name, payload
+         ) VALUES (
+           '${tenant}', '${audit}', '${rfq}', '${quote}', 'QO120', 'PRECIO', 1000,
+           'viewer', NOW(), 'QUOTE', 'CLI', 'Cliente', '{}'::jsonb
          );`,
       );
     };
@@ -811,7 +829,10 @@ describe.skipIf(!canRunRlsTests())("Postgres RLS tenant isolation", () => {
     expect(asAppLocal(tenantA, "SELECT count(*) FROM workspace_quote_line;")).toBe("1");
     expect(asAppLocal(tenantA, "SELECT commercial_name FROM workspace_customer;")).toBe("Cliente COT-A");
     expect(asAppLocal(tenantB, "SELECT count(*) FROM workspace_audit_event;")).toBe("1");
+    expect(asAppLocal(tenantA, "SELECT folio_seq FROM workspace_state;")).toBe("2");
+    expect(asAppLocal(tenantB, "SELECT count(*) FROM workspace_lost_sale;")).toBe("1");
     expect(asAppLocal(null, "SELECT count(*) FROM workspace_quote;")).toBe("0");
+    expect(asAppLocal(null, "SELECT count(*) FROM workspace_state;")).toBe("0");
 
     expect(() =>
       asAppLocal(

@@ -1,8 +1,9 @@
--- Quote, line, customer, and audit rows copied from workspace_snapshot.
--- The app keeps reading and writing workspace_snapshot in this change.
--- No FK to distributor: workspace_snapshot also omits it because db:migrate +
--- seed never insert SANDBOX_DISTRIBUTOR_ID into Postgres. RLS isolates tenants.
--- One current quote version per RFQ. Archived revisions stay on that quote row.
+-- Quote, line, customer, audit, and workspace-level rows copied from
+-- workspace_snapshot. The app keeps reading and writing workspace_snapshot
+-- in this change. No FK to distributor: workspace_snapshot also omits it
+-- because db:migrate + seed never insert SANDBOX_DISTRIBUTOR_ID into Postgres.
+-- RLS isolates tenants. One current quote version per RFQ. Archived revisions
+-- stay on that quote row.
 
 CREATE TABLE workspace_customer (
   distributor_id UUID NOT NULL,
@@ -123,12 +124,51 @@ CREATE TABLE workspace_audit_event (
   PRIMARY KEY (distributor_id, id)
 );
 
+-- Workspace-level snapshot fields that are not quotes, lines, customers, or audit.
+-- goldenIndex, idempotency, folioSeq, seeded, customersSeeded, and the
+-- workspace revision live on one row per tenant. lostSaleEvents are the
+-- owner's count of products not sold.
+CREATE TABLE workspace_state (
+  distributor_id UUID PRIMARY KEY,
+  folio_seq INT NOT NULL,
+  seeded BOOLEAN NOT NULL,
+  customers_seeded BOOLEAN NOT NULL,
+  revision BIGINT NOT NULL CHECK (revision >= 0),
+  golden_index JSONB NOT NULL DEFAULT '[]'::jsonb,
+  idempotency JSONB NOT NULL DEFAULT '[]'::jsonb,
+  payload JSONB NOT NULL
+);
+
+CREATE TABLE workspace_lost_sale (
+  distributor_id UUID NOT NULL,
+  id UUID NOT NULL,
+  rfq_id UUID NOT NULL,
+  quote_id UUID NOT NULL,
+  line_id UUID,
+  sku_code TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  competitor_price_centavos BIGINT,
+  note TEXT,
+  lost_amount_centavos BIGINT NOT NULL,
+  actor_id TEXT NOT NULL,
+  recorded_at TIMESTAMPTZ NOT NULL,
+  scope TEXT NOT NULL,
+  brand TEXT,
+  family TEXT,
+  buyer_key TEXT NOT NULL,
+  buyer_name TEXT NOT NULL,
+  payload JSONB NOT NULL,
+  PRIMARY KEY (distributor_id, id)
+);
+
 CREATE INDEX workspace_quote_tenant_status_idx
   ON workspace_quote (distributor_id, quote_status, received_at DESC);
 CREATE INDEX workspace_quote_line_quote_idx
   ON workspace_quote_line (distributor_id, quote_id, line_number);
 CREATE INDEX workspace_audit_event_tenant_created_idx
   ON workspace_audit_event (distributor_id, created_at DESC);
+CREATE INDEX workspace_lost_sale_tenant_recorded_idx
+  ON workspace_lost_sale (distributor_id, recorded_at DESC);
 
 ALTER TABLE workspace_customer ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workspace_customer FORCE ROW LEVEL SECURITY;
@@ -138,6 +178,10 @@ ALTER TABLE workspace_quote_line ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workspace_quote_line FORCE ROW LEVEL SECURITY;
 ALTER TABLE workspace_audit_event ENABLE ROW LEVEL SECURITY;
 ALTER TABLE workspace_audit_event FORCE ROW LEVEL SECURITY;
+ALTER TABLE workspace_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_state FORCE ROW LEVEL SECURITY;
+ALTER TABLE workspace_lost_sale ENABLE ROW LEVEL SECURITY;
+ALTER TABLE workspace_lost_sale FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY workspace_customer_tenant ON workspace_customer
   USING (distributor_id = app_current_distributor_id())
@@ -159,8 +203,18 @@ CREATE POLICY workspace_audit_event_insert ON workspace_audit_event
   FOR INSERT
   WITH CHECK (distributor_id = app_current_distributor_id());
 
+CREATE POLICY workspace_state_tenant ON workspace_state
+  USING (distributor_id = app_current_distributor_id())
+  WITH CHECK (distributor_id = app_current_distributor_id());
+
+CREATE POLICY workspace_lost_sale_tenant ON workspace_lost_sale
+  USING (distributor_id = app_current_distributor_id())
+  WITH CHECK (distributor_id = app_current_distributor_id());
+
 GRANT SELECT, INSERT, UPDATE, DELETE ON workspace_customer TO voltquote_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workspace_quote TO voltquote_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON workspace_quote_line TO voltquote_app;
 GRANT SELECT, INSERT ON workspace_audit_event TO voltquote_app;
 REVOKE UPDATE, DELETE ON workspace_audit_event FROM voltquote_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON workspace_state TO voltquote_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON workspace_lost_sale TO voltquote_app;

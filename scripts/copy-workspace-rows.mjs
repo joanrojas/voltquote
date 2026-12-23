@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Copy quotes, lines, customers, and audit events from workspace_snapshot
- * into the RLS row tables, then compare. The app keeps using workspace_snapshot.
+ * Copy workspace_snapshot into the RLS row tables, then compare.
+ * The app keeps using workspace_snapshot. Each tenant is copied under
+ * voltquote_app with app.distributor_id set.
  *
  * Usage:
  *   node scripts/copy-workspace-rows.mjs
@@ -10,17 +11,25 @@
  *
  * Requires DATABASE_URL. Does not write workspace_snapshot.
  */
-import { pathToFileURL } from "node:url";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import pg from "pg";
 
 const { Client } = pg;
+const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const ROW_TABLES = [
   "workspace_customer",
   "workspace_quote",
   "workspace_quote_line",
   "workspace_audit_event",
+  "workspace_state",
+  "workspace_lost_sale",
 ];
+
+const SUPABASE_HOST = /(^|\.)supabase\.(co|com)\.?$/i;
+const URL_SSL_PARAMS = ["sslmode", "ssl", "sslrootcert", "uselibpqcompat"];
 
 export function parseArgs(argv) {
   const args = { distributorId: null, compareOnly: false, help: false };
@@ -28,8 +37,13 @@ export function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--help" || arg === "-h") args.help = true;
     else if (arg === "--compare-only") args.compareOnly = true;
-    else if (arg === "--distributor-id") args.distributorId = argv[++i] ?? null;
-    else throw new Error(`unknown argument: ${arg}`);
+    else if (arg === "--distributor-id") {
+      const value = argv[++i];
+      if (!value || value.startsWith("-")) {
+        throw new Error("--distributor-id requires a distributor UUID");
+      }
+      args.distributorId = value;
+    } else throw new Error(`unknown argument: ${arg}`);
   }
   return args;
 }
@@ -43,7 +57,7 @@ function snapshotEntries(payload, key) {
   if (!Array.isArray(raw)) return [];
   return raw.map((entry) => {
     if (Array.isArray(entry) && entry.length >= 2) return [String(entry[0]), entry[1]];
-    return [String(entry?.id ?? ""), entry];
+    return [String(entry?.id ?? entry?.key ?? ""), entry];
   });
 }
 
@@ -73,17 +87,76 @@ function moneyKey(value) {
   return storedText(value) ?? "";
 }
 
+function urlParams(url) {
+  const start = url.indexOf("?");
+  return new URLSearchParams(start < 0 ? "" : url.slice(start + 1));
+}
+
+function loadSupabaseCa() {
+  const source = readFileSync(join(repoRoot, "src/lib/supabase-ca.ts"), "utf8");
+  const match = source.match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/);
+  if (!match) throw new Error("Supabase CA certificate is missing");
+  return `${match[0]}\n`;
+}
+
+function explicitCa(params) {
+  const inline = process.env.DATABASE_CA_CERT?.trim();
+  if (inline) return inline.replace(/\\n/g, "\n");
+  const path = process.env.PGSSLROOTCERT?.trim() || params.get("sslrootcert");
+  if (!path) return undefined;
+  return readFileSync(path, "utf8");
+}
+
+/** Same TLS rules as src/lib/store.ts poolConfigForUrl. */
+export function clientConfigForUrl(url) {
+  const params = urlParams(url);
+  let host = params.get("host") ?? "";
+  if (!host) {
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      host = "";
+    }
+  }
+  const sslmode = (params.get("sslmode") ?? process.env.PGSSLMODE ?? "").toLowerCase();
+  const supabase = SUPABASE_HOST.test(host);
+  if (sslmode === "disable" && !supabase) return { connectionString: url };
+  const hosted =
+    supabase ||
+    /neon\.tech|amazonaws\.com/i.test(host) ||
+    ["require", "verify-ca", "verify-full", "prefer"].includes(sslmode);
+  if (!hosted) return { connectionString: url };
+  const ca = explicitCa(params) ?? (supabase ? loadSupabaseCa() : undefined);
+  const ssl = ca ? { rejectUnauthorized: true, ca } : { rejectUnauthorized: true };
+  for (const name of URL_SSL_PARAMS) params.delete(name);
+  const base = url.split("?")[0];
+  const query = params.toString();
+  return { connectionString: query ? `${base}?${query}` : base, ssl };
+}
+
 export function expectedFromSnapshot(distributorId, payload) {
   const customers = snapshotEntries(payload, "customers").map(([, customer]) => customer);
   const quotes = snapshotEntries(payload, "rfqs").map(([, stored]) => stored);
   const audit = asArray(payload?.audit);
+  const lostSales = asArray(payload?.lostSaleEvents);
+  const goldenIndex = snapshotEntries(payload, "goldenIndex");
+  const idempotency = snapshotEntries(payload, "idempotency");
   const lines = [];
   for (const stored of quotes) {
     for (const line of asArray(stored?.quote_lines)) {
       lines.push({ stored, line });
     }
   }
-  return { distributorId, customers, quotes, lines, audit };
+  const workspace = {
+    folioSeq: payload?.folioSeq ?? 1,
+    seeded: Boolean(payload?.seeded),
+    customersSeeded: Boolean(payload?.customersSeeded),
+    revision: payload?.revision ?? 0,
+    goldenIndex,
+    idempotency,
+    lostSaleEvents: lostSales,
+  };
+  return { distributorId, customers, quotes, lines, audit, lostSales, goldenIndex, idempotency, workspace };
 }
 
 export function formatComparisonReport(report) {
@@ -91,7 +164,10 @@ export function formatComparisonReport(report) {
   for (const tenant of report.tenants) {
     lines.push(`tenant ${tenant.distributor_id}`);
     lines.push(
-      `counts quotes=${tenant.counts.quotes} lines=${tenant.counts.lines} customers=${tenant.counts.customers} audit=${tenant.counts.audit}`,
+      `counts quotes=${tenant.counts.quotes} lines=${tenant.counts.lines} customers=${tenant.counts.customers} audit=${tenant.counts.audit} lost_sales=${tenant.counts.lost_sales} golden=${tenant.counts.golden} idempotency=${tenant.counts.idempotency}`,
+    );
+    lines.push(
+      `workspace folio_seq=${tenant.workspace.folioSeq} seeded=${tenant.workspace.seeded} customers_seeded=${tenant.workspace.customersSeeded} revision=${tenant.workspace.revision}`,
     );
     for (const quote of tenant.quotes) {
       lines.push(
@@ -108,22 +184,54 @@ export function formatComparisonReport(report) {
   return `${lines.join("\n")}\n`;
 }
 
-async function loadSnapshots(client, distributorId) {
-  const result = distributorId
-    ? await client.query(
-        `SELECT distributor_id::text AS distributor_id, payload
-           FROM workspace_snapshot
-          WHERE snapshot_key = 'default' AND distributor_id = $1
-          ORDER BY distributor_id`,
-        [distributorId],
-      )
-    : await client.query(
-        `SELECT distributor_id::text AS distributor_id, payload
-           FROM workspace_snapshot
-          WHERE snapshot_key = 'default'
-          ORDER BY distributor_id`,
-      );
-  return result.rows;
+async function withTenant(client, distributorId, fn) {
+  await client.query("BEGIN");
+  try {
+    await client.query("SET LOCAL ROLE voltquote_app");
+    await client.query("SELECT set_config('app.distributor_id', $1, true)", [distributorId]);
+    const result = await fn();
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+}
+
+async function discoverTenants(client, distributorId) {
+  if (distributorId) return [distributorId];
+  const role = await client.query("SELECT current_user AS role, rolsuper FROM pg_roles WHERE rolname = current_user");
+  const current = role.rows[0];
+  if (current?.role === "voltquote_app" || current?.rolsuper === false) {
+    const visible = await client.query(
+      `SELECT distributor_id::text AS distributor_id
+         FROM workspace_snapshot
+        WHERE snapshot_key = 'default'`,
+    );
+    if (visible.rows.length === 0) {
+      throw new Error("distributor-id is required when the copy cannot list every tenant");
+    }
+  }
+  const result = await client.query(
+    `SELECT distributor_id::text AS distributor_id
+       FROM workspace_snapshot
+      WHERE snapshot_key = 'default'
+      ORDER BY distributor_id`,
+  );
+  if (result.rows.length === 0 && current?.role === "voltquote_app") {
+    throw new Error("distributor-id is required when the copy cannot list every tenant");
+  }
+  return result.rows.map((row) => row.distributor_id);
+}
+
+async function loadTenantSnapshot(client, distributorId) {
+  const result = await client.query(
+    `SELECT distributor_id::text AS distributor_id, payload
+       FROM workspace_snapshot
+      WHERE snapshot_key = 'default' AND distributor_id = $1`,
+    [distributorId],
+  );
+  return result.rows[0] ?? null;
 }
 
 async function upsertCustomer(client, distributorId, customer) {
@@ -334,22 +442,14 @@ async function upsertLine(client, distributorId, stored, line) {
   );
 }
 
-async function upsertAudit(client, distributorId, event) {
+async function insertAudit(client, distributorId, event) {
   await client.query(
     `INSERT INTO workspace_audit_event (
        distributor_id, id, user_id, actor_id, entity_type, entity_id, action, payload, created_at, event
      ) VALUES (
        $1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10::jsonb
      )
-     ON CONFLICT (distributor_id, id) DO UPDATE SET
-       user_id = EXCLUDED.user_id,
-       actor_id = EXCLUDED.actor_id,
-       entity_type = EXCLUDED.entity_type,
-       entity_id = EXCLUDED.entity_id,
-       action = EXCLUDED.action,
-       payload = EXCLUDED.payload,
-       created_at = EXCLUDED.created_at,
-       event = EXCLUDED.event`,
+     ON CONFLICT (distributor_id, id) DO NOTHING`,
     [
       distributorId,
       event.id,
@@ -361,6 +461,89 @@ async function upsertAudit(client, distributorId, event) {
       jsonText(event.payload ?? {}),
       event.created_at,
       jsonText(event),
+    ],
+  );
+}
+
+async function upsertLostSale(client, distributorId, event) {
+  await client.query(
+    `INSERT INTO workspace_lost_sale (
+       distributor_id, id, rfq_id, quote_id, line_id, sku_code, reason, competitor_price_centavos,
+       note, lost_amount_centavos, actor_id, recorded_at, scope, brand, family, buyer_key, buyer_name, payload
+     ) VALUES (
+       $1, $2, $3, $4, $5, $6, $7, $8,
+       $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::jsonb
+     )
+     ON CONFLICT (distributor_id, id) DO UPDATE SET
+       rfq_id = EXCLUDED.rfq_id,
+       quote_id = EXCLUDED.quote_id,
+       line_id = EXCLUDED.line_id,
+       sku_code = EXCLUDED.sku_code,
+       reason = EXCLUDED.reason,
+       competitor_price_centavos = EXCLUDED.competitor_price_centavos,
+       note = EXCLUDED.note,
+       lost_amount_centavos = EXCLUDED.lost_amount_centavos,
+       actor_id = EXCLUDED.actor_id,
+       recorded_at = EXCLUDED.recorded_at,
+       scope = EXCLUDED.scope,
+       brand = EXCLUDED.brand,
+       family = EXCLUDED.family,
+       buyer_key = EXCLUDED.buyer_key,
+       buyer_name = EXCLUDED.buyer_name,
+       payload = EXCLUDED.payload`,
+    [
+      distributorId,
+      event.id,
+      event.rfq_id,
+      event.quote_id,
+      event.line_id ?? null,
+      event.sku_code,
+      event.reason,
+      event.competitor_price_centavos ?? null,
+      event.note ?? null,
+      event.lost_amount_centavos,
+      event.actor_id,
+      event.recorded_at,
+      event.scope,
+      event.brand ?? null,
+      event.family ?? null,
+      event.buyer_key,
+      event.buyer_name,
+      jsonText(event),
+    ],
+  );
+}
+
+async function upsertWorkspaceState(client, distributorId, expected) {
+  const payload = {
+    folioSeq: expected.workspace.folioSeq,
+    seeded: expected.workspace.seeded,
+    customersSeeded: expected.workspace.customersSeeded,
+    revision: expected.workspace.revision,
+    goldenIndex: expected.goldenIndex,
+    idempotency: expected.idempotency,
+  };
+  await client.query(
+    `INSERT INTO workspace_state (
+       distributor_id, folio_seq, seeded, customers_seeded, revision, golden_index, idempotency, payload
+     ) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb)
+     ON CONFLICT (distributor_id) DO UPDATE SET
+       folio_seq = EXCLUDED.folio_seq,
+       seeded = EXCLUDED.seeded,
+       customers_seeded = EXCLUDED.customers_seeded,
+       revision = EXCLUDED.revision,
+       golden_index = EXCLUDED.golden_index,
+       idempotency = EXCLUDED.idempotency,
+       payload = EXCLUDED.payload`,
+    [
+      distributorId,
+      expected.workspace.folioSeq,
+      expected.workspace.seeded,
+      expected.workspace.customersSeeded,
+      expected.workspace.revision,
+      jsonText(expected.goldenIndex),
+      jsonText(expected.idempotency),
+      jsonText(payload),
     ],
   );
 }
@@ -378,60 +561,91 @@ async function deleteMissing(client, distributorId, table, idColumn, ids, idType
   );
 }
 
-export async function copyWorkspaceRows(client, options = {}) {
-  const snapshots = await loadSnapshots(client, options.distributorId ?? null);
-  await client.query("BEGIN");
-  try {
-    for (const snapshot of snapshots) {
-      const expected = expectedFromSnapshot(snapshot.distributor_id, snapshot.payload);
-      for (const customer of expected.customers) {
-        await upsertCustomer(client, expected.distributorId, customer);
-      }
-      for (const stored of expected.quotes) {
-        await upsertQuote(client, expected.distributorId, stored);
-        for (const line of asArray(stored.quote_lines)) {
-          await upsertLine(client, expected.distributorId, stored, line);
-        }
-      }
-      for (const event of expected.audit) {
-        await upsertAudit(client, expected.distributorId, event);
-      }
-      await deleteMissing(
-        client,
-        expected.distributorId,
-        "workspace_quote_line",
-        "id",
-        expected.lines.map(({ line }) => line.id),
-      );
-      await deleteMissing(
-        client,
-        expected.distributorId,
-        "workspace_quote",
-        "rfq_id",
-        expected.quotes.map((stored) => stored.rfq.id),
-      );
-      await deleteMissing(
-        client,
-        expected.distributorId,
-        "workspace_customer",
-        "id",
-        expected.customers.map((customer) => customer.id),
-        "text",
-      );
-      await deleteMissing(
-        client,
-        expected.distributorId,
-        "workspace_audit_event",
-        "id",
-        expected.audit.map((event) => event.id),
-      );
+async function copyOneTenant(client, distributorId) {
+  return withTenant(client, distributorId, async () => {
+    const snapshot = await loadTenantSnapshot(client, distributorId);
+    if (!snapshot) {
+      throw new Error(`${distributorId} has no workspace_snapshot`);
     }
-    await client.query("COMMIT");
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
+    const expected = expectedFromSnapshot(distributorId, snapshot.payload);
+    const notes = [];
+    // Drop superseded line/quote/customer rows before upserts. A revision keeps
+    // rfq_id and line_number but assigns new quote_line ids, so inserting first
+    // would hit UNIQUE (distributor_id, rfq_id, line_number).
+    await deleteMissing(
+      client,
+      distributorId,
+      "workspace_quote_line",
+      "id",
+      expected.lines.map(({ line }) => line.id),
+    );
+    await deleteMissing(
+      client,
+      distributorId,
+      "workspace_quote",
+      "rfq_id",
+      expected.quotes.map((stored) => stored.rfq.id),
+    );
+    await deleteMissing(
+      client,
+      distributorId,
+      "workspace_customer",
+      "id",
+      expected.customers.map((customer) => customer.id),
+      "text",
+    );
+    await deleteMissing(
+      client,
+      distributorId,
+      "workspace_lost_sale",
+      "id",
+      expected.lostSales.map((event) => event.id),
+    );
+    for (const customer of expected.customers) {
+      await upsertCustomer(client, distributorId, customer);
+    }
+    for (const stored of expected.quotes) {
+      await upsertQuote(client, distributorId, stored);
+      for (const line of asArray(stored.quote_lines)) {
+        await upsertLine(client, distributorId, stored, line);
+      }
+    }
+    for (const event of expected.audit) {
+      await insertAudit(client, distributorId, event);
+      const existing = await client.query(
+        `SELECT event FROM workspace_audit_event WHERE distributor_id = $1 AND id = $2`,
+        [distributorId, event.id],
+      );
+      if (existing.rows[0] && !sameJson(event, existing.rows[0].event)) {
+        notes.push(`${distributorId} audit ${event.id} already exists with a different payload`);
+      }
+    }
+    const staleAudit = await client.query(
+      `SELECT id::text AS id FROM workspace_audit_event WHERE distributor_id = $1`,
+      [distributorId],
+    );
+    const snapshotAuditIds = new Set(expected.audit.map((event) => event.id));
+    for (const row of staleAudit.rows) {
+      if (!snapshotAuditIds.has(row.id)) {
+        notes.push(`${distributorId} audit ${row.id} is append-only and was left in place`);
+      }
+    }
+    for (const event of expected.lostSales) {
+      await upsertLostSale(client, distributorId, event);
+    }
+    await upsertWorkspaceState(client, distributorId, expected);
+    return { distributorId, copied: true, notes };
+  });
+}
+
+export async function copyWorkspaceRows(client, options = {}) {
+  const tenants = await discoverTenants(client, options.distributorId ?? null);
+  const notes = [];
+  for (const distributorId of tenants) {
+    const result = await copyOneTenant(client, distributorId);
+    notes.push(...(result.notes ?? []));
   }
-  return { tenants: snapshots.map((row) => row.distributor_id) };
+  return { tenants, notes };
 }
 
 async function tableCounts(client, distributorId) {
@@ -441,6 +655,7 @@ async function tableCounts(client, distributorId) {
     ["lines", "workspace_quote_line"],
     ["customers", "workspace_customer"],
     ["audit", "workspace_audit_event"],
+    ["lost_sales", "workspace_lost_sale"],
   ]) {
     const result = await client.query(
       `SELECT count(*)::int AS n FROM ${table} WHERE distributor_id = $1`,
@@ -451,34 +666,34 @@ async function tableCounts(client, distributorId) {
   return counts;
 }
 
-export async function compareWorkspaceRows(client, options = {}) {
-  const snapshots = await loadSnapshots(client, options.distributorId ?? null);
-  const differences = [];
-  const tenants = [];
-
-  for (const snapshot of snapshots) {
-    const expected = expectedFromSnapshot(snapshot.distributor_id, snapshot.payload);
-    const counts = await tableCounts(client, expected.distributorId);
+async function compareOneTenant(client, distributorId, differences) {
+  return withTenant(client, distributorId, async () => {
+    const snapshot = await loadTenantSnapshot(client, distributorId);
+    if (!snapshot) {
+      differences.push(`${distributorId} missing workspace_snapshot`);
+      return null;
+    }
+    const expected = expectedFromSnapshot(distributorId, snapshot.payload);
+    const counts = await tableCounts(client, distributorId);
     const tenantQuotes = [];
 
     if (counts.quotes !== expected.quotes.length) {
-      differences.push(
-        `${expected.distributorId} quote count snapshot=${expected.quotes.length} tables=${counts.quotes}`,
-      );
+      differences.push(`${distributorId} quote count snapshot=${expected.quotes.length} tables=${counts.quotes}`);
     }
     if (counts.lines !== expected.lines.length) {
-      differences.push(
-        `${expected.distributorId} line count snapshot=${expected.lines.length} tables=${counts.lines}`,
-      );
+      differences.push(`${distributorId} line count snapshot=${expected.lines.length} tables=${counts.lines}`);
     }
     if (counts.customers !== expected.customers.length) {
       differences.push(
-        `${expected.distributorId} customer count snapshot=${expected.customers.length} tables=${counts.customers}`,
+        `${distributorId} customer count snapshot=${expected.customers.length} tables=${counts.customers}`,
       );
     }
     if (counts.audit !== expected.audit.length) {
+      differences.push(`${distributorId} audit count snapshot=${expected.audit.length} tables=${counts.audit}`);
+    }
+    if (counts.lost_sales !== expected.lostSales.length) {
       differences.push(
-        `${expected.distributorId} audit count snapshot=${expected.audit.length} tables=${counts.audit}`,
+        `${distributorId} lost sale count snapshot=${expected.lostSales.length} tables=${counts.lost_sales}`,
       );
     }
 
@@ -488,102 +703,166 @@ export async function compareWorkspaceRows(client, options = {}) {
          FROM workspace_quote
         WHERE distributor_id = $1
         ORDER BY folio, rfq_id`,
-      [expected.distributorId],
+      [distributorId],
     );
     const quoteByRfq = new Map(quoteRows.rows.map((row) => [row.rfq_id, row]));
 
     for (const stored of expected.quotes) {
       const rfqId = stored.rfq.id;
       const lineCount = asArray(stored.quote_lines).length;
-      const reportQuote = {
+      tenantQuotes.push({
         rfq_id: rfqId,
         folio: stored.quote.folio,
         line_count: lineCount,
         subtotal: moneyKey(stored.quote.subtotal),
         iva_amount: moneyKey(stored.quote.iva_amount),
         grand_total: moneyKey(stored.quote.grand_total),
-      };
-      tenantQuotes.push(reportQuote);
-
+      });
       const row = quoteByRfq.get(rfqId);
       if (!row) {
-        differences.push(`${expected.distributorId} missing quote ${stored.quote.folio} rfq=${rfqId}`);
+        differences.push(`${distributorId} missing quote ${stored.quote.folio} rfq=${rfqId}`);
         continue;
       }
       if (row.line_count !== lineCount) {
         differences.push(
-          `${expected.distributorId} ${stored.quote.folio} line_count snapshot=${lineCount} tables=${row.line_count}`,
+          `${distributorId} ${stored.quote.folio} line_count snapshot=${lineCount} tables=${row.line_count}`,
         );
       }
       for (const field of ["subtotal", "iva_amount", "grand_total"]) {
         if (!sameMoney(stored.quote[field], row[field])) {
           differences.push(
-            `${expected.distributorId} ${stored.quote.folio} ${field} snapshot=${moneyKey(stored.quote[field])} tables=${row[field]}`,
+            `${distributorId} ${stored.quote.folio} ${field} snapshot=${moneyKey(stored.quote[field])} tables=${row[field]}`,
           );
         }
       }
       if (!sameJson(stored, row.payload)) {
-        differences.push(`${expected.distributorId} ${stored.quote.folio} payload differs from workspace_snapshot`);
+        differences.push(`${distributorId} ${stored.quote.folio} payload differs from workspace_snapshot`);
       }
     }
 
     for (const row of quoteRows.rows) {
       if (!expected.quotes.some((stored) => stored.rfq.id === row.rfq_id)) {
-        differences.push(`${expected.distributorId} extra quote ${row.folio} rfq=${row.rfq_id}`);
+        differences.push(`${distributorId} extra quote ${row.folio} rfq=${row.rfq_id}`);
       }
     }
 
     const customerRows = await client.query(
       `SELECT id::text AS id, payload FROM workspace_customer WHERE distributor_id = $1`,
-      [expected.distributorId],
+      [distributorId],
     );
     const customerById = new Map(customerRows.rows.map((row) => [row.id, row.payload]));
     for (const customer of expected.customers) {
       const payload = customerById.get(customer.id);
-      if (!payload) differences.push(`${expected.distributorId} missing customer ${customer.id}`);
+      if (!payload) differences.push(`${distributorId} missing customer ${customer.id}`);
       else if (!sameJson(customer, payload)) {
-        differences.push(`${expected.distributorId} customer ${customer.id} payload differs`);
+        differences.push(`${distributorId} customer ${customer.id} payload differs`);
       }
     }
 
     const lineRows = await client.query(
       `SELECT id::text AS id, payload FROM workspace_quote_line WHERE distributor_id = $1`,
-      [expected.distributorId],
+      [distributorId],
     );
     const lineById = new Map(lineRows.rows.map((row) => [row.id, row.payload]));
     for (const { line } of expected.lines) {
       const payload = lineById.get(line.id);
-      if (!payload) differences.push(`${expected.distributorId} missing line ${line.id}`);
+      if (!payload) differences.push(`${distributorId} missing line ${line.id}`);
       else if (!sameJson(line, payload)) {
-        differences.push(`${expected.distributorId} line ${line.id} payload differs`);
+        differences.push(`${distributorId} line ${line.id} payload differs`);
       }
     }
 
     const auditRows = await client.query(
       `SELECT id::text AS id, event FROM workspace_audit_event WHERE distributor_id = $1`,
-      [expected.distributorId],
+      [distributorId],
     );
     const auditById = new Map(auditRows.rows.map((row) => [row.id, row.event]));
     for (const event of expected.audit) {
       const payload = auditById.get(event.id);
-      if (!payload) differences.push(`${expected.distributorId} missing audit ${event.id}`);
+      if (!payload) differences.push(`${distributorId} missing audit ${event.id}`);
       else if (!sameJson(event, payload)) {
-        differences.push(`${expected.distributorId} audit ${event.id} payload differs`);
+        differences.push(`${distributorId} audit ${event.id} payload differs`);
+      }
+    }
+    for (const row of auditRows.rows) {
+      if (!expected.audit.some((event) => event.id === row.id)) {
+        differences.push(`${distributorId} extra append-only audit ${row.id}`);
       }
     }
 
-    tenants.push({
-      distributor_id: expected.distributorId,
+    const lostRows = await client.query(
+      `SELECT id::text AS id, payload FROM workspace_lost_sale WHERE distributor_id = $1`,
+      [distributorId],
+    );
+    const lostById = new Map(lostRows.rows.map((row) => [row.id, row.payload]));
+    for (const event of expected.lostSales) {
+      const payload = lostById.get(event.id);
+      if (!payload) differences.push(`${distributorId} missing lost sale ${event.id}`);
+      else if (!sameJson(event, payload)) {
+        differences.push(`${distributorId} lost sale ${event.id} payload differs`);
+      }
+    }
+
+    const stateRows = await client.query(
+      `SELECT folio_seq, seeded, customers_seeded, revision, golden_index, idempotency, payload
+         FROM workspace_state WHERE distributor_id = $1`,
+      [distributorId],
+    );
+    const state = stateRows.rows[0];
+    if (!state) {
+      differences.push(`${distributorId} missing workspace_state`);
+    } else {
+      if (Number(state.folio_seq) !== Number(expected.workspace.folioSeq)) {
+        differences.push(
+          `${distributorId} folio_seq snapshot=${expected.workspace.folioSeq} tables=${state.folio_seq}`,
+        );
+      }
+      if (Boolean(state.seeded) !== expected.workspace.seeded) {
+        differences.push(`${distributorId} seeded snapshot=${expected.workspace.seeded} tables=${state.seeded}`);
+      }
+      if (Boolean(state.customers_seeded) !== expected.workspace.customersSeeded) {
+        differences.push(
+          `${distributorId} customers_seeded snapshot=${expected.workspace.customersSeeded} tables=${state.customers_seeded}`,
+        );
+      }
+      if (Number(state.revision) !== Number(expected.workspace.revision)) {
+        differences.push(
+          `${distributorId} workspace revision snapshot=${expected.workspace.revision} tables=${state.revision}`,
+        );
+      }
+      if (!sameJson(expected.goldenIndex, state.golden_index)) {
+        differences.push(`${distributorId} goldenIndex differs`);
+      }
+      if (!sameJson(expected.idempotency, state.idempotency)) {
+        differences.push(`${distributorId} idempotency differs`);
+      }
+    }
+
+    return {
+      distributor_id: distributorId,
       counts: {
         quotes: expected.quotes.length,
         lines: expected.lines.length,
         customers: expected.customers.length,
         audit: expected.audit.length,
+        lost_sales: expected.lostSales.length,
+        golden: expected.goldenIndex.length,
+        idempotency: expected.idempotency.length,
       },
+      workspace: expected.workspace,
       quotes: tenantQuotes.sort((a, b) => a.folio.localeCompare(b.folio) || a.rfq_id.localeCompare(b.rfq_id)),
-    });
-  }
+    };
+  });
+}
 
+export async function compareWorkspaceRows(client, options = {}) {
+  const tenantIds = await discoverTenants(client, options.distributorId ?? null);
+  const differences = [];
+  const tenants = [];
+  for (const distributorId of tenantIds) {
+    const tenant = await compareOneTenant(client, distributorId, differences);
+    if (tenant) tenants.push(tenant);
+  }
   return { tenants, differences, tables: ROW_TABLES };
 }
 
@@ -591,8 +870,6 @@ function sameMoney(snapshotValue, tableText) {
   const left = moneyKey(snapshotValue);
   const right = storedText(tableText) ?? "";
   if (left === right) return true;
-  // NUMERIC may render 10.50 as 10.50 while JSON stores 10.5. Compare digit
-  // strings without adding, subtracting, or applying tax.
   return normalizeDecimalText(left) === normalizeDecimalText(right);
 }
 
@@ -608,13 +885,15 @@ function normalizeDecimalText(value) {
   return negative && body !== "0" ? `-${body}` : body;
 }
 
-export async function runCopyAndCompare(options = {}) {
-  const databaseUrl = process.env.DATABASE_URL?.trim();
-  if (!databaseUrl) {
-    throw new Error("DATABASE_URL is required");
-  }
-  const client = new Client({ connectionString: databaseUrl });
+export async function connectCopyClient(databaseUrl = process.env.DATABASE_URL?.trim()) {
+  if (!databaseUrl) throw new Error("DATABASE_URL is required");
+  const client = new Client(clientConfigForUrl(databaseUrl));
   await client.connect();
+  return client;
+}
+
+export async function runCopyAndCompare(options = {}) {
+  const client = await connectCopyClient();
   try {
     if (!options.compareOnly) {
       await copyWorkspaceRows(client, options);

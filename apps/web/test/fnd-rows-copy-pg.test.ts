@@ -14,6 +14,7 @@ import { resetAll, sandboxTenant } from "./helpers";
 import {
   compareWorkspaceRows,
   copyWorkspaceRows,
+  parseArgs,
   runCopyAndCompare,
 } from "../../../scripts/copy-workspace-rows.mjs";
 import pg from "pg";
@@ -112,7 +113,7 @@ async function withClient<T>(fn: (client: pg.Client) => Promise<T>): Promise<T> 
   }
 }
 
-async function seedDemoWorkspace() {
+async function seedSentQuote() {
   const tenant = await sandboxTenant();
   await ensureSeededInbox(tenant);
   const created = await createRfq(
@@ -135,6 +136,12 @@ async function seedDemoWorkspace() {
   const approved = await approveQuote(tenant, created.rfq.id, version, `rows-copy-approve-${crypto.randomUUID()}`);
   await markQuoteSent(tenant, approved.rfq.id, `rows-copy-send-${crypto.randomUUID()}`);
   const sent = await getWorkspace(tenant, approved.rfq.id);
+  await persistStore(SANDBOX_DISTRIBUTOR_ID);
+  return { tenant, sent };
+}
+
+async function seedDemoWorkspace() {
+  const { tenant, sent } = await seedSentQuote();
   await reviseQuote(
     tenant,
     sent.rfq.id,
@@ -169,7 +176,8 @@ describe.skipIf(!canRunPostgresTests())("Postgres workspace row copy", () => {
 
   beforeEach(() => {
     query(`
-      TRUNCATE workspace_quote_line, workspace_quote, workspace_customer, workspace_audit_event, workspace_snapshot;
+      TRUNCATE workspace_quote_line, workspace_quote, workspace_customer, workspace_audit_event,
+               workspace_lost_sale, workspace_state, workspace_snapshot;
     `);
     resetAll();
     delete process.env.VOLTQUOTE_STORE;
@@ -199,6 +207,29 @@ describe.skipIf(!canRunPostgresTests())("Postgres workspace row copy", () => {
 
     const second = await runCopyAndCompare({ distributorId: SANDBOX_DISTRIBUTOR_ID });
     expect(second.output).toContain("comparison: match");
+    expect(second.report.tenants[0]?.counts.golden).toBeGreaterThan(0);
+    expect(second.output).toContain("workspace folio_seq=");
+    expect(
+      query(`
+        SELECT folio_seq || ':' || CASE WHEN seeded THEN 'true' ELSE 'false' END || ':' ||
+               CASE WHEN customers_seeded THEN 'true' ELSE 'false' END || ':' || revision
+          FROM workspace_state WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}';
+      `),
+    ).toBe(
+      query(`
+        SELECT (payload->>'folioSeq') || ':' || (payload->>'seeded') || ':' ||
+               (payload->>'customersSeeded') || ':' || (payload->>'revision')
+          FROM workspace_snapshot WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}';
+      `),
+    );
+    expect(
+      query(`SELECT jsonb_array_length(golden_index) FROM workspace_state WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}';`),
+    ).toBe(
+      query(`
+        SELECT jsonb_array_length(payload->'goldenIndex')
+          FROM workspace_snapshot WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}';
+      `),
+    );
     expect(
       query(`
         SELECT
@@ -341,4 +372,103 @@ describe.skipIf(!canRunPostgresTests())("Postgres workspace row copy", () => {
     expect(query(`SELECT count(*) FROM workspace_customer;`)).toBe("0");
     expect(query(`SELECT count(*) FROM workspace_quote;`)).toBe("0");
   });
+
+  it("copies again after reviseQuote without unique line collisions", async () => {
+    const { tenant, sent } = await seedSentQuote();
+    await withClient((client) => copyWorkspaceRows(client, { distributorId: SANDBOX_DISTRIBUTOR_ID }));
+    const beforeIds = query(`
+      SELECT string_agg(id::text, ',' ORDER BY line_number)
+        FROM workspace_quote_line
+       WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}' AND rfq_id = '${sent.rfq.id}';
+    `);
+
+    await reviseQuote(
+      tenant,
+      sent.rfq.id,
+      { expected_quote_version: sent.quote.version },
+      `rows-copy-revise-after-${crypto.randomUUID()}`,
+    );
+    await persistStore(SANDBOX_DISTRIBUTOR_ID);
+
+    const second = await runCopyAndCompare({ distributorId: SANDBOX_DISTRIBUTOR_ID });
+    expect(second.output).toContain("comparison: match");
+    const afterIds = query(`
+      SELECT string_agg(id::text, ',' ORDER BY line_number)
+        FROM workspace_quote_line
+       WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}' AND rfq_id = '${sent.rfq.id}';
+    `);
+    expect(afterIds).not.toBe(beforeIds);
+    expect(
+      query(`
+        SELECT count(*) FROM workspace_quote_line
+         WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}' AND rfq_id = '${sent.rfq.id}';
+      `),
+    ).toBe(String(sent.quote_lines.length));
+  });
+
+  it("rejects a missing or flag-like --distributor-id and records a missing snapshot", async () => {
+    expect(() => parseArgs(["--distributor-id"])).toThrow(/requires a distributor UUID/);
+    expect(() => parseArgs(["--distributor-id", "--compare-only"])).toThrow(/requires a distributor UUID/);
+    expect(parseArgs(["--distributor-id", SANDBOX_DISTRIBUTOR_ID, "--compare-only"])).toEqual({
+      distributorId: SANDBOX_DISTRIBUTOR_ID,
+      compareOnly: true,
+      help: false,
+    });
+
+    const missingId = "00000000-0000-4000-8000-00000000dead";
+    const report = await withClient((client) => compareWorkspaceRows(client, { distributorId: missingId }));
+    expect(report.differences).toEqual(
+      expect.arrayContaining([expect.stringContaining(`${missingId} missing workspace_snapshot`)]),
+    );
+    await expect(runCopyAndCompare({ distributorId: missingId, compareOnly: true })).rejects.toMatchObject({
+      message: "workspace row comparison found differences",
+      output: expect.stringContaining("comparison: difference"),
+    });
+  });
+
+  it("copies twice as voltquote_app and keeps workspace-level fields", async () => {
+    await seedDemoWorkspace();
+    adminSql(`
+      DO $$ BEGIN
+        CREATE USER voltquote_rows_app WITH PASSWORD 'voltquote_rows_app' NOSUPERUSER;
+      EXCEPTION WHEN duplicate_object THEN NULL;
+      END $$;
+      GRANT voltquote_app TO voltquote_rows_app;
+    `);
+    query(`GRANT CONNECT ON DATABASE ${TEST_DB} TO voltquote_rows_app;`);
+    const appUrl = process.env.DATABASE_URL!.replace(/\/\/[^@]+@/, "//voltquote_rows_app:voltquote_rows_app@");
+
+    const first = await withAppRoleClient(appUrl, (client) =>
+      copyWorkspaceRows(client, { distributorId: SANDBOX_DISTRIBUTOR_ID }),
+    );
+    expect(first.tenants).toEqual([SANDBOX_DISTRIBUTOR_ID]);
+    const second = await withAppRoleClient(appUrl, (client) =>
+      copyWorkspaceRows(client, { distributorId: SANDBOX_DISTRIBUTOR_ID }),
+    );
+    expect(second.tenants).toEqual([SANDBOX_DISTRIBUTOR_ID]);
+
+    const report = await withAppRoleClient(appUrl, (client) =>
+      compareWorkspaceRows(client, { distributorId: SANDBOX_DISTRIBUTOR_ID }),
+    );
+    expect(report.differences).toEqual([]);
+    expect(report.tenants[0]?.counts.quotes).toBeGreaterThan(0);
+    expect(
+      query(`SELECT count(*) FROM workspace_state WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}';`),
+    ).toBe("1");
+    expect(
+      query(`SELECT revision FROM workspace_state WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}';`),
+    ).toBe(
+      query(`SELECT payload->>'revision' FROM workspace_snapshot WHERE distributor_id = '${SANDBOX_DISTRIBUTOR_ID}';`),
+    );
+  });
 });
+
+async function withAppRoleClient<T>(url: string, fn: (client: pg.Client) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    return await fn(client);
+  } finally {
+    await client.end();
+  }
+}

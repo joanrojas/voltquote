@@ -56,6 +56,8 @@ const rlsTables = [
   "workspace_quote",
   "workspace_quote_line",
   "workspace_audit_event",
+  "workspace_state",
+  "workspace_lost_sale",
 ];
 
 for (const table of rlsTables) {
