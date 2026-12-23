@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-22T18:14:22Z"
+    "updated_at": "2026-12-22T19:42:07Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -812,7 +812,7 @@
       "depends_on": ["W1-MATCH"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/55",
       "context": "Counter reps skip green lines. In a local production build, \"1 transformador 45 kva\" matched a junction box as GREEN 100% and was approved with no gate; \"pastillas qo 1p 20a x 6\" became 1 piece GREEN; \"1,500 m cable 12\" became 500 m plus a phantom line.",
       "decision": "GREEN requires a recognised product category (or exact MPN/SKU) that agrees with the match, plus an explicit quantity. Anything assumed is flagged for confirmation.",
       "acceptance": [
@@ -841,7 +841,7 @@
       "depends_on": ["W1-MATCH"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/53",
       "context": "packages/sandbox strips the slash from gauges, so 10 AWG and 1/0 share SKU ids and \"35 m cable 10\" was priced as 1/0. Filler SKUs named LOTE n win matches on bare numbers.",
       "decision": "Seed ids are unique and the generator fails on duplicates. Filler cannot win on a bare number.",
       "acceptance": [
@@ -869,7 +869,7 @@
       "depends_on": ["W2-UX"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/56",
       "context": "Lines with POLES_UNCONFIRMED, AMBIGUOUS_MATCH, MISSING_SPEC, or LOW_STOCK show no reason and do not block approval. The discount label shows the contract discount as if it were the maximum.",
       "decision": "Each flag shows one Spanish reason and one action. The server blocks approval until a person confirms or changes the line; confirmations are audited and reset when SKU or quantity changes.",
       "acceptance": [
@@ -898,7 +898,7 @@
       "depends_on": ["W2-UX"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/56",
       "context": "A customer in EN_REVISION was approved with no alert. P2-CREDIT keeps full ERP credit exposure and AR; the warning is needed before a pilot.",
       "decision": "Use only the credit status already stored. Approval requires an explicit audited acknowledgement. No balances are invented.",
       "acceptance": [
@@ -924,7 +924,7 @@
       "depends_on": ["EM-02"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/54",
       "context": "Quotes without a chosen buyer silently use one default customer and its discounts, and the buyer cannot be changed.",
       "decision": "Assign only on an explicit choice or one unique exact phone/email match in the tenant. Otherwise the quote is \"Cliente sin asignar\", at list price, and cannot be approved.",
       "acceptance": [
@@ -952,7 +952,7 @@
       "depends_on": ["EM-02"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/54",
       "context": "Two CSVs plus pasted text produced a quote from the first CSV only, with no warning.",
       "decision": "Combine supported sources into one BOM, or name what was not used in a visible Spanish warning. Every upload cap still applies per file.",
       "acceptance": [
@@ -978,7 +978,7 @@
       "depends_on": ["W2-WON"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/57",
       "context": "Imported SKUs live only in memory and vanished after a restart. Nonstandard headers give zero valid rows with no way to map them.",
       "decision": "Persist imports per tenant under RLS following the Postgres BFF invariant. Unrecognised headers open a mapping step. price_updated_at is never overwritten by synced_at.",
       "acceptance": [
@@ -1007,7 +1007,7 @@
       "depends_on": ["W1-WEB"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/52",
       "context": "The buyer-facing WhatsApp text has no line items and can tell the buyer to approve the quote. The PDF prints the internal customer segment and lacks distributor identity.",
       "decision": "Buyer output contains only buyer information. Branding and bank details come from validated configuration and are omitted when missing.",
       "acceptance": [
@@ -1034,7 +1034,7 @@
       "depends_on": ["W2-UX"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/51",
       "context": "The 3-minute SLA badge keeps counting on closed quotes, and nothing lists sent quotes without an answer or about to expire. \"Marcar como enviada\" is hidden under loss tracking.",
       "decision": "One deterministic rule decides what needs follow-up. SLA runs only while a first response is pending. VoltQuote never messages the buyer automatically.",
       "acceptance": [
@@ -1054,6 +1054,34 @@
       "blocked_reason": ""
     },
     {
+      "id": "UX-CONTACTS",
+      "title": "Editable customer phone and email for inbound matching",
+      "phase": "W2",
+      "track": "web",
+      "effort": "S",
+      "depends_on": ["UX-BUYER"],
+      "gates": [],
+      "status": "active",
+      "pr_url": "",
+      "context": "Inbound quotes are assigned only on one exact phone or email match. Existing customers have no contact data and cannot be edited, so inbound quotes arrive as \"Cliente sin asignar\".",
+      "decision": "Reps edit contact fields only. Discounts, credit, price list, and ERP ids stay read-only. Audit events name the changed fields, never their values.",
+      "acceptance": [
+        "Contact name, WhatsApp phone, and email can be edited on an existing customer.",
+        "An inbound quote from a saved unique contact is assigned to that customer.",
+        "A contact shared by two customers keeps the quote unassigned."
+      ],
+      "tests": [
+        "Edit-then-match test",
+        "Shared-contact and tenant-isolation tests"
+      ],
+      "evidence_required": [
+        "Merged PR with a green CI Gate"
+      ],
+      "rollback": "Hide the edit form; inbound quotes stay unassigned until a rep chooses a customer.",
+      "evidence": [],
+      "blocked_reason": ""
+    },
+    {
       "id": "UX-LEADTIME",
       "title": "Quote out-of-stock lines with a delivery time",
       "phase": "W2",
@@ -1061,7 +1089,7 @@
       "effort": "M",
       "depends_on": ["UX-YELLOW", "UX-OUTPUT"],
       "gates": [],
-      "status": "todo",
+      "status": "active",
       "pr_url": "",
       "context": "Zero-stock lines can only be unpriced or discarded, although the screen asks the rep to confirm a delivery time that cannot be entered.",
       "decision": "The rep enters a delivery time (\"sobre pedido, 3-5 días\") that clears the stock block and reaches the PDF and WhatsApp text. VoltQuote never invents a delivery time.",
@@ -1087,7 +1115,7 @@
       "effort": "L",
       "depends_on": ["UX-YELLOW", "UX-BUYER"],
       "gates": [],
-      "status": "todo",
+      "status": "active",
       "pr_url": "",
       "context": "Reps cannot add a line, and an approved quote cannot be revised when a buyer asks for two more.",
       "decision": "Drafts accept new lines. Revising an approved quote creates a new revision that repeats every gate; the approved revision stays immutable.",
@@ -1142,7 +1170,7 @@
       "phase": "W2",
       "track": "web",
       "effort": "M",
-      "depends_on": ["UX-LIVE-02", "W2-AGENTS", "UX-GREEN", "UX-SKUIDS", "UX-CREDIT", "UX-FILES", "UX-CATALOG", "UX-LEADTIME", "UX-EDIT", "UX-CLARITY"],
+      "depends_on": ["UX-LIVE-02", "W2-AGENTS", "UX-GREEN", "UX-SKUIDS", "UX-CREDIT", "UX-FILES", "UX-CATALOG", "UX-LEADTIME", "UX-EDIT", "UX-CLARITY", "UX-CONTACTS"],
       "gates": [],
       "status": "todo",
       "pr_url": "",

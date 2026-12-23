@@ -368,8 +368,6 @@ export interface StoredRfq {
   project_name: string | null;
   golden_rfq_id: string | null;
   source_preview: SourcePreview;
-  /** When the rep marked the quote as sent. Missing on quotes sent before this field existed. */
-  sent_at?: string;
   credit_hold_ack?: {
     customer_id: string | null;
     credit_status: string;
@@ -377,6 +375,8 @@ export interface StoredRfq {
     actor_id: string;
     acknowledged_at: string;
   } | null;
+  /** When the rep marked the quote as sent. Missing on quotes sent before this field existed. */
+  sent_at?: string;
   /** Missing on quotes that were never revised. */
   revision?: number;
   /** Superseded approved versions, oldest first. `quote` is always the current one. */

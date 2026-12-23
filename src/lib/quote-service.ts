@@ -1860,6 +1860,9 @@ export async function repriceQuote(tenant: TenantContext, rfqId: string, expecte
   return getWorkspace(tenant, rfqId);
 }
 
+/** Matcher findings about the request itself. Pricing does not derive them, so repricing must carry them over. */
+const REQUEST_FLAGS: QuoteLineFlag[] = ["MISSING_SPEC", "POLES_UNCONFIRMED", "AMBIGUOUS_MATCH"];
+
 /**
  * Assigns or changes the buyer of a draft and reprices every line with that
  * buyer's contract terms. Negotiated discounts and the approvals that depended
@@ -1907,7 +1910,7 @@ export async function assignQuoteCustomer(
         matched_sku_id: line.matched_sku_id,
         match_type: line.match_type,
         match_confidence: line.match_confidence,
-        extra_flags: matcherFlags(line),
+        extra_flags: line.flags.filter((flag) => REQUEST_FLAGS.includes(flag)),
         candidates,
         ai_original_sku_id: line.ai_original_sku_id,
         preserve: {
@@ -1928,6 +1931,7 @@ export async function assignQuoteCustomer(
       return applyEffectiveTrafficLight(repriced);
     });
     stored.rfq = { ...stored.rfq, customer_id: next.id };
+    stored.credit_hold_ack = null;
     bumpVersion(stored);
     recomputeQuote(stored, catalog);
     audit(tenant, "ASSIGN_CUSTOMER", stored.quote.id, {

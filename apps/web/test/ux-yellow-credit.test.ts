@@ -20,7 +20,11 @@ const reviewGate = (gates: Array<{ code: string; blocked: boolean }>) =>
 /** Sets the matcher doubt directly so these tests do not depend on matcher wording rules. */
 async function draftWithFlag(flag: WorkspaceQuoteLine["flags"][number]) {
   const tenant = await sandboxTenant();
-  const created = await createRfq(tenant, { pasted_text: CLEAR_TEXT, customer_erp_id: "CLI-0482" }, `ux-${crypto.randomUUID()}`);
+  const created = await createRfq(
+    tenant,
+    { pasted_text: CLEAR_TEXT, customer_erp_id: "CLI-0482" },
+    `ux-${crypto.randomUUID()}`,
+  );
   const stored = getStore(tenant.distributor_id).rfqs.get(created.rfq.id)!;
   stored.quote_lines[0]!.flags = [flag];
   await persistStore(tenant.distributor_id);

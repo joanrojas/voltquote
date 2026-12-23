@@ -59,8 +59,8 @@ const FLAG_REASONS: Record<QuoteLineFlag, { reason: string; action: string }> = 
     action: "Revisa el montaje y confirma el aviso NOM, o elige otro SKU.",
   },
   MISSING_SPEC: {
-    reason: "Falta la cantidad o un dato técnico en lo solicitado.",
-    action: "Valida la cantidad y los datos con el cliente y confirma, o corrige la línea.",
+    reason: "Falta un dato técnico en lo solicitado.",
+    action: "Valida el dato con el cliente y confirma el SKU, o cámbialo.",
   },
   AMBIGUOUS_MATCH: {
     reason: "La descripción puede corresponder a más de un SKU.",
