@@ -89,15 +89,20 @@ function withClientIp(ctx: TenantContext, request: Request): TenantContext {
   return { ...ctx, client_ip: clientIpFromHeaders(request.headers) };
 }
 
-async function requestHasMarginOverride(request: Request): Promise<boolean> {
-  if (request.method !== "PATCH" || !isQuoteLinePatchPath(requestPathname(request))) return false;
-  const contentType = request.headers.get("content-type") ?? "";
-  if (!contentType.includes("application/json")) return false;
+type MarginOverrideInspection = "present" | "absent" | "unreadable";
+
+async function inspectMarginOverride(request: Request): Promise<MarginOverrideInspection | null> {
+  if (request.method !== "PATCH" || !isQuoteLinePatchPath(requestPathname(request))) return null;
   try {
-    const body = (await request.clone().json()) as { margin_override?: unknown };
-    return Boolean(body && typeof body === "object" && body.margin_override);
+    // request.json() on the line route ignores Content-Type, so inspect the raw body the same way.
+    const text = await request.clone().text();
+    const body = JSON.parse(text) as unknown;
+    if (body && typeof body === "object" && "margin_override" in body && (body as { margin_override?: unknown }).margin_override) {
+      return "present";
+    }
+    return "absent";
   } catch {
-    return false;
+    return "unreadable";
   }
 }
 
@@ -105,7 +110,8 @@ async function assertRoleGates(request: Request, ctx: TenantContext): Promise<vo
   if (isOwnerDashboardPath(requestPathname(request))) {
     assertOwnerDashboardAccess(ctx);
   }
-  if (await requestHasMarginOverride(request)) {
+  const inspection = await inspectMarginOverride(request);
+  if (inspection === "present" || inspection === "unreadable") {
     assertSupervisorMarginOverrideAccess(ctx);
   }
 }

@@ -343,6 +343,33 @@ describe("FND-USERS identity, roles, and tenant isolation", () => {
       { params: Promise.resolve({ id: workspace.rfq.id, lineId: floorLine!.id }) },
     );
     expect(supervisorOverride.status).toBe(200);
+
+    person("ventas@norte.demo", "user:31", "Seller");
+    const plainTypeOverride = await patchLine(
+      hostedRequest(`/api/rfqs/${workspace.rfq.id}/lines/${floorLine!.id}`, {
+        method: "PATCH",
+        headers: { "content-type": "text/plain" },
+        body: JSON.stringify({
+          expected_quote_version: workspace.quote.version,
+          margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: TEST_SUPERVISOR_PIN },
+        }),
+      }),
+      { params: Promise.resolve({ id: workspace.rfq.id, lineId: floorLine!.id }) },
+    );
+    expect(plainTypeOverride.status).toBe(403);
+
+    const trailingSlashOverride = await patchLine(
+      hostedRequest(`/api/rfqs/${workspace.rfq.id}/lines/${floorLine!.id}/`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          expected_quote_version: workspace.quote.version,
+          margin_override: { reason_code: "COMPETITOR_MATCH", supervisor_pin: TEST_SUPERVISOR_PIN },
+        }),
+      }),
+      { params: Promise.resolve({ id: workspace.rfq.id, lineId: floorLine!.id }) },
+    );
+    expect(trailingSlashOverride.status).toBe(403);
   });
 
   it("keeps the demo access-code PIN override on the demo tenant", async () => {

@@ -48,10 +48,19 @@ export function assertSupervisorMarginOverrideAccess(tenant: TenantContext): voi
   requireSupervisorRole(tenant);
 }
 
+/** Match App Router paths, including a trailing slash the router still accepts. */
+export function normalizeApiPath(pathname: string): string {
+  if (pathname.length > 1 && pathname.endsWith("/")) {
+    return pathname.replace(/\/+$/, "");
+  }
+  return pathname;
+}
+
 export function isOwnerDashboardPath(pathname: string): boolean {
-  return pathname === "/api/analytics" || pathname.startsWith("/api/analytics/");
+  const path = normalizeApiPath(pathname);
+  return path === "/api/analytics" || path.startsWith("/api/analytics/");
 }
 
 export function isQuoteLinePatchPath(pathname: string): boolean {
-  return /^\/api\/rfqs\/[^/]+\/lines\/[^/]+$/.test(pathname);
+  return /^\/api\/rfqs\/[^/]+\/lines\/[^/]+$/.test(normalizeApiPath(pathname));
 }
