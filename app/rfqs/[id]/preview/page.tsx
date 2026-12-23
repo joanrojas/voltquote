@@ -13,7 +13,8 @@ import { TableSkeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api-client";
 import { requiresNomDisclaimer } from "@/lib/exception-review";
 import { importeConLetra } from "@/lib/money";
-import { deliveryLabel } from "@/lib/quote-output";
+import { buyerPendingLabel, deliveryLabel } from "@/lib/quote-output";
+import { isNotCarriedLine } from "@/lib/not-carried";
 import type { RfqWorkspaceResponse } from "@/lib/types";
 import { fetchQuotePdf, saveFile } from "@/lib/quote-pdf-client";
 import { quoteLabel } from "@/lib/quote-revision-view";
@@ -159,7 +160,7 @@ export default function QuotePreviewPage() {
               {data.quote_lines
                 .filter((line) => line.status_override !== "DISCARDED")
                 .map((line) => {
-                  const pending = line.status_override === "POR_COTIZAR";
+                  const pending = line.status_override === "POR_COTIZAR" || isNotCarriedLine(line);
                   const delivery = deliveryLabel(line);
                   return (
                     <tr key={line.id} className="border-t">
@@ -172,7 +173,7 @@ export default function QuotePreviewPage() {
                             ? " · Cambio de marca"
                             : " · Equivalente"
                           : ""}
-                        {pending ? " · Por cotizar / Pendiente" : ""}
+                        {pending ? ` · ${buyerPendingLabel(line)}` : ""}
                         {delivery ? <div className="text-xs text-slate-600">{delivery}</div> : null}
                       </td>
                       <td className="vq-tabular px-2 py-2">

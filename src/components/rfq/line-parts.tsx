@@ -13,6 +13,7 @@ import {
   pendingReviewFlags,
   requiresNomDisclaimer,
 } from "@/lib/exception-review";
+import { isNotCarriedLine, NOT_IN_CATALOG_LABEL, UNREAD_LINE_LABEL } from "@/lib/not-carried";
 import { copperTtlLabel, formatPct } from "@/lib/money";
 import { plainSpanish } from "@/lib/plain-copy";
 import type { RfqWorkspaceResponse, WorkspaceQuoteLine } from "@/lib/types";
@@ -55,7 +56,7 @@ function isDraft(ctx: LineContext): boolean {
 
 /** Discarded and "Por cotizar" lines have no price to show or edit. */
 function isUnquoted(line: WorkspaceQuoteLine): boolean {
-  return line.status_override === "DISCARDED" || line.status_override === "POR_COTIZAR";
+  return line.status_override === "DISCARDED" || line.status_override === "POR_COTIZAR" || isNotCarriedLine(line);
 }
 
 export function lineReasons(line: WorkspaceQuoteLine) {
@@ -124,7 +125,11 @@ export function LineMatch({ line, ctx }: LinePartProps) {
           ctx.onOpenMatch(line.id);
         }}
       >
-        {line.sku ? `${line.sku.erp_code} · ${line.sku.canonical_brand}` : "Sin SKU identificado"}
+        {line.sku
+          ? `${line.sku.erp_code} · ${line.sku.canonical_brand}`
+          : line.unmatched_kind === "UNREAD"
+            ? UNREAD_LINE_LABEL
+            : NOT_IN_CATALOG_LABEL}
       </button>
       <div className="text-slate-500">{line.sku?.raw_description}</div>
       {matchReason(line) ? <div className={HINT}>{matchReason(line)}</div> : null}
@@ -269,11 +274,11 @@ export function LineAvailability({ line, ctx }: LinePartProps) {
           .map((branch) => `${branch.branch_code.replace("SUC_", "").replace("CEDIS_", "")}: ${branch.qty_available}`)
           .join(" | ") || "—"}
       </div>
-      {line.flags.includes("ZERO_STOCK") || line.qty_available_total <= 0 ? (
+      {line.matched_sku_id && (line.flags.includes("ZERO_STOCK") || line.qty_available_total <= 0) ? (
         <div className={`${NOTE} bg-rose-100 font-medium text-rose-800`}>
           {deliveryTimeCoversZeroStock(line) ? "Sin existencia" : "Sin existencia — indica el tiempo de entrega"}
         </div>
-      ) : line.qty_available_total < line.quoted_qty ? (
+      ) : line.matched_sku_id && line.qty_available_total < line.quoted_qty ? (
         <div className={`${NOTE} bg-amber-100 text-amber-950`}>
           Existencia insuficiente: pedido {line.quoted_qty} / disponible {line.qty_available_total}
         </div>
@@ -416,6 +421,9 @@ export function LineMargin({ line, ctx }: LinePartProps) {
 export function LineStateActions({ line, ctx }: LinePartProps) {
   if (!isDraft(ctx)) return null;
   const actions: Array<{ label: string; patch: Record<string, unknown> }> = [];
+  if (line.unmatched_kind === "NOT_IN_CATALOG" && !isUnquoted(line) && !line.matched_sku_id) {
+    actions.push({ label: "No lo manejamos", patch: { mark_not_carried: true } });
+  }
   if (line.traffic_light === "RED" && !isUnquoted(line)) {
     actions.push({ label: "Marcar Por Cotizar", patch: { status_override: "POR_COTIZAR" } });
   }

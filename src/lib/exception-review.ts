@@ -6,6 +6,7 @@ import {
   hasMountConflict,
   needsDeliveryReconfirm,
 } from "./delivery-time";
+import { isNotCarriedLine, unmatchedLineCopy } from "./not-carried";
 import type { WorkspaceQuoteLine } from "./types";
 
 export function isDiscardedLine(line: Pick<WorkspaceQuoteLine, "status_override">): boolean {
@@ -112,11 +113,12 @@ export interface LineAttentionReason {
 /** Why a yellow or red line needs a person, and what to do about it. */
 export function lineAttentionReasons(line: WorkspaceQuoteLine): LineAttentionReason[] {
   if (!line.matched_sku_id || line.match_type === "UNMATCHED") {
+    const copy = unmatchedLineCopy(line.unmatched_kind);
     return [
       {
         code: "UNMATCHED",
-        reason: "No se identificó un SKU del catálogo.",
-        action: "Búscalo en el catálogo o márcala Por Cotizar.",
+        reason: copy.reason,
+        action: copy.action,
       },
     ];
   }
@@ -153,8 +155,11 @@ export function lineAttentionReasons(line: WorkspaceQuoteLine): LineAttentionRea
   return reasons;
 }
 
-export function lineStatusLabel(line: Pick<WorkspaceQuoteLine, "status_override" | "traffic_light">): string {
+export function lineStatusLabel(
+  line: Pick<WorkspaceQuoteLine, "status_override" | "traffic_light" | "not_carried">,
+): string {
   if (isDiscardedLine(line)) return "Descartada";
+  if (isNotCarriedLine(line)) return "No lo manejamos";
   if (isPorCotizarLine(line)) return "Por cotizar";
   if (line.traffic_light === "GREEN") return "Verde";
   return line.traffic_light === "YELLOW" ? "Revisar" : "Bloqueada";
@@ -225,10 +230,10 @@ export function applyEffectiveTrafficLight(line: WorkspaceQuoteLine): WorkspaceQ
 }
 
 export function isExceptionLine(
-  line: Pick<WorkspaceQuoteLine, "status_override" | "traffic_light">,
+  line: Pick<WorkspaceQuoteLine, "status_override" | "traffic_light" | "not_carried">,
 ): boolean {
   if (isDiscardedLine(line)) return false;
-  if (isPorCotizarLine(line)) return true;
+  if (isNotCarriedLine(line) || isPorCotizarLine(line)) return true;
   return line.traffic_light === "RED" || line.traffic_light === "YELLOW";
 }
 

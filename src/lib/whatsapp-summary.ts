@@ -7,6 +7,7 @@ import {
   formatDateEsMx,
   formatQty,
   isApprovedForBuyer,
+  buyerUnpricedLabel,
   isUnpricedLine,
   lineDescription,
   substitutionLabel,
@@ -25,7 +26,7 @@ function shortDescription(line: WorkspaceQuoteLine): string {
 function lineText(line: WorkspaceQuoteLine, currency: Quote["currency"]): string {
   const label = substitutionLabel(line);
   const description = `${shortDescription(line)}${label ? ` (${label})` : ""}`;
-  if (isUnpricedLine(line)) return `${line.line_number}. ${description}: por cotizar`;
+  if (isUnpricedLine(line)) return `${line.line_number}. ${description}: ${buyerUnpricedLabel(line)}`;
   const delivery = deliveryLabel(line);
   const qty = line.pack_display ?? `${formatQty(line.quoted_qty)} ${line.quoted_uom}`;
   return `${line.line_number}. ${qty} · ${description}: ${formatMxn(line.line_total, currency)}${delivery ? ` · ${delivery}` : ""}`;

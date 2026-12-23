@@ -104,6 +104,10 @@ export interface WorkspaceQuoteLine extends Omit<QuoteLine, "candidate_alternati
   /** Why a photo/PDF line must be compared with the original. Null when the reading is clear. */
   reading_note?: string | null;
   reading_confirmed_by_user_id?: string | null;
+  /** Seller marked a catalog miss. The buyer text says "No lo manejamos". */
+  not_carried?: boolean;
+  /** Unmatched lines only: catalog miss vs unreadable text. */
+  unmatched_kind?: "NOT_IN_CATALOG" | "UNREAD" | null;
   /** Covers only this SKU, quantity, unit and these flags. Absent on drafts saved before it existed. */
   review_confirmation?: {
     user_id: string;
@@ -348,6 +352,7 @@ export interface PatchQuoteLineRequest {
   requested_uom?: string;
   discount_pct?: number;
   discard_line?: boolean;
+  mark_not_carried?: boolean;
   confirm_uom?: boolean;
   pack_size?: number;
   confirm_reading?: boolean;

@@ -456,7 +456,7 @@ export async function recordLostSale(
   if (!line) {
     throw new ApiError(404, "NOT_FOUND", "Línea de cotización no encontrada");
   }
-  if (line.status_override === "DISCARDED" || line.status_override === "POR_COTIZAR") {
+  if (line.status_override === "DISCARDED" || line.status_override === "POR_COTIZAR" || line.not_carried) {
     throw new ApiError(422, "LINE_NOT_PRICED", "Solo una línea cotizada activa puede marcarse como perdida");
   }
   const already = next.lostSaleEvents.find((event) => event.rfq_id === rfqId && event.line_id === line.id);

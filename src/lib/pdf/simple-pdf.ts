@@ -5,6 +5,7 @@ import {
   deliveryLabel,
   formatDateEsMx,
   formatQty,
+  buyerPendingLabel,
   isUnpricedLine,
   lineDescription,
   substitutionLabel,
@@ -91,7 +92,7 @@ export function renderSimpleQuotePdf(model: QuotePdfModel): Buffer {
   for (const line of model.lines.filter((l) => l.status_override !== "DISCARDED")) {
     const pending = isUnpricedLine(line);
     const label = substitutionLabel(line);
-    const desc = `${lineDescription(line)}${label ? ` · ${label}` : ""}${pending ? " · Por cotizar / Pendiente" : ""}`;
+    const desc = `${lineDescription(line)}${label ? ` · ${label}` : ""}${pending ? ` · ${buyerPendingLabel(line)}` : ""}`;
     rows.push(
       `${String(line.line_number).padEnd(3)} ${(line.sku?.erp_code ?? "-").padEnd(16)} ${
         pending ? "-" : line.pack_display ?? formatQty(line.quoted_qty)

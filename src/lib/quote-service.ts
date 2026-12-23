@@ -88,6 +88,7 @@ import type {
   StoredRfq,
   WorkspaceQuoteLine,
 } from "./types";
+import { isNotCarriedLine, stampUnmatchedKind } from "./not-carried";
 import { requestTitle } from "./plain-copy";
 import { quoteLabel } from "./quote-revision-view";
 import { buildWhatsAppSummary } from "./whatsapp-summary";
@@ -119,7 +120,7 @@ function pinsMatch(provided: string | undefined, expected: string): boolean {
 }
 
 function isLiveLine(line: WorkspaceQuoteLine): boolean {
-  return line.status_override !== "POR_COTIZAR" && line.status_override !== "DISCARDED";
+  return line.status_override !== "POR_COTIZAR" && line.status_override !== "DISCARDED" && !isNotCarriedLine(line);
 }
 
 export function allowedUomsForSku(sku: { selling_uom: string; base_uom?: string } | null): string[] {
@@ -415,6 +416,8 @@ function unmatchedLine(args: {
     reading_note: null,
     reading_confirmed_by_user_id: null,
     approval_snapshot: null,
+    not_carried: false,
+    unmatched_kind: null,
   };
 }
 
@@ -444,7 +447,9 @@ export function priceRfqLine(args: {
       requested_qty: args.requested_qty,
       requested_uom: args.requested_uom,
     });
-    return applyEffectiveTrafficLight({ ...line, ...args.preserve, id: args.preserve?.id ?? line.id });
+    return applyEffectiveTrafficLight(
+      stampUnmatchedKind({ ...line, ...args.preserve, id: args.preserve?.id ?? line.id }, rfqLine),
+    );
   }
 
   const sku = catalog.skuById.get(skuId);
@@ -851,6 +856,7 @@ export function matchAndPriceLines(args: {
       });
       unmatched.candidate_alternatives = candidates;
       unmatched.reading_note = item.reading_note ?? null;
+      stampUnmatchedKind(unmatched, rfqLine);
       if (args.golden_rfq_id) unmatched.id = goldenLineId(args.golden_rfq_id, item.line_number, "quote");
       quote_lines.push(unmatched);
       continue;
@@ -1125,7 +1131,13 @@ export async function listRfqs(
   const catalog = await loadSandboxCatalog();
   const items: RfqListItem[] = [];
   for (const stored of getStore(tenant.distributor_id).rfqs.values()) {
-    stored.quote_lines.forEach((line) => applyEffectiveTrafficLight(line));
+    stored.quote_lines.forEach((line) => {
+      stampUnmatchedKind(
+        line,
+        stored.rfq_lines.find((entry) => entry.id === line.rfq_line_id),
+      );
+      applyEffectiveTrafficLight(line);
+    });
     if (stored.rfq.distributor_id !== tenant.distributor_id) continue;
     if (query.status && stored.rfq.status !== query.status) continue;
     if (query.quote_status && stored.quote.status !== query.quote_status) continue;
@@ -1164,7 +1176,13 @@ export async function listRfqs(
 export async function getWorkspace(tenant: TenantContext, rfqId: string): Promise<RfqWorkspaceResponse> {
   await ensureSeededInbox(tenant);
   const stored = assertTenant(getStore(tenant.distributor_id).rfqs.get(rfqId), tenant.distributor_id);
-  stored.quote_lines.forEach((line) => applyEffectiveTrafficLight(line));
+  stored.quote_lines.forEach((line) => {
+    stampUnmatchedKind(
+      line,
+      stored.rfq_lines.find((entry) => entry.id === line.rfq_line_id),
+    );
+    applyEffectiveTrafficLight(line);
+  });
   const catalog = await loadSandboxCatalog();
   const customer = await resolveCustomer(tenant, catalog, stored.rfq.customer_id);
   const creditHold = creditHoldView(stored, customer);
@@ -1588,8 +1606,20 @@ export async function patchQuoteLine(
   const rfqLine = stored.rfq_lines.find((l) => l.id === current.rfq_line_id)!;
   const before = { ...current };
 
+  if (body.mark_not_carried) {
+    stampUnmatchedKind(current, rfqLine);
+    if (current.matched_sku_id || current.unmatched_kind !== "NOT_IN_CATALOG") {
+      throw new ApiError(
+        422,
+        "LINE_NOT_CARRIED_UNAVAILABLE",
+        "Solo una línea que no está en tu catálogo puede marcarse como No lo manejamos. Aclara la línea o busca el producto.",
+      );
+    }
+  }
+
   if (body.discard_line) current.status_override = "DISCARDED";
   else if (body.status_override) current.status_override = body.status_override;
+  if (body.status_override === "ACTIVE") current.not_carried = false;
 
   const nextSku = body.matched_sku_id === undefined ? current.matched_sku_id : body.matched_sku_id;
   const nextMatchType = resolvePatchedMatchType(current, nextSku, body.match_type);
@@ -1667,6 +1697,22 @@ export async function patchQuoteLine(
   });
   updated.discount_is_manual = discountIsManual;
   updated.discount_manual_sku_id = discountManualSkuId;
+  if (nextSku) {
+    updated.not_carried = false;
+    updated.unmatched_kind = null;
+  } else if (body.mark_not_carried) {
+    stampUnmatchedKind(updated, rfqLine);
+    updated.not_carried = true;
+    updated.status_override = "ACTIVE";
+    audit(tenant, "MARK_NOT_CARRIED", updated.id, {
+      raw_text: updated.raw_text,
+      requested_qty: updated.requested_qty,
+      requested_uom: updated.requested_uom,
+    });
+  } else {
+    updated.not_carried = Boolean(current.not_carried);
+    stampUnmatchedKind(updated, rfqLine);
+  }
 
   const packSizeChanged =
     (updated.pack_size_override ?? null) !== (current.pack_size_override ?? null) ||

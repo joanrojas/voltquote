@@ -98,7 +98,9 @@ export function QuoteWorkbench() {
         kind: "ok",
         text: payload.discard_line
           ? "Línea descartada. Puedes restaurarla en el filtro Descartadas."
-          : "Línea actualizada",
+          : payload.mark_not_carried
+            ? "Línea marcada: No lo manejamos. El resto de la cotización puede continuar."
+            : "Línea actualizada",
       });
       await queryClient.invalidateQueries({ queryKey: ["rfq", rfqId] });
       setBusyLine(null);
@@ -395,6 +397,10 @@ export function QuoteWorkbench() {
         onPorCotizar={() => {
           if (!active) return;
           patch.mutate({ lineId: active.id, status_override: "POR_COTIZAR" });
+        }}
+        onNotCarried={() => {
+          if (!active) return;
+          patch.mutate({ lineId: active.id, mark_not_carried: true });
         }}
         onRestore={() => {
           if (!active) return;

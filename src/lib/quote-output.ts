@@ -1,5 +1,6 @@
 import type { CanonicalCustomerRecord, Quote } from "@voltquote/schema";
 import { isPorCotizarLine, requiresNomDisclaimer } from "./exception-review";
+import { isNotCarriedLine, NOT_CARRIED_BUYER_LABEL } from "./not-carried";
 import { confirmedDeliveryTime } from "./delivery-time";
 import type { WorkspaceQuoteLine } from "./types";
 
@@ -14,7 +15,15 @@ export function isApprovedForBuyer(quote: Pick<Quote, "status" | "approved_by_us
 }
 
 export function isUnpricedLine(line: WorkspaceQuoteLine): boolean {
-  return isPorCotizarLine(line) || !line.matched_sku_id || Boolean(line.uom_error);
+  return isPorCotizarLine(line) || isNotCarriedLine(line) || !line.matched_sku_id || Boolean(line.uom_error);
+}
+
+export function buyerUnpricedLabel(line: WorkspaceQuoteLine): string {
+  return isNotCarriedLine(line) ? NOT_CARRIED_BUYER_LABEL : "por cotizar";
+}
+
+export function buyerPendingLabel(line: WorkspaceQuoteLine): string {
+  return isNotCarriedLine(line) ? NOT_CARRIED_BUYER_LABEL : "Por cotizar / Pendiente";
 }
 
 export function quoteQtyLabel(line: WorkspaceQuoteLine): string {
