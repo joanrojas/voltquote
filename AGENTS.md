@@ -11,13 +11,13 @@ Live app: https://voltquote-hazel.vercel.app
 | `packages/schema` | Canonical TypeScript contracts, Zod validators, Postgres + pgvector migrations, RLS lint. Tenant tables live in `packages/schema/migrations/`. |
 | `packages/pricing` | Deterministic Decimal/centavos engine: list prices, discounts, USD/MXN FX, 16% IVA, UoM, 48h copper TTLs, stock, margin floors, discount ceilings. |
 | `packages/sandbox` | Seed generator for the demo tenant: SKUs, curated `BrandEquivalent` pairs, Golden RFQs, ERP CSV/Excel fixtures. Output lands in `data/sandbox/` via `npm run seed`. |
-| `services/ai-matching` | One-hop enrichment, slang dictionary, BM25/trigram matcher, eval harness. LLMs may extract or rank text only. |
+| `services/ai-matching` | One-hop enrichment, slang dictionary, BM25/trigram matcher, eval harness. LLMs may extract or rank text only. The AI reader (`src/reader.ts`) stays in shadow; see Zero LLM Math. |
 | `services/erp-connectors` | Read-only canonical ingest API, Tier 1 CSV/Excel/Microsip mapper, outbound ERP quote templates. CFDI fields are pass-through metadata. |
 | `agents/windows-sync-agent` | Tier 2 Go Windows sync agent: read-only ERP views, HTTPS push. Currently a scaffold: its ERP views are not yet verified against a pilot ERP database (see its README). Run Go tests and the `windows/amd64` build when this tree changes. |
-| `app/` | Next.js App Router pages and route handlers (`app/api/**`, `app/rfqs/**`, `app/clientes/**`, `app/perdidas/**`, `app/catalog/import/**`, `app/api/webhooks/**`). SSR pages must render; they must never return HTTP 401. |
+| `app/` | Next.js App Router pages and route handlers (`app/api/**` including `app/api/catalog/refresh/**`, `app/rfqs/**` including `app/rfqs/[id]/preview`, `app/clientes/**`, `app/perdidas/**`, `app/catalog/import/**`, `app/tablero` read-only owner dashboard, `app/entrar` signed-out demo entry, public `app/privacy` and `app/data-deletion`, `app/api/webhooks/**`). SSR pages must render; they must never return HTTP 401. |
 | `src/` | Shared web libraries and UI (`src/lib/**`, `src/components/**`): tenant/viewer identity, PIN lockout, upload caps, BFF quote service, PDF, money display helpers, signed inbound email & WhatsApp Cloud API intake (`src/lib/inbound/**`), customer directory (`customer-service.ts`), lost-sale tracking (`lost-sales.ts`), ERP order export (`erp-order-export.ts`), and catalog import (`catalog-import.ts`). |
 | `apps/web` | Workspace wrapper. `apps/web/app` and `apps/web/src` symlink to the root `app/` and `src/` trees. Vitest lives in `apps/web/test/`. |
-| `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`, `ci-path-filter.mjs`, `roadmap.mjs`, `dev-board.mjs`). Prefer scripts over prose-only checks. |
+| `scripts/` | Deterministic repo scripts (`db-migrate.sh`, `dev-bootstrap.sh`, `check-agents-md.mjs`, `ci-path-filter.mjs`, `roadmap.mjs`, `dev-board.mjs`, `copy-workspace-rows.mjs`). Prefer scripts over prose-only checks. |
 | `roadmap/` | Structured backlog source of truth (`BACKLOG.json`, `BACKLOG.schema.json`) and the offline viewer `Mapa_VoltQuote.html`. |
 | `tests/` | Playwright E2E (`tests/e2e/`), roadmap unit tests (`tests/roadmap.test.mjs`), and `tests/dev-board.test.ts`. Production-parity runs use `npm run build` + `next start`, not `next dev`. |
 | `.github/workflows/` | CI (`ci.yml`), QA-approved auto-merge (`auto-merge.yml`) and PR scope/label guardrails (`pr-factory-guardrails.yml`). `.github/CODEOWNERS` assigns `.github/**` and `scripts/pr-factory-guard.mjs` to `@joanrojas`. |
@@ -29,7 +29,9 @@ Working demo tenant: **Distribuidora Eléctrica del Norte — Demo**.
 
 ### Zero LLM Math
 
-All list prices, discounts, USD/MXN FX, 16% IVA, UoM (`M` / `RLL100` / `CAR1000` / `PZA`), 48h copper TTLs, stock, and margin floors run in `packages/pricing` using exact Decimal/centavos arithmetic. LLMs may extract or rank text. They must never compute money, quantities, tax, FX, or eligibility. Client UI and BFF helpers may format values that `packages/pricing` already computed; they must not recompute them.
+All list prices, discounts, USD/MXN FX, 16% IVA, UoM (`M` / `RLL100` / `CAR1000` / `PZA`), 48h copper TTLs, stock, and margin floors run in `packages/pricing` using exact Decimal/centavos arithmetic. `caja` / `cajas` convert with the catalog pack size (`Piezas por caja`); never assume a box holds 10, and a missing pack size is a seller question that leaves the line unpriced. LLMs may extract or rank text. They must never compute money, quantities, tax, FX, or eligibility. Client UI and BFF helpers may format values that `packages/pricing` already computed; they must not recompute them.
+
+The AI reader (`services/ai-matching/src/reader.ts`) runs in shadow only: `npm run eval` compares it with the rules (and scores the 150-message counter set in `COUNTER_BASELINE.md`), `src/index.ts` does not export it, and no quote uses it. Every extracted value must be a supported span of the buyer message. Do not wire the AI reader into quoting without an explicit roadmap task and human review. Scorecard: `services/ai-matching/READER_SCORECARD.md`.
 
 ### One-Hop Enrichment
 
@@ -46,7 +48,7 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 - API routes answer errors through `toErrorResponse(error, request)`. An unexpected error gets one log entry from `src/lib/error-log.ts` and a reference the seller also sees. Never log an error's message: Postgres, JSON and Zod messages can quote customer data.
 - Inbound webhooks (`app/api/webhooks/email/inbound/route.ts`, `app/api/webhooks/whatsapp/route.ts`) are fail-closed. They must verify signatures with `crypto.timingSafeEqual` (`src/lib/inbound/verify.ts`: Postmark HMAC/shared-secret, Resend/Svix replay-window, Meta `X-Hub-Signature-256`), enforce 5 MB attachment and spreadsheet zip-bomb/row-expansion caps (`src/lib/inbound/limits.ts`), and deduplicate deliveries (`src/lib/inbound/idempotency.ts`).
 - Photo and 1-page PDF intake (`src/lib/inbound/document-intake.ts`) checks the magic bytes, rejects encrypted, multi-page or active PDFs and, when `MALWARE_SCAN_URL` is set, scans fail-closed. The vision model returns text only. Any doubt about quantity, unit or legibility sets `reading_note`, which keeps the line out of green and blocks approval until a person confirms it.
-- Original photos and PDFs live in `rfq_source_file`, never in `workspace_snapshot`. The insert shares the snapshot transaction, and the app role cannot update or delete it.
+- Original photos and PDFs live in `rfq_source_file`, never in `workspace_snapshot`. The insert shares the snapshot transaction, and the app role cannot update or delete it. Scan and inspect originals (`src/lib/original-document.ts`) before persist or serve; `GET /api/rfqs/[id]/source` re-runs those checks. Unsafe originals are omitted and named in `source_preview.warnings`.
 
 ### Buyer & Intake Integrity
 
@@ -54,6 +56,7 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 - Changing the buyer (`assignQuoteCustomer`) reprices every line through `packages/pricing` and drops negotiated discounts and price approvals.
 - A quote has one `StoredRfq` entry with one current version. Reopening an approved or sent quote, by the rep or for expired copper, goes through `openDraftRevision` (`src/lib/quote-revisions.ts`), which archives the approved version unchanged in `stored.revisions`. Never edit that archive or count it in the inbox, follow-up or analytics. `WON`, `LOST` and ERP-exported quotes cannot be revised.
 - Every attached source goes through `src/lib/inbound/rfq-sources.ts`. Whatever cannot be used is named in `source_preview.warnings`, never dropped silently.
+- Not-carried lines (`not_carried`, "No lo manejamos") resolve approval gates like Por Cotizar, stay out of the RED lane, carry no price in PDF or preview, and stay in the WhatsApp text past the 15-line limit. Gates, totals, losses and analytics must use shared `isLiveLine` (`src/lib/exception-review.ts`).
 
 ### Postgres BFF Persistence Invariant
 
@@ -63,6 +66,7 @@ Enrich each distributor's ERP catalog directly into tenant-scoped `Sku`. There i
 - Hosted Postgres TLS always verifies certificates. Supabase hosts trust the bundled root in `src/lib/supabase-ca.ts`; `DATABASE_CA_CERT` or `PGSSLROOTCERT` override it. `sslmode` in a connection string overwrites the `ssl` option in `pg`, so build pool config with `poolConfigForUrl`.
 - Imported catalogs live in `catalog_import_sku` and `catalog_import_state` (`src/lib/catalog-store.ts`), never in `workspace_snapshot`. `loadSandboxCatalog` checks the saved revision on every call and fails closed; do not cache around it. Reads that may run inside an open tenant transaction use `withAmbientClient`, because the pool has two clients. Work that many requests start at once (catalog refresh, inbox seed) goes through `createRunSharer` (`src/lib/share-run.ts`): waiting requests hold no connection and never join a run that started before they asked.
 - Add a `npm run test:db` conflict-rollback regression test for every new Postgres BFF write path.
+- `scripts/copy-workspace-rows.mjs` idempotently copies `workspace_snapshot` into the tenant-keyed RLS tables from `013_workspace_rows.sql` and compares. The app still reads and writes `workspace_snapshot`; those tables are not the source of truth. The script runs per tenant as `voltquote_app` with `app.distributor_id` set, keeps audit append-only, and rejects a missing or flag-like `--distributor-id`. Do not auto-apply `013_workspace_rows.sql` to production.
 
 ### Hard Electrical Safety
 
@@ -75,6 +79,7 @@ Never auto-swap incompatible mounts or series (for example Square D QO vs Siemen
 - ERP write/export happens ONLY on buyer-confirmed `WON` quotes.
 - CFDI 4.0 timbrado stays inside the ERP.
 - Use the official Meta WhatsApp Business Cloud API only. No personal-WhatsApp QR scrapers.
+- Seller send of an approved quote opens the buyer's WhatsApp through official `wa.me` or the phone share menu. VoltQuote cannot see that send; the quote becomes `SENT` only when the seller confirms.
 
 ## Engineering & Quality Rules
 
@@ -83,7 +88,15 @@ Never auto-swap incompatible mounts or series (for example Square D QO vs Siemen
 - Typed API boundaries: Zod-validate every API route and webhook body/query. Reject invalid input with 400 and a Spanish error envelope. Never return HTTP 401 on SSR pages (`app/**/page.tsx`, layouts). Unauthenticated hosted viewers see a rendered signed-out state; API routes may return 401.
 - **1-Bug = 1-Regression Test.** Every bug fix adds a unit or Playwright regression test that would have caught the bug.
 - Production parity: verify UI and routing against a production build (`next start` / `npm start`). Playwright boots the production server unless `VOLTQUOTE_E2E_URL` is set. Use the targeted local checks below and let CI run the full suite.
+- Local Node is pinned by `.node-version` to 22 to match CI. `t3.json` gives new T3 threads a worktree and runs `npm ci` on create.
 - Zero silent UI failures. Surface actionable Spanish error states and toasts. Do not swallow API errors in the client.
+
+### Local commands
+
+- `npm run db:up` / `npm run db:down` — start or stop local Postgres with Docker Compose.
+- `npm run dev:bootstrap` — write `.env` from `.env.example` if needed, install if needed, then `db:up`, `db:migrate`, and `seed`.
+- `npm run test:go` — Go tests and the `windows/amd64` build for `agents/windows-sync-agent`.
+- `npm run roadmap:render` — regenerate `roadmap/Mapa_VoltQuote.html`.
 
 ## PR, Merge Train & QA-Approved Auto-Merge Protocol
 
