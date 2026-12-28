@@ -121,8 +121,46 @@ export function loadDemoChannelRoutes(): ChannelRouteRecord[] {
   }));
 }
 
+const DEMO_WHATSAPP_SANDBOX_ROUTE_ID = "00000000-0000-4000-8000-00000000a001";
+const DEMO_WHATSAPP_TENANT_B_ROUTE_ID = "00000000-0000-4000-8000-00000000a002";
+
+/**
+ * Receiving Meta phone_number_id values are stored lowercase in channel_routes.
+ * Sender wa_id values never select the tenant.
+ */
+export function normalizeWhatsAppPhoneNumberId(raw: string): string | null {
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized || /\s/.test(normalized)) return null;
+  return normalized;
+}
+
+function envWhatsAppChannelRoutes(): ChannelRouteRecord[] {
+  const routes: ChannelRouteRecord[] = [];
+  const sandboxPhone = normalizeWhatsAppPhoneNumberId(process.env.WHATSAPP_PHONE_NUMBER_ID ?? "");
+  const tenantBPhone = normalizeWhatsAppPhoneNumberId(process.env.WHATSAPP_PHONE_NUMBER_ID_TENANT_B ?? "");
+  if (sandboxPhone) {
+    routes.push({
+      id: DEMO_WHATSAPP_SANDBOX_ROUTE_ID,
+      distributor_id: SANDBOX_DISTRIBUTOR_ID,
+      channel: "whatsapp",
+      address_or_phone_id: sandboxPhone,
+      active: true,
+    });
+  }
+  if (tenantBPhone && tenantBPhone !== sandboxPhone) {
+    routes.push({
+      id: DEMO_WHATSAPP_TENANT_B_ROUTE_ID,
+      distributor_id: TENANT_B_ID,
+      channel: "whatsapp",
+      address_or_phone_id: tenantBPhone,
+      active: true,
+    });
+  }
+  return routes;
+}
+
 function currentRouteTable(): ChannelRouteRecord[] {
-  return routeTableOverride ?? loadDemoChannelRoutes();
+  return routeTableOverride ?? [...loadDemoChannelRoutes(), ...envWhatsAppChannelRoutes()];
 }
 
 function knownTenants(): Set<string> {
@@ -397,6 +435,67 @@ export function resolveInboundEmailDistributor(
   if (outcome.status === "matched") return outcome.match;
   if (outcome.status === "disabled") disabledRoute();
   unmapped();
+}
+
+/**
+ * Resolve the receiving WhatsApp phone_number_id through channel_routes.
+ * Unknown or disabled receiving numbers fail closed and never fall back to
+ * INBOUND_DEFAULT_DISTRIBUTOR_ID or another tenant.
+ */
+export function resolveInboundWhatsAppDistributor(
+  phoneNumberId: string,
+  routes: ChannelRouteRecord[] = currentRouteTable(),
+): ChannelRouteMatch {
+  const phone = normalizeWhatsAppPhoneNumberId(phoneNumberId);
+  if (!phone) {
+    throw new ApiError(400, "VALIDATION_ERROR", "El phone_number_id de WhatsApp es inválido");
+  }
+
+  const hits: ChannelRouteRecord[] = [];
+  let sawDisabled = false;
+  for (const route of routes) {
+    if (route.channel !== "whatsapp") continue;
+    const canonical = normalizeWhatsAppPhoneNumberId(route.address_or_phone_id);
+    if (!canonical || canonical !== phone) continue;
+    if (!route.active) {
+      sawDisabled = true;
+      continue;
+    }
+    hits.push(route);
+  }
+
+  if (hits.length === 0) {
+    inboundLog("inbound_channel_route_rejected", {
+      channel: "whatsapp",
+      reason: sawDisabled ? "disabled" : "unknown",
+    });
+    if (sawDisabled) disabledRoute();
+    unmapped("El número receptor de WhatsApp no está mapeado a un tenant");
+  }
+
+  const tenants = new Set<string>();
+  for (const route of hits) {
+    tenants.add(assertRouteTenant(route));
+  }
+  if (tenants.size > 1) {
+    inboundLog("inbound_channel_route_rejected", {
+      channel: "whatsapp",
+      reason: "ambiguous",
+    });
+    throw new ApiError(403, "TENANT_UNMAPPED", "El número receptor de WhatsApp apunta a más de un tenant");
+  }
+
+  const resolved: ChannelRouteMatch = {
+    distributor_id: [...tenants][0]!,
+    route_id: hits[0]!.id,
+    match: "exact",
+  };
+  inboundLog("inbound_channel_route_resolved", {
+    channel: "whatsapp",
+    distributor_id: resolved.distributor_id,
+    match: resolved.match,
+  });
+  return resolved;
 }
 
 /**
