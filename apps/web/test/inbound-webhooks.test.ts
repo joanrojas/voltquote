@@ -10,12 +10,18 @@ import { parseInboundEmailPayload, extractInboundBom } from "../src/lib/inbound/
 import { extractPdfTextLayer, inspectZipArchive } from "../src/lib/inbound/limits";
 import { resolveInboundDistributor } from "../src/lib/inbound/idempotency";
 import {
+  resetChannelRouteTable,
+  resolveInboundWhatsAppDistributor,
+  setChannelRouteTable,
+  type ChannelRouteRecord,
+} from "../src/lib/inbound/channel-routes";
+import {
   GraphMediaFetcher,
   assertAllowedMetaMediaUrl,
   setWhatsAppExtractors,
 } from "../src/lib/inbound/whatsapp-parser";
+import { createCustomer, UNASSIGNED_CUSTOMER } from "../src/lib/customer-service";
 import { getWorkspace, listRfqs } from "../src/lib/quote-service";
-import { UNASSIGNED_CUSTOMER } from "../src/lib/customer-service";
 import { loadSandboxCatalog } from "../src/lib/sandbox-data";
 import { sandboxNow } from "../src/lib/pricing-bridge";
 import { MAX_UPLOAD_BYTES } from "../src/lib/upload-limits";
@@ -42,6 +48,7 @@ const ORIGINAL_ENV = {
   WHATSAPP_VERIFY_TOKEN: process.env.WHATSAPP_VERIFY_TOKEN,
   WHATSAPP_PHONE_NUMBER_ID: process.env.WHATSAPP_PHONE_NUMBER_ID,
   WHATSAPP_PHONE_NUMBER_ID_TENANT_B: process.env.WHATSAPP_PHONE_NUMBER_ID_TENANT_B,
+  WHATSAPP_ACCESS_TOKEN: process.env.WHATSAPP_ACCESS_TOKEN,
   INBOUND_DEFAULT_DISTRIBUTOR_ID: process.env.INBOUND_DEFAULT_DISTRIBUTOR_ID,
   INBOUND_SENDER_ALLOWLIST: process.env.INBOUND_SENDER_ALLOWLIST,
 };
@@ -253,13 +260,77 @@ function zipBombBuffer(): Buffer {
   return Buffer.concat([localFull, centralFull, eocd]);
 }
 
+function whatsappRoute(overrides: Partial<ChannelRouteRecord> = {}): ChannelRouteRecord {
+  return {
+    id: "00000000-0000-4000-8000-00000000a101",
+    distributor_id: SANDBOX_DISTRIBUTOR_ID,
+    channel: "whatsapp",
+    address_or_phone_id: WA_PHONE,
+    active: true,
+    ...overrides,
+  };
+}
+
+function chunkedBytes(total: number, fill = 65): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      const chunk = 64 * 1024;
+      let sent = 0;
+      while (sent < total) {
+        const size = Math.min(chunk, total - sent);
+        controller.enqueue(new Uint8Array(size).fill(fill));
+        sent += size;
+      }
+      controller.close();
+    },
+  });
+}
+
+function mockGraphMedia(args: {
+  mime: string;
+  body: Buffer | ReadableStream<Uint8Array>;
+  fileSize?: number;
+  contentLength?: string | null;
+  token?: string;
+}) {
+  const originalFetch = globalThis.fetch;
+  const token = args.token ?? "graph-media-test-token";
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes("graph.facebook.com")) {
+      return new Response(
+        JSON.stringify({
+          url: "https://lookaside.fbsbx.com/whatsapp_business/attachments/?mid=sandbox",
+          mime_type: args.mime,
+          ...(args.fileSize !== undefined ? { file_size: args.fileSize } : {}),
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    if (url.includes("lookaside.fbsbx.com")) {
+      const headers = new Headers({ "content-type": args.mime });
+      if (args.contentLength) headers.set("content-length", args.contentLength);
+      return new Response(args.body, { status: 200, headers });
+    }
+    throw new Error(`unexpected fetch ${url}`);
+  }) as typeof fetch;
+  return {
+    token,
+    restore() {
+      globalThis.fetch = originalFetch;
+    },
+  };
+}
+
 describe("signed inbound email and WhatsApp webhooks", () => {
   beforeEach(() => {
     resetAll();
+    resetChannelRouteTable();
     applyTestEnv();
   });
 
   afterEach(() => {
+    resetChannelRouteTable();
     for (const [key, value] of Object.entries(ORIGINAL_ENV)) {
       restoreEnv(key, value);
     }
@@ -512,6 +583,14 @@ describe("signed inbound email and WhatsApp webhooks", () => {
       ),
     );
     expect(bad.status).toBe(403);
+
+    const invalidQuery = await whatsappGet(
+      new Request("http://voltquote.local/api/webhooks/whatsapp?hub.mode=unsubscribe&hub.verify_token=x"),
+    );
+    expect(invalidQuery.status).toBe(400);
+    const invalidJson = (await invalidQuery.json()) as { error?: { code?: string; message?: string } };
+    expect(invalidJson.error?.code).toBe("VALIDATION_ERROR");
+    expect(invalidJson.error?.message).toMatch(/verificación de WhatsApp inválida/i);
   });
 
   it("fails closed on missing or invalid WhatsApp POST signatures", async () => {
@@ -877,5 +956,273 @@ describe("signed inbound email and WhatsApp webhooks", () => {
     expect(json.ignored).toBeGreaterThan(0);
     const workspace = await getWorkspace(await sandboxTenant(), json.results[0]!.rfq_id);
     expect(workspace.rfq.channel).toBe("WHATSAPP");
+  });
+
+  it("routes a registered receiving phone_number_id through channel_routes and ignores unregistered numbers", async () => {
+    setChannelRouteTable([
+      whatsappRoute(),
+      whatsappRoute({
+        id: "00000000-0000-4000-8000-00000000a102",
+        distributor_id: TENANT_B_ID,
+        address_or_phone_id: WA_PHONE_B,
+      }),
+    ]);
+    expect(resolveInboundWhatsAppDistributor(WA_PHONE).distributor_id).toBe(SANDBOX_DISTRIBUTOR_ID);
+    expect(resolveInboundWhatsAppDistributor(WA_PHONE_B).distributor_id).toBe(TENANT_B_ID);
+    expect(() => resolveInboundWhatsAppDistributor("phone-unregistered")).toThrow(/no está mapeado/);
+
+    process.env.INBOUND_DEFAULT_DISTRIBUTOR_ID = SANDBOX_DISTRIBUTOR_ID;
+    const sandboxBefore = (await listRfqs(await sandboxTenant(), { channel: "WHATSAPP" })).map((item) => item.rfq.id);
+    const tenantBBefore = (await listRfqs(tenantB(), { channel: "WHATSAPP" })).map((item) => item.rfq.id);
+    const unknownBody = JSON.stringify(
+      whatsappTextPayload({
+        id: "wamid.UNREG1",
+      }),
+    ).replace(WA_PHONE, "phone-unregistered");
+    const unknown = await whatsappPost(
+      jsonRequest("http://voltquote.local/api/webhooks/whatsapp", unknownBody, {
+        "x-hub-signature-256": whatsappSignature(unknownBody),
+      }),
+    );
+    expect(unknown.status).toBe(404);
+    expect(((await unknown.json()) as { error?: { code?: string } }).error?.code).toBe("TENANT_UNMAPPED");
+    expect((await listRfqs(await sandboxTenant(), { channel: "WHATSAPP" })).map((item) => item.rfq.id)).toEqual(
+      sandboxBefore,
+    );
+    expect((await listRfqs(tenantB(), { channel: "WHATSAPP" })).map((item) => item.rfq.id)).toEqual(tenantBBefore);
+  });
+
+  it("opens an unknown WhatsApp sender as Cliente sin asignar and never leaks into another tenant", async () => {
+    const tenant = await sandboxTenant();
+    await createCustomer(tenant, {
+      commercial_name: "Comprador Norte",
+      commercial_terms: "CONTADO",
+      default_discount_pct: 5,
+      contact_name: "Ana",
+      whatsapp_phone: "81 1234 5678",
+    });
+    setChannelRouteTable([
+      whatsappRoute(),
+      whatsappRoute({
+        id: "00000000-0000-4000-8000-00000000a102",
+        distributor_id: TENANT_B_ID,
+        address_or_phone_id: WA_PHONE_B,
+      }),
+    ]);
+
+    const unknownPayload = whatsappTextPayload({
+      from: "5218100000000",
+      id: "wamid.UNKNOWN-SENDER",
+    });
+    const unknownBody = JSON.stringify(unknownPayload);
+    const unknownResponse = await whatsappPost(
+      jsonRequest("http://voltquote.local/api/webhooks/whatsapp", unknownBody, {
+        "x-hub-signature-256": whatsappSignature(unknownBody),
+      }),
+    );
+    expect(unknownResponse.status).toBe(200);
+    const unknownJson = (await unknownResponse.json()) as { results: Array<{ rfq_id: string }> };
+    const unknownWorkspace = await getWorkspace(tenant, unknownJson.results[0]!.rfq_id);
+    expect(unknownWorkspace.rfq.customer_id).toBeNull();
+    expect(unknownWorkspace.rfq.distributor_id).toBe(SANDBOX_DISTRIBUTOR_ID);
+    expect(UNASSIGNED_CUSTOMER.legal_name).toBe("Cliente sin asignar");
+
+    const tenantBPayload = {
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                messaging_product: "whatsapp",
+                metadata: { phone_number_id: WA_PHONE_B },
+                messages: [
+                  {
+                    from: "5218112345678",
+                    id: "wamid.TENANT-B-UNKNOWN",
+                    type: "text",
+                    text: { body: "3 pastillas QO de 20" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const tenantBBody = JSON.stringify(tenantBPayload);
+    const tenantBResponse = await whatsappPost(
+      jsonRequest("http://voltquote.local/api/webhooks/whatsapp", tenantBBody, {
+        "x-hub-signature-256": whatsappSignature(tenantBBody),
+      }),
+    );
+    expect(tenantBResponse.status).toBe(200);
+    const tenantBJson = (await tenantBResponse.json()) as { results: Array<{ rfq_id: string }> };
+    const tenantBWorkspace = await getWorkspace(tenantB(), tenantBJson.results[0]!.rfq_id);
+    expect(tenantBWorkspace.rfq.customer_id).toBeNull();
+    expect(tenantBWorkspace.rfq.distributor_id).toBe(TENANT_B_ID);
+    const sandboxItems = await listRfqs(tenant, { channel: "WHATSAPP" });
+    expect(sandboxItems.some((item) => item.rfq.id === tenantBJson.results[0]!.rfq_id)).toBe(false);
+    const tenantBItems = await listRfqs(tenantB(), { channel: "WHATSAPP" });
+    expect(tenantBItems.some((item) => item.rfq.id === tenantBJson.results[0]!.rfq_id)).toBe(true);
+  });
+
+  it("downloads audio/ogg, image/jpeg, .xlsx, and .pdf from the official Graph API under the 5 MB cap", async () => {
+    const xlsx = await bomXlsx();
+    const pdf = simplePdf("3 pastillas QO de 20");
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("foto whatsapp")]);
+    const ogg = Buffer.from("OggS-voice-note");
+    const fixtures: Array<{ mime: string; buffer: Buffer }> = [
+      { mime: "audio/ogg", buffer: ogg },
+      { mime: "image/jpeg", buffer: jpeg },
+      { mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: xlsx },
+      { mime: "application/pdf", buffer: pdf },
+    ];
+
+    for (const fixture of fixtures) {
+      const mock = mockGraphMedia({ mime: fixture.mime, body: fixture.buffer, contentLength: null });
+      try {
+        const media = await new GraphMediaFetcher(mock.token).fetchMedia(`media-${fixture.mime}`);
+        expect(media.mime).toBe(fixture.mime);
+        expect(media.buffer.equals(fixture.buffer)).toBe(true);
+        expect(media.buffer.byteLength).toBeLessThanOrEqual(MAX_UPLOAD_BYTES);
+      } finally {
+        mock.restore();
+      }
+    }
+
+    setWhatsAppExtractors({
+      audioTranscriber: {
+        async transcribe() {
+          return "3 pastillas QO de 20";
+        },
+      },
+      imageExtractor: {
+        async extractText() {
+          return "3 pastillas QO de 20";
+        },
+      },
+    });
+    process.env.WHATSAPP_ACCESS_TOKEN = "graph-media-test-token";
+
+    const cases: Array<{
+      id: string;
+      type: "audio" | "image" | "document";
+      mime: string;
+      buffer: Buffer;
+      extra: Record<string, unknown>;
+    }> = [
+      {
+        id: "wamid.MEDIA-OGG",
+        type: "audio",
+        mime: "audio/ogg",
+        buffer: ogg,
+        extra: { audio: { id: "media-ogg", mime_type: "audio/ogg", voice: true } },
+      },
+      {
+        id: "wamid.MEDIA-JPEG",
+        type: "image",
+        mime: "image/jpeg",
+        buffer: jpeg,
+        extra: { image: { id: "media-jpeg", mime_type: "image/jpeg" } },
+      },
+      {
+        id: "wamid.MEDIA-XLSX",
+        type: "document",
+        mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        buffer: xlsx,
+        extra: {
+          document: {
+            id: "media-xlsx",
+            mime_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            filename: "lista.xlsx",
+          },
+        },
+      },
+      {
+        id: "wamid.MEDIA-PDF",
+        type: "document",
+        mime: "application/pdf",
+        buffer: pdf,
+        extra: { document: { id: "media-pdf", mime_type: "application/pdf", filename: "lista.pdf" } },
+      },
+    ];
+
+    for (const mediaCase of cases) {
+      const mock = mockGraphMedia({ mime: mediaCase.mime, body: mediaCase.buffer, contentLength: null });
+      try {
+        const payload = {
+          object: "whatsapp_business_account",
+          entry: [
+            {
+              changes: [
+                {
+                  value: {
+                    messaging_product: "whatsapp",
+                    metadata: { phone_number_id: WA_PHONE },
+                    messages: [{ from: "5218100000000", id: mediaCase.id, type: mediaCase.type, ...mediaCase.extra }],
+                  },
+                },
+              ],
+            },
+          ],
+        };
+        const body = JSON.stringify(payload);
+        const response = await whatsappPost(
+          jsonRequest("http://voltquote.local/api/webhooks/whatsapp", body, {
+            "x-hub-signature-256": whatsappSignature(body),
+          }),
+        );
+        expect(response.status).toBe(200);
+        const json = (await response.json()) as { results: Array<{ rfq_id: string }> };
+        const workspace = await getWorkspace(await sandboxTenant(), json.results[0]!.rfq_id);
+        expect(workspace.rfq.channel).toBe("WHATSAPP");
+        expect(workspace.rfq.customer_id).toBeNull();
+        expect(workspace.rfq_lines.length).toBeGreaterThan(0);
+      } finally {
+        mock.restore();
+      }
+    }
+    delete process.env.WHATSAPP_ACCESS_TOKEN;
+  });
+
+  it("rejects Graph API media over 5 MB for audio/ogg, image/jpeg, .xlsx, and .pdf even without Content-Length", async () => {
+    const oversized = MAX_UPLOAD_BYTES + 1;
+    const mimes = [
+      "audio/ogg",
+      "image/jpeg",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "application/pdf",
+    ];
+    for (const mime of mimes) {
+      const declared = mockGraphMedia({
+        mime,
+        body: Buffer.from("tiny"),
+        fileSize: oversized,
+        contentLength: null,
+      });
+      try {
+        await expect(new GraphMediaFetcher(declared.token).fetchMedia(`declared-${mime}`)).rejects.toMatchObject({
+          status: 413,
+          code: "PAYLOAD_TOO_LARGE",
+        });
+      } finally {
+        declared.restore();
+      }
+
+      const streamed = mockGraphMedia({
+        mime,
+        body: chunkedBytes(oversized),
+        contentLength: null,
+      });
+      try {
+        await expect(new GraphMediaFetcher(streamed.token).fetchMedia(`stream-${mime}`)).rejects.toMatchObject({
+          status: 413,
+          code: "PAYLOAD_TOO_LARGE",
+        });
+      } finally {
+        streamed.restore();
+      }
+    }
   });
 });

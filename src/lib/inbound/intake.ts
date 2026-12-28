@@ -8,10 +8,9 @@ import {
   lookupInboundMessage,
   lookupThreadRfq,
   recordInboundMessage,
-  resolveInboundDistributor,
   type InboundChannel,
 } from "./idempotency";
-import { resolveLiveInboundEmailDistributor } from "./channel-routes";
+import { resolveInboundWhatsAppDistributor, resolveLiveInboundEmailDistributor } from "./channel-routes";
 import {
   handleCatalogInboundEmail,
   isCatalogInboundRecipient,
@@ -179,7 +178,7 @@ export async function handleInboundWhatsApp(
     if (!message.phoneNumberId) {
       throw new ApiError(400, "VALIDATION_ERROR", "El webhook de WhatsApp no incluye phone_number_id");
     }
-    const distributorId = await resolveInboundDistributor({ phoneNumberId: message.phoneNumberId });
+    const distributorId = resolveInboundWhatsAppDistributor(message.phoneNumberId).distributor_id;
     const existing = await lookupInboundMessage("WHATSAPP", distributorId, message.messageId);
     if (existing) {
       results.push({

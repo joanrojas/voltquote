@@ -119,6 +119,15 @@ export function resetWhatsAppExtractors(): void {
 const FETCH_TIMEOUT_MS = 15_000;
 const META_MEDIA_HOSTS = new Set(["graph.facebook.com", "lookaside.fbsbx.com"]);
 
+function mediaLog(event: string, fields: Record<string, string | number | boolean | null>): void {
+  console.info(JSON.stringify({ event, ...fields }));
+}
+
+function mediaMimeLabel(mime: string | null | undefined): string {
+  const value = mime?.split(";")[0]?.trim().toLowerCase() ?? "";
+  return value || "application/octet-stream";
+}
+
 export function assertAllowedMetaMediaUrl(rawUrl: string): URL {
   let parsed: URL;
   try {
@@ -154,11 +163,22 @@ async function fetchWithTimeout(url: string, init: RequestInit): Promise<Respons
   }
 }
 
-async function readResponseBytesLimited(response: Response, label: string): Promise<Buffer> {
+async function readResponseBytesLimited(
+  response: Response,
+  label: string,
+  mime: string,
+): Promise<Buffer> {
   const declared = response.headers.get("content-length");
   if (declared) {
     const bytes = Number(declared);
     if (Number.isFinite(bytes) && bytes > MAX_UPLOAD_BYTES) {
+      mediaLog("whatsapp_media_rejected", {
+        reason: "size_cap",
+        mime,
+        declared_bytes: bytes,
+        content_length_present: true,
+        size_cap_bytes: MAX_UPLOAD_BYTES,
+      });
       throw payloadTooLarge(`${label} excede el límite de 5 MB`);
     }
   }
@@ -172,6 +192,13 @@ async function readResponseBytesLimited(response: Response, label: string): Prom
       if (done) break;
       total += value.byteLength;
       if (total > MAX_UPLOAD_BYTES) {
+        mediaLog("whatsapp_media_rejected", {
+          reason: "size_cap",
+          mime,
+          bytes: total,
+          content_length_present: Boolean(declared),
+          size_cap_bytes: MAX_UPLOAD_BYTES,
+        });
         throw payloadTooLarge(`${label} excede el límite de 5 MB`);
       }
       chunks.push(value);
@@ -205,9 +232,17 @@ export class GraphMediaFetcher implements MediaFetcher {
       throw new ApiError(422, "MEDIA_FETCH_FAILED", "WhatsApp no devolvió URL de medio");
     }
     const mediaUrl = assertAllowedMetaMediaUrl(meta.url);
+    const mime = mediaMimeLabel(meta.mime_type);
     if (meta.file_size !== undefined) {
       const size = Number(meta.file_size);
       if (Number.isFinite(size) && size > MAX_UPLOAD_BYTES) {
+        mediaLog("whatsapp_media_rejected", {
+          reason: "size_cap",
+          mime,
+          declared_bytes: size,
+          content_length_present: false,
+          size_cap_bytes: MAX_UPLOAD_BYTES,
+        });
         throw payloadTooLarge("El medio de WhatsApp excede el límite de 5 MB");
       }
     }
@@ -217,7 +252,14 @@ export class GraphMediaFetcher implements MediaFetcher {
     if (!mediaResponse.ok) {
       throw new ApiError(422, "MEDIA_FETCH_FAILED", "No se pudo descargar el medio de WhatsApp");
     }
-    const buffer = await readResponseBytesLimited(mediaResponse, "El medio de WhatsApp");
+    const buffer = await readResponseBytesLimited(mediaResponse, "El medio de WhatsApp", mime);
+    mediaLog("whatsapp_media_downloaded", {
+      mime: mediaMimeLabel(meta.mime_type ?? mediaResponse.headers.get("content-type")),
+      bytes: buffer.byteLength,
+      content_length_present: Boolean(mediaResponse.headers.get("content-length")),
+      size_cap_bytes: MAX_UPLOAD_BYTES,
+      within_cap: buffer.byteLength <= MAX_UPLOAD_BYTES,
+    });
     return {
       buffer,
       mime: meta.mime_type ?? mediaResponse.headers.get("content-type") ?? "application/octet-stream",

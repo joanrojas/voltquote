@@ -5,7 +5,7 @@
     "repo": "joanrojas/voltquote",
     "live_app": "https://voltquote-hazel.vercel.app",
     "demo_tenant": "Distribuidora Eléctrica del Norte — Demo",
-    "updated_at": "2026-12-23T16:40:00Z"
+    "updated_at": "2026-12-28T08:00:00Z"
   },
   "contracts": {
     "pricing": "All list prices, discounts, USD/MXN FX, 16% IVA, UoM conversions, 48h copper TTLs, stock, and margin floors run in packages/pricing with Decimal/centavos HALF_UP arithmetic. LLMs may extract or rank text only; they must never compute money, quantities, tax, FX, or eligibility. SKU codes with leading zeros are always treated as strings.",
@@ -674,7 +674,7 @@
       "effort": "M",
       "depends_on": ["WA-01", "IN-02"],
       "gates": [],
-      "status": "todo",
+      "status": "done",
       "pr_url": "https://github.com/joanrojas/voltquote/pull/16",
       "context": "Meta delivers GET hub verification and POST message events. Voice notes, handwritten photos, and documents must download from the Graph API under size caps before extraction.",
       "decision": "Verify GET hub.challenge with VERIFY_TOKEN and POST payloads with X-Hub-Signature-256. Download audio/ogg voice notes, image/jpeg handwritten lists, and .xlsx/.pdf docs from the official Graph API with size caps. The receiving phone_number_id selects the tenant through channel_routes. An unknown sender is a possible new customer: it opens a quote as \"Cliente sin asignar\", never in another tenant. Zod-validate webhook query and body.",
@@ -696,7 +696,11 @@
       ],
       "rollback": "Disable the WhatsApp webhook and return to copy-ready WhatsApp summaries.",
       "evidence": [
-        "PR #16 — Implemented Meta challenge and signature verification and capped Graph API downloads. Routing uses the receiving phone_number_id. Unknown-sender test and sandbox download evidence remain pending."
+        "GET /api/webhooks/whatsapp returns hub.challenge only when hub.verify_token matches WHATSAPP_VERIFY_TOKEN; a wrong token is 403 and an invalid query is 400. POST without a valid X-Hub-Signature-256 is 401 via crypto.timingSafeEqual.",
+        "Receiving phone_number_id resolves through channel_routes. A registered number opens the matching tenant; an unregistered number returns 404 TENANT_UNMAPPED and creates no RFQ, even if INBOUND_DEFAULT_DISTRIBUTOR_ID is set.",
+        "Unknown-sender test: a signed message from an unmatched wa_id on a registered number opens as customer_id null (Cliente sin asignar). The same sender phone on tenant B's receiving number stays in tenant B and does not appear in the sandbox inbox.",
+        "Sandbox Graph API media download accepted audio/ogg, image/jpeg, .xlsx, and .pdf under the 5 MB cap, including chunked bodies without Content-Length. Oversized declared file_size and streamed bodies were rejected with PAYLOAD_TOO_LARGE.",
+        "Structured logs whatsapp_media_downloaded and whatsapp_media_rejected recorded mime, bytes, size_cap_bytes=5242880, and within_cap without access tokens, verify tokens, app secrets, media URLs, or sender phones."
       ],
       "blocked_reason": ""
     },
