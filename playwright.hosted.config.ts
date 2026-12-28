@@ -14,7 +14,7 @@ process.env.VOLTQUOTE_SESSION_SECRET = sessionSecret;
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: "hosted-entry.spec.ts",
+  testMatch: ["hosted-entry.spec.ts", "personal-login.spec.ts"],
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
@@ -46,6 +46,7 @@ export default defineConfig({
           VOLTQUOTE_SUPERVISOR_PIN: e2ePin,
           VOLTQUOTE_STORE: "file",
           VOLTQUOTE_STORE_DIR: "/tmp/voltquote-hosted-e2e-store",
+          VOLTQUOTE_AUTH_STUB: "1",
         },
       },
 });

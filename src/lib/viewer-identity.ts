@@ -1,7 +1,7 @@
 import { getIdentity } from "@cursor/identity";
-import { resolveDemoSessionActor } from "./demo-session";
+import { isDemoActorId, resolveHostedCookieActor } from "./demo-session";
 import { ApiError } from "./errors";
-import { assertActiveMember } from "./user-directory";
+import { assertActiveMember, ensureTeamDirectoryLoaded } from "./user-directory";
 
 export type ViewerMode = "hosted" | "local_dev";
 
@@ -89,9 +89,9 @@ export async function resolveViewerActor(request: Request | Headers): Promise<Vi
   if (identity.verified) {
     actor = actorFromIdentity(identity as VerifiedViewer);
   } else {
-    const demoActor = resolveDemoSessionActor(request);
-    if (demoActor) {
-      actor = demoActor;
+    const cookieActor = resolveHostedCookieActor(request);
+    if (cookieActor) {
+      actor = cookieActor;
     } else if (!isHostedViewerMode()) {
       actor = localDevActor();
     }
@@ -99,6 +99,14 @@ export async function resolveViewerActor(request: Request | Headers): Promise<Vi
   if (!actor) {
     throw new ApiError(401, "UNAUTHENTICATED", "Inicia sesión para continuar");
   }
-  assertActiveMember(actor);
-  return actor;
+  await ensureTeamDirectoryLoaded();
+  const member = assertActiveMember(actor);
+  if (isDemoActorId(actor.actor_id) || actor.viewer_mode === "local_dev" || actor.simulated) {
+    return actor;
+  }
+  return {
+    ...actor,
+    email: member.email,
+    full_name: member.full_name,
+  };
 }

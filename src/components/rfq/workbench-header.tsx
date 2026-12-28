@@ -81,6 +81,11 @@ export function WorkbenchHeader({
             </StatusBadge>
             <StatusBadge tone="neutral">{channelLabel(data.rfq.channel)}</StatusBadge>
             <StatusBadge tone="neutral">Rev. {data.revision ?? 1}</StatusBadge>
+            {data.actor?.full_name ? (
+              <span className="text-xs text-slate-600" data-testid="quote-actor-name">
+                {data.actor.full_name}
+              </span>
+            ) : null}
             {waiting ? <span className="text-xs text-slate-600">{waiting}</span> : null}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-2">

@@ -1,6 +1,6 @@
 import { ApiError } from "./errors";
 import { TENANT_B_ID, type AppUser } from "./types";
-import { publicDirectoryUser, resolveDirectoryMember } from "./user-directory";
+import { ensureTeamDirectoryLoaded, publicDirectoryUser, resolveDirectoryMember } from "./user-directory";
 import { isHostedViewerMode, localDevActor, type ViewerActor } from "./viewer-identity";
 
 export interface TenantContext {
@@ -28,6 +28,7 @@ export async function resolveTenant(viewer?: ViewerActor): Promise<TenantContext
     throw new ApiError(401, "UNAUTHENTICATED", "Inicia sesión para continuar");
   }
   const actor = viewer ?? localDevActor();
+  await ensureTeamDirectoryLoaded();
   const member = publicDirectoryUser(resolveDirectoryMember(actor));
 
   return {

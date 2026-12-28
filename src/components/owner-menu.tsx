@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 
 const OWNER_LINKS = [
   { href: "/tablero", label: "Resultados" },
+  { href: "/equipo", label: "Equipo" },
   { href: "/catalog/import", label: "Cargar catálogo" },
 ] as const;
 

@@ -47,6 +47,7 @@ import {
 } from "./pricing-bridge";
 import { findCatalogSkus } from "./catalog-search";
 import { loadSandboxCatalog, type SandboxCatalog } from "./sandbox-data";
+import { directoryDisplayName } from "./user-directory";
 import { createRunSharer } from "./share-run";
 import {
   assertPinAttemptsAllowed,
@@ -1177,6 +1178,8 @@ export async function listRfqs(
     if (query.q && !haystack.includes(query.q.toLowerCase())) continue;
     if (query.project && !(projectName ?? "").toLowerCase().includes(query.project.toLowerCase())) continue;
     const assignee = catalog.users.find((u) => u.id === stored.rfq.assigned_user_id);
+    const assignedName =
+      directoryDisplayName(tenant.distributor_id, stored.rfq.assigned_user_id) ?? assignee?.full_name ?? null;
     items.push({
       rfq: stored.rfq,
       folio: quoteLabel(stored.quote.folio, stored.revision),
@@ -1189,7 +1192,7 @@ export async function listRfqs(
       traffic: trafficCounts(stored.quote_lines),
       copper_age_hours: oldestCopperAgeHours(stored.quote_lines),
       copper_ttl_hours: catalog.distributor.copper_ttl_hours,
-      assigned_user_name: assignee?.full_name ?? null,
+      assigned_user_name: assignedName,
       golden_rfq_id: stored.golden_rfq_id,
       title: stored.title,
     });

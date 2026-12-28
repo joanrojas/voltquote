@@ -29,14 +29,14 @@ test.describe("Hosted Vercel demo entry", () => {
     await page.goto("/entrar");
     await expect(page.getByRole("heading", { name: "Entrar a la demo" })).toBeVisible();
     await page.getByLabel("Código de acceso").fill("codigo-incorrecto");
-    await page.getByRole("button", { name: "Entrar" }).click();
+    await page.getByRole("button", { name: "Entrar a la demo" }).click();
     await expect(page.locator("p[role='alert']")).toContainText("Código de acceso incorrecto");
   });
 
   test("login sets an HttpOnly cookie and loads the inbox", async ({ page, context }) => {
     await page.goto("/entrar");
     await page.getByLabel("Código de acceso").fill(accessCode);
-    await page.getByRole("button", { name: "Entrar" }).click();
+    await page.getByRole("button", { name: "Entrar a la demo" }).click();
     await page.waitForURL("/");
     await expect(page.getByRole("heading", { name: "Bandeja de solicitudes" })).toBeVisible();
     await expect(page.getByText("Demo VoltQuote")).toBeVisible();

@@ -29,6 +29,11 @@ export function requireOwnerRole(tenant: TenantContext): void {
   requireRole(tenant, OWNER_ROLES, "Solo el dueño de la distribuidora puede ver estos indicadores.");
 }
 
+/** Team list changes stay with a signed-in owner. Demo and local-dev sellers cannot manage people. */
+export function requireTeamOwnerRole(tenant: TenantContext): void {
+  requireRole(tenant, OWNER_ROLES, "Solo el dueño de la distribuidora puede administrar al equipo.");
+}
+
 /**
  * Demo access-code sessions and local development keep the current demo screens.
  * Verified hosted people are role-checked. Demo identity never applies to a real tenant.

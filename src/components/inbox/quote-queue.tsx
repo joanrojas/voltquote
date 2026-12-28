@@ -375,6 +375,9 @@ export function QuoteQueue({ demoMode }: { demoMode: boolean }) {
                             {item.folio}
                           </Link>
                           <div className="mt-1 text-[11px] text-slate-500">{item.line_count} líneas</div>
+                          {item.assigned_user_name ? (
+                            <div className="mt-1 text-[11px] text-slate-500">{item.assigned_user_name}</div>
+                          ) : null}
                         </td>
                         <td className="px-3 py-2">
                           {item.customer_id ? (
