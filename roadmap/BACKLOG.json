@@ -813,8 +813,8 @@
       "effort": "M",
       "depends_on": ["UX-LIVE-01", "WA-03", "WA-04"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "active",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/85",
       "context": "CI and the hosted demo cannot depend on live Postmark, Resend, or Meta network calls. Reviewers still need a deterministic way to fire inbound email and WhatsApp voice/photo webhooks.",
       "decision": "Ship a demo simulator plus CI E2E harness that posts signed fixture webhooks for inbound email and WhatsApp voice/photo without live network dependency. Fixtures stay tenant-scoped to the demo distributor.",
       "acceptance": [
@@ -832,7 +832,11 @@
         "Simulator run log for email and WhatsApp voice/photo fixtures"
       ],
       "rollback": "Remove the simulator routes and keep webhook tests on local signed fixtures only.",
-      "evidence": [],
+      "evidence": [
+        "Draft PR #85 adds /demo/simulador and POST /api/demo/inbound-simulator. The demo tenant can fire HMAC-signed Postmark email and official Meta WhatsApp voice/photo fixtures into the live inbox.",
+        "Fixture media IDs resolve from local bytes. Unit tests fail if Graph, Resend, Postmark, OpenAI, or Anthropic fetch occurs. Invalid signatures stay 401. Simulator and fixture media cannot write tenant B inbound events.",
+        "Local verification: npm run typecheck, npm run test:fast, and Playwright tests/e2e/ux-live-02-demo-simulator.spec.ts against next start. UX-LIVE-02 stays active until merge and CI Gate are green."
+      ],
       "blocked_reason": ""
     },
     {
