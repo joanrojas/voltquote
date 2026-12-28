@@ -5,6 +5,10 @@ import {
   demoChannelRoutes,
   type DemoChannelRoute,
 } from "@voltquote/sandbox";
+import {
+  DEMO_FIXTURE_WHATSAPP_PHONE,
+  demoInboundFixtureHarnessEnabled,
+} from "../demo-inbound-fixtures";
 import { ApiError } from "../errors";
 import { TENANT_B_ID } from "../types";
 
@@ -136,7 +140,11 @@ export function normalizeWhatsAppPhoneNumberId(raw: string): string | null {
 
 function envWhatsAppChannelRoutes(): ChannelRouteRecord[] {
   const routes: ChannelRouteRecord[] = [];
-  const sandboxPhone = normalizeWhatsAppPhoneNumberId(process.env.WHATSAPP_PHONE_NUMBER_ID ?? "");
+  const sandboxPhone =
+    normalizeWhatsAppPhoneNumberId(process.env.WHATSAPP_PHONE_NUMBER_ID ?? "") ??
+    (demoInboundFixtureHarnessEnabled()
+      ? normalizeWhatsAppPhoneNumberId(DEMO_FIXTURE_WHATSAPP_PHONE)
+      : null);
   const tenantBPhone = normalizeWhatsAppPhoneNumberId(process.env.WHATSAPP_PHONE_NUMBER_ID_TENANT_B ?? "");
   if (sandboxPhone) {
     routes.push({

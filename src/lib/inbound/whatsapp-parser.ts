@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  DEMO_VOICE_TRANSCRIPT,
+  assertDemoFixtureScope,
+  isDemoFixtureMediaId,
+  isDemoVoiceFixtureBuffer,
+  lookupDemoFixtureMedia,
+} from "../demo-inbound-fixtures";
 import { ApiError } from "../errors";
 import { MAX_UPLOAD_BYTES, payloadTooLarge } from "../upload-limits";
 import { withExtension } from "./email-parser";
@@ -305,19 +312,52 @@ export class ConfiguredImageExtractor implements ImageExtractor {
   }
 }
 
+class DemoFixtureMediaFetcher implements MediaFetcher {
+  constructor(private readonly inner: MediaFetcher) {}
+
+  async fetchMedia(mediaId: string): Promise<FetchedMedia> {
+    if (!isDemoFixtureMediaId(mediaId)) return this.inner.fetchMedia(mediaId);
+    assertDemoFixtureScope();
+    const fixture = lookupDemoFixtureMedia(mediaId);
+    if (!fixture) {
+      throw new ApiError(422, "MEDIA_FETCH_FAILED", "No se encontró el medio de prueba de WhatsApp");
+    }
+    mediaLog("whatsapp_media_downloaded", {
+      mime: mediaMimeLabel(fixture.mime),
+      bytes: fixture.buffer.byteLength,
+      content_length_present: false,
+      size_cap_bytes: MAX_UPLOAD_BYTES,
+      within_cap: fixture.buffer.byteLength <= MAX_UPLOAD_BYTES,
+    });
+    return fixture;
+  }
+}
+
+class DemoFixtureAudioTranscriber implements AudioTranscriber {
+  constructor(private readonly inner: AudioTranscriber) {}
+
+  async transcribe(input: { buffer: Buffer; mime: string }): Promise<string> {
+    if (isDemoVoiceFixtureBuffer(input.buffer)) {
+      assertDemoFixtureScope();
+      return DEMO_VOICE_TRANSCRIPT;
+    }
+    return this.inner.transcribe(input);
+  }
+}
+
 export function resolveWhatsAppExtractors(): WhatsAppExtractors {
   const token = process.env.WHATSAPP_ACCESS_TOKEN?.trim() ?? "";
+  const liveFetcher: MediaFetcher = token
+    ? new GraphMediaFetcher(token)
+    : {
+        async fetchMedia() {
+          throw new ApiError(422, "EXTRACTOR_UNAVAILABLE", "No hay token de WhatsApp Cloud API configurado");
+        },
+      };
   return {
-    mediaFetcher:
-      extractorOverrides.mediaFetcher ??
-      (token
-        ? new GraphMediaFetcher(token)
-        : {
-            async fetchMedia() {
-              throw new ApiError(422, "EXTRACTOR_UNAVAILABLE", "No hay token de WhatsApp Cloud API configurado");
-            },
-          }),
-    audioTranscriber: extractorOverrides.audioTranscriber ?? new ConfiguredAudioTranscriber(),
+    mediaFetcher: extractorOverrides.mediaFetcher ?? new DemoFixtureMediaFetcher(liveFetcher),
+    audioTranscriber:
+      extractorOverrides.audioTranscriber ?? new DemoFixtureAudioTranscriber(new ConfiguredAudioTranscriber()),
     imageExtractor: extractorOverrides.imageExtractor ?? new ConfiguredImageExtractor(),
   };
 }
@@ -425,6 +465,18 @@ export async function extractWhatsAppBom(
   }
   if (!message.mediaId) {
     throw new ApiError(400, "VALIDATION_ERROR", "El mensaje de WhatsApp no incluye medio");
+  }
+  if (isDemoFixtureMediaId(message.mediaId)) {
+    const { resolveInboundWhatsAppDistributor } = await import("./channel-routes");
+    const distributorId = resolveInboundWhatsAppDistributor(message.phoneNumberId).distributor_id;
+    const { SANDBOX_DISTRIBUTOR_ID } = await import("@voltquote/schema");
+    if (distributorId !== SANDBOX_DISTRIBUTOR_ID) {
+      throw new ApiError(
+        403,
+        "DEMO_FIXTURE_FORBIDDEN",
+        "Los medios de prueba solo se aceptan en la demo de Distribuidora Eléctrica del Norte.",
+      );
+    }
   }
   const media = await extractors.mediaFetcher.fetchMedia(message.mediaId);
   assertDecodedBytesWithinCap(media.buffer.byteLength, "El medio de WhatsApp");

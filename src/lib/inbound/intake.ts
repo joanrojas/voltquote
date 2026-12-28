@@ -11,6 +11,7 @@ import {
   type InboundChannel,
 } from "./idempotency";
 import { resolveInboundWhatsAppDistributor, resolveLiveInboundEmailDistributor } from "./channel-routes";
+import { isDemoFixtureMediaId, withDemoFixtureInbound } from "../demo-inbound-fixtures";
 import {
   handleCatalogInboundEmail,
   isCatalogInboundRecipient,
@@ -191,9 +192,9 @@ export async function handleInboundWhatsApp(
       });
       continue;
     }
-    const bom = await extractWhatsAppBom(message, extractors);
-    results.push(
-      await acceptInbound({
+    const accept = async () => {
+      const bom = await extractWhatsAppBom(message, extractors);
+      return acceptInbound({
         channel: "WHATSAPP",
         distributorId,
         providerMessageId: message.messageId,
@@ -202,8 +203,9 @@ export async function handleInboundWhatsApp(
         files: bom.files,
         title: "Solicitud por WhatsApp",
         contact: { phone: message.from ? `+${message.from.replace(/^\+/, "")}` : null },
-      }),
-    );
+      });
+    };
+    results.push(isDemoFixtureMediaId(message.mediaId) ? await withDemoFixtureInbound(distributorId, accept) : await accept());
   }
   return { ok: true, results, ignored };
 }
