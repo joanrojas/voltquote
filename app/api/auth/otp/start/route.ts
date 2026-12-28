@@ -4,8 +4,11 @@ import {
   assertOtpAttemptsAllowed,
   assertPersonalAuthConfigured,
   otpAttemptKeys,
+  otpSendKeys,
+  recordOtpSend,
   sendPersonalOtp,
 } from "@/lib/demo-session";
+import { logUnexpectedError } from "@/lib/error-log";
 import { ApiError } from "@/lib/errors";
 import { json, toErrorResponse } from "@/lib/http";
 import { ensureTeamDirectoryLoaded, findDirectoryPersonByEmail, normalizeIdentityEmail } from "@/lib/user-directory";
@@ -42,13 +45,20 @@ export async function POST(request: Request) {
 
     const email = normalizeIdentityEmail(parsed.data.email);
     const keys = otpAttemptKeys(request, email);
+    const sendKeys = otpSendKeys(request, email);
     assertOtpAttemptsAllowed(keys);
+    assertOtpAttemptsAllowed(sendKeys);
 
     await ensureTeamDirectoryLoaded();
     const person = findDirectoryPersonByEmail(email);
     if (person?.active) {
-      await sendPersonalOtp(email);
+      try {
+        await sendPersonalOtp(email);
+      } catch (error) {
+        logUnexpectedError(error, request);
+      }
     }
+    recordOtpSend(sendKeys);
 
     return json({ ok: true, message: GENERIC_SENT });
   } catch (error) {

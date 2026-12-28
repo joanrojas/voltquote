@@ -336,14 +336,23 @@ export function isSupabaseAuthConfigured(): boolean {
   return supabaseAuthUrl().length > 0 && supabaseAnonKey().length > 0;
 }
 
-/** In-memory OTP for tests and file-store e2e. Never enabled on a real hosted tenant by accident of missing keys alone. */
+function isVercelDeploy(): boolean {
+  return Boolean(process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim());
+}
+
+/** In-memory OTP for tests and file-store e2e. Never enabled when VERCEL or VERCEL_ENV is set. */
 export function isAuthStubEnabled(): boolean {
+  if (isVercelDeploy()) return false;
   if (process.env.VOLTQUOTE_AUTH_STUB === "1") return true;
   return process.env.VOLTQUOTE_STORE === "file" && !isSupabaseAuthConfigured();
 }
 
 export function isStubInboxEnabled(): boolean {
-  return process.env.VOLTQUOTE_AUTH_STUB === "1";
+  return !isVercelDeploy() && process.env.VOLTQUOTE_AUTH_STUB === "1";
+}
+
+export function supabaseServiceRoleKey(): string {
+  return process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
 }
 
 export function assertPersonalAuthConfigured(): void {
@@ -354,6 +363,13 @@ export function assertPersonalAuthConfigured(): void {
       "El acceso personal no está configurado. Pide al administrador que defina la sesión.",
     );
   }
+  if (isVercelDeploy() && process.env.VOLTQUOTE_AUTH_STUB === "1" && !isSupabaseAuthConfigured()) {
+    throw new ApiError(
+      503,
+      "PERSONAL_AUTH_UNCONFIGURED",
+      "El acceso por correo no está configurado. Pide al administrador que conecte el envío de códigos.",
+    );
+  }
   if (!isSupabaseAuthConfigured() && !isAuthStubEnabled()) {
     throw new ApiError(
       503,
@@ -361,6 +377,34 @@ export function assertPersonalAuthConfigured(): void {
       "El acceso por correo no está configurado. Pide al administrador que conecte el envío de códigos.",
     );
   }
+}
+
+export async function provisionSupabaseAuthUser(email: string): Promise<void> {
+  if (isAuthStubEnabled()) return;
+  const url = supabaseAuthUrl();
+  const serviceKey = supabaseServiceRoleKey();
+  if (!url || !serviceKey) {
+    throw new ApiError(
+      503,
+      "PERSONAL_AUTH_UNCONFIGURED",
+      "No se puede dar de alta el acceso por correo. Pide al administrador que configure el envío de códigos.",
+    );
+  }
+  const response = await authFetch(`${url}/auth/v1/admin/users`, {
+    method: "POST",
+    headers: {
+      apikey: serviceKey,
+      Authorization: `Bearer ${serviceKey}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ email: email.trim().toLowerCase(), email_confirm: true }),
+  });
+  if (response.ok || response.status === 422) return;
+  throw new ApiError(
+    503,
+    "OTP_PROVISION_FAILED",
+    "No se pudo preparar el acceso de esa persona. Inténtalo de nuevo.",
+  );
 }
 
 function encodePersonalPayload(payload: PersonalSessionPayload): string {
@@ -551,6 +595,14 @@ export function recordOtpFailure(keys: string[], now = Date.now()): void {
 
 export function recordOtpSuccess(keys: string[]): void {
   for (const key of keys) otpBuckets.delete(key);
+}
+
+export function otpSendKeys(request: Request, email: string): string[] {
+  return otpAttemptKeys(request, email).map((key) => key.replace(/^otp-/, "otp-send-"));
+}
+
+export function recordOtpSend(keys: string[], now = Date.now()): void {
+  recordOtpFailure(keys, now);
 }
 
 export function resetOtpRateLimit(): void {

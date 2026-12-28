@@ -39,7 +39,10 @@ export default defineConfig({
         env: {
           ...process.env,
           PORT: port,
-          VERCEL: "1",
+          // Hosted mode without VERCEL so the local stub inbox can run. Real Vercel deploys set VERCEL and refuse the stub.
+          VERCEL: "",
+          VERCEL_ENV: "",
+          CURSOR_APP_ID: "voltquote-hosted-e2e",
           VOLTQUOTE_HOSTED_E2E: "1",
           VOLTQUOTE_DEMO_ACCESS_CODE: accessCode,
           VOLTQUOTE_SESSION_SECRET: sessionSecret,

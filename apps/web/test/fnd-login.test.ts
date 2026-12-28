@@ -63,9 +63,12 @@ const ORIGINAL_ENV = {
   CURSOR_APP_ID: process.env.CURSOR_APP_ID,
   VOLTQUOTE_SESSION_SECRET: process.env.VOLTQUOTE_SESSION_SECRET,
   VOLTQUOTE_AUTH_STUB: process.env.VOLTQUOTE_AUTH_STUB,
+  VOLTQUOTE_HOSTED_E2E: process.env.VOLTQUOTE_HOSTED_E2E,
   VOLTQUOTE_STORE: process.env.VOLTQUOTE_STORE,
   SUPABASE_URL: process.env.SUPABASE_URL,
   SUPABASE_ANON_KEY: process.env.SUPABASE_ANON_KEY,
+  SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+  VERCEL_ENV: process.env.VERCEL_ENV,
 };
 
 function restoreEnv(name: keyof typeof ORIGINAL_ENV, value: string | undefined) {
@@ -74,8 +77,9 @@ function restoreEnv(name: keyof typeof ORIGINAL_ENV, value: string | undefined) 
 }
 
 function hostedEnv() {
-  process.env.VERCEL = "1";
-  delete process.env.CURSOR_APP_ID;
+  delete process.env.VERCEL;
+  delete process.env.VERCEL_ENV;
+  process.env.CURSOR_APP_ID = "fnd-login-hosted";
   process.env.VOLTQUOTE_SESSION_SECRET = SESSION_SECRET;
   process.env.VOLTQUOTE_AUTH_STUB = "1";
   process.env.VOLTQUOTE_STORE = "file";
@@ -154,9 +158,12 @@ describe("FND-LOGIN personal sign-in and team list", () => {
     restoreEnv("CURSOR_APP_ID", ORIGINAL_ENV.CURSOR_APP_ID);
     restoreEnv("VOLTQUOTE_SESSION_SECRET", ORIGINAL_ENV.VOLTQUOTE_SESSION_SECRET);
     restoreEnv("VOLTQUOTE_AUTH_STUB", ORIGINAL_ENV.VOLTQUOTE_AUTH_STUB);
+    restoreEnv("VOLTQUOTE_HOSTED_E2E", ORIGINAL_ENV.VOLTQUOTE_HOSTED_E2E);
     restoreEnv("VOLTQUOTE_STORE", ORIGINAL_ENV.VOLTQUOTE_STORE);
     restoreEnv("SUPABASE_URL", ORIGINAL_ENV.SUPABASE_URL);
     restoreEnv("SUPABASE_ANON_KEY", ORIGINAL_ENV.SUPABASE_ANON_KEY);
+    restoreEnv("SUPABASE_SERVICE_ROLE_KEY", ORIGINAL_ENV.SUPABASE_SERVICE_ROLE_KEY);
+    restoreEnv("VERCEL_ENV", ORIGINAL_ENV.VERCEL_ENV);
     resetTeamDirectory();
     resetOtpRateLimit();
     resetAuthStub();
@@ -361,6 +368,75 @@ describe("FND-LOGIN personal sign-in and team list", () => {
     expect(page).toContain("equipo-signed-out");
     expect(page).toContain("Inicia sesión");
     expect(page).not.toMatch(/UNAUTHENTICATED|401/);
+  });
+
+  it("hides the stub inbox on Vercel even when the stub flag is on", async () => {
+    process.env.VOLTQUOTE_AUTH_STUB = "1";
+    process.env.VERCEL = "1";
+    const stub = await stubOtp(hostedRequest("/api/auth/otp/stub?email=ventas%40norte.demo"));
+    expect(stub.status).toBe(404);
+    const { assertPersonalAuthConfigured } = await import("../src/lib/demo-session");
+    expect(() => assertPersonalAuthConfigured()).toThrow(/acceso por correo no está configurado|acceso personal no está configurado/i);
+
+    delete process.env.VERCEL;
+    process.env.VERCEL_ENV = "production";
+    const stubProd = await stubOtp(hostedRequest("/api/auth/otp/stub?email=ventas%40norte.demo"));
+    expect(stubProd.status).toBe(404);
+  });
+
+  it("returns the same start response when a member send fails and when the email is unknown", async () => {
+    delete process.env.VOLTQUOTE_AUTH_STUB;
+    delete process.env.VOLTQUOTE_HOSTED_E2E;
+    process.env.SUPABASE_URL = "https://auth.example.test";
+    process.env.SUPABASE_ANON_KEY = "anon-test-key";
+    const fetchSpy = vi.fn(async () => new Response("{}", { status: 500 }));
+    setAuthFetch(fetchSpy as unknown as typeof fetch);
+
+    const member = await start("ventas@norte.demo");
+    const unknown = await start("nadie@example.com");
+    expect(member.status).toBe(200);
+    expect(unknown.status).toBe(200);
+    const memberBody = await member.json();
+    const unknownBody = await unknown.json();
+    expect(memberBody).toEqual(unknownBody);
+    expect(memberBody).toEqual({
+      ok: true,
+      message: "Si el correo está en el equipo, te enviamos un código. Revisa tu bandeja.",
+    });
+    expect(fetchSpy).toHaveBeenCalled();
+  });
+
+  it("provisions a Supabase Auth user on the server when the owner adds a person", async () => {
+    delete process.env.VOLTQUOTE_AUTH_STUB;
+    process.env.SUPABASE_URL = "https://auth.example.test";
+    process.env.SUPABASE_ANON_KEY = "anon-test-key";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-test-key";
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      expect(url).toBe("https://auth.example.test/auth/v1/admin/users");
+      expect(init?.headers).toMatchObject({
+        Authorization: "Bearer service-role-test-key",
+      });
+      const payload = JSON.parse(String(init?.body ?? "{}")) as { email?: string };
+      expect(payload.email).toBe("nueva@norte.demo");
+      return new Response("{}", { status: 422 });
+    });
+    setAuthFetch(fetchSpy as unknown as typeof fetch);
+    person("dueno@norte.demo", "user:owner-provision", "Owner");
+    const added = await addPerson(
+      hostedRequest("/api/auth/team", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: "nueva@norte.demo",
+          full_name: "Nueva Vendedora",
+          role: "REP",
+          max_discount_override_pct: 2,
+        }),
+      }),
+    );
+    expect(added.status).toBe(201);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 
   it("does not call Supabase when the stub is on, and never puts the code in the start response", async () => {

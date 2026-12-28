@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SANDBOX_DISTRIBUTOR_ID, USER_ROLES, type UserRole } from "@voltquote/schema";
-import { isDemoActorId } from "./demo-session";
+import { isDemoActorId, provisionSupabaseAuthUser } from "./demo-session";
 import { ApiError } from "./errors";
 import { postgresStoreEnabled, sandboxStoreDir, withAmbientClient } from "./store";
 import { SANDBOX_REP_ID, SANDBOX_SUPERVISOR_ID, TENANT_B_ID, type AppUser } from "./types";
@@ -213,34 +213,73 @@ async function readOverlay(distributorId: string): Promise<TeamOverlay | null> {
   const path = teamFilePath(distributorId);
   if (!existsSync(path)) return null;
   try {
-    return parseOverlay(JSON.parse(readFileSync(path, "utf8")) as unknown);
-  } catch {
-    return null;
+    const overlay = parseOverlay(JSON.parse(readFileSync(path, "utf8")) as unknown);
+    if (!overlay) {
+      throw new ApiError(
+        503,
+        "TEAM_DIRECTORY_UNREADABLE",
+        "No pudimos leer el equipo. Recarga la página; no abrimos accesos que no están al día.",
+      );
+    }
+    return overlay;
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(
+      503,
+      "TEAM_DIRECTORY_UNREADABLE",
+      "No pudimos leer el equipo. Recarga la página; no abrimos accesos que no están al día.",
+    );
   }
 }
 
-async function writeOverlay(distributorId: string, overlay: TeamOverlay): Promise<void> {
+export async function writeTeamDirectoryOverlay(distributorId: string, overlay: TeamOverlay): Promise<void> {
   if (teamPostgresEnabled()) {
     await withAmbientClient(distributorId, async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`voltquote-team:${distributorId}`]);
       const current = await client.query<{ payload: unknown }>(
         "SELECT payload FROM workspace_snapshot WHERE distributor_id = $1 AND snapshot_key = $2 FOR UPDATE",
         [distributorId, TEAM_SNAPSHOT_KEY],
       );
       const existing = parseOverlay(current.rows[0]?.payload ?? null);
-      if (existing && existing.revision !== overlay.revision - 1) {
+      if (!existing) {
+        const inserted = await client.query(
+          `INSERT INTO workspace_snapshot (distributor_id, snapshot_key, payload, updated_at)
+           VALUES ($1, $2, $3::jsonb, NOW())
+           ON CONFLICT (distributor_id, snapshot_key) DO NOTHING
+           RETURNING snapshot_key`,
+          [distributorId, TEAM_SNAPSHOT_KEY, JSON.stringify(overlay)],
+        );
+        if (inserted.rowCount !== 1) {
+          throw new ApiError(
+            409,
+            "STALE_STORE_REVISION",
+            "Alguien más actualizó el equipo al mismo tiempo. Recarga la página e inténtalo de nuevo.",
+          );
+        }
+        return;
+      }
+      if (existing.revision !== overlay.revision - 1) {
         throw new ApiError(
           409,
           "STALE_STORE_REVISION",
           "Alguien más actualizó el equipo al mismo tiempo. Recarga la página e inténtalo de nuevo.",
         );
       }
-      await client.query(
-        `INSERT INTO workspace_snapshot (distributor_id, snapshot_key, payload, updated_at)
-         VALUES ($1, $2, $3::jsonb, NOW())
-         ON CONFLICT (distributor_id, snapshot_key)
-         DO UPDATE SET payload = EXCLUDED.payload, updated_at = NOW()`,
-        [distributorId, TEAM_SNAPSHOT_KEY, JSON.stringify(overlay)],
+      const updated = await client.query(
+        `UPDATE workspace_snapshot
+         SET payload = $3::jsonb, updated_at = NOW()
+         WHERE distributor_id = $1 AND snapshot_key = $2
+           AND COALESCE((payload->>'revision')::int, 0) = $4
+         RETURNING snapshot_key`,
+        [distributorId, TEAM_SNAPSHOT_KEY, JSON.stringify(overlay), existing.revision],
       );
+      if (updated.rowCount !== 1) {
+        throw new ApiError(
+          409,
+          "STALE_STORE_REVISION",
+          "Alguien más actualizó el equipo al mismo tiempo. Recarga la página e inténtalo de nuevo.",
+        );
+      }
     });
     return;
   }
@@ -272,9 +311,7 @@ async function loadDistributorOverlay(distributorId: string): Promise<void> {
 
 /** Load owner-managed team overlays before identity resolution. */
 export async function ensureTeamDirectoryLoaded(): Promise<void> {
-  for (const distributorId of knownDistributorIds()) {
-    await loadDistributorOverlay(distributorId);
-  }
+  await Promise.all(knownDistributorIds().map((distributorId) => loadDistributorOverlay(distributorId)));
 }
 
 export function listDirectoryPeople(): DirectoryPerson[] {
@@ -419,7 +456,7 @@ async function saveTenantPeople(distributorId: string, people: DirectoryPerson[]
     revision: (previous?.revision ?? 0) + 1,
     people: people.map(clonePerson),
   };
-  await writeOverlay(distributorId, overlay);
+  await writeTeamDirectoryOverlay(distributorId, overlay);
   overlays.set(distributorId, overlay);
   return overlay.people.map(clonePerson);
 }
@@ -439,8 +476,9 @@ export async function addTeamPerson(
   }
   const existing = findDirectoryPersonByEmail(email);
   if (existing) {
-    throw new ApiError(409, "TEAM_EMAIL_TAKEN", "Ese correo ya está en un equipo. Usa otro correo.");
+    throw new ApiError(409, "TEAM_EMAIL_TAKEN", "No se puede agregar ese correo.");
   }
+  await provisionSupabaseAuthUser(email);
   const person: DirectoryPerson = {
     id: randomUUID(),
     distributor_id: distributorId,
