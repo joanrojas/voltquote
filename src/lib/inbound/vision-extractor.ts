@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  assertDemoFixtureScope,
+  demoPhotoFixtureLines,
+  isDemoPhotoFixtureBuffer,
+} from "../demo-inbound-fixtures";
 import { ApiError } from "../errors";
 
 /**
@@ -249,6 +254,18 @@ export function setDocumentVisionExtractor(extractor: DocumentVisionExtractor | 
   extractorOverride = extractor;
 }
 
+class DemoFixtureAwareVisionExtractor implements DocumentVisionExtractor {
+  constructor(private readonly inner: DocumentVisionExtractor) {}
+
+  async extract(input: VisionInput): Promise<ExtractedDocumentLine[]> {
+    if (isDemoPhotoFixtureBuffer(input.buffer)) {
+      assertDemoFixtureScope();
+      return demoPhotoFixtureLines();
+    }
+    return this.inner.extract(input);
+  }
+}
+
 export function resolveDocumentVisionExtractor(): DocumentVisionExtractor {
-  return extractorOverride ?? new ConfiguredDocumentVisionExtractor();
+  return extractorOverride ?? new DemoFixtureAwareVisionExtractor(new ConfiguredDocumentVisionExtractor());
 }

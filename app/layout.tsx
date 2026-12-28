@@ -3,6 +3,7 @@ import localFont from "next/font/local";
 import Link from "next/link";
 import { ActorIdentity } from "@/components/actor-identity";
 import { DemoBadge } from "@/components/demo/demo-badge";
+import { DemoSimulatorNav } from "@/components/demo/simulator-nav";
 import { OwnerMenu } from "@/components/owner-menu";
 import { Providers } from "./providers";
 import "./globals.css";
@@ -55,6 +56,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     <Link href="/clientes" className="shrink-0 text-slate-200 underline-offset-2 hover:underline">
                       Compradores
                     </Link>
+                    <DemoSimulatorNav />
                     <DemoBadge />
                     <ActorIdentity />
                   </div>
