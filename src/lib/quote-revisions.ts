@@ -4,6 +4,7 @@ import { resolveCustomerRecord } from "./customer-service";
 import { ApiError } from "./errors";
 import { applyEffectiveTrafficLight } from "./exception-review";
 import { newId } from "./ids";
+import { directoryDisplayName } from "./user-directory";
 import { MAX_SPREADSHEET_ROWS } from "./inbound/limits";
 import { readRfqSources } from "./inbound/rfq-sources";
 import {
@@ -257,7 +258,10 @@ export async function openDraftRevision(
     customer_id: approved.rfq.customer_id,
     customer_name: customer?.legal_name ?? null,
     project_name: approved.project_name ?? approved.title,
-    approved_by_name: catalog.users.find((user) => user.id === approved.quote.approved_by_user_id)?.full_name ?? null,
+    approved_by_name:
+      directoryDisplayName(tenant.distributor_id, approved.quote.approved_by_user_id) ??
+      catalog.users.find((user) => user.id === approved.quote.approved_by_user_id)?.full_name ??
+      null,
     sent_at: approved.sent_at ?? null,
     credit_hold_ack: approved.credit_hold_ack ?? null,
     superseded_at: new Date().toISOString(),

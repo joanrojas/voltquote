@@ -1713,8 +1713,8 @@
       "effort": "M",
       "depends_on": ["FND-USERS"],
       "gates": [],
-      "status": "todo",
-      "pr_url": "",
+      "status": "active",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/83",
       "context": "Hosted access uses one shared demo code. Sellers and supervisors have no account of their own.",
       "decision": "Sign in with a one-time code sent by email through Supabase Auth, because the database is already on Supabase and VoltQuote then stores no passwords. The owner adds and removes people and sets their role and discount limit.",
       "acceptance": [
@@ -1732,7 +1732,9 @@
         "Security review notes on the PR"
       ],
       "rollback": "Return to the demo access code on the demo tenant; never use it for a real tenant.",
-      "evidence": [],
+      "evidence": [
+        "Draft PR #83 implements personal OTP sign-in and the owner team list. Security review notes are on the PR. CI Gate pending."
+      ],
       "blocked_reason": ""
     },
     {

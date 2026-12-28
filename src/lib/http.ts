@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireIdentity } from "@cursor/identity";
-import { resolveDemoSessionActor } from "./demo-session";
+import { resolveHostedCookieActor } from "./demo-session";
 import { logUnexpectedError } from "./error-log";
 import { ApiError, errorEnvelope } from "./errors";
 import { clientIpFromHeaders } from "./pin-rate-limit";
@@ -50,9 +50,9 @@ export async function withTenant(
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }
 
-    const demoActor = resolveDemoSessionActor(request);
-    if (demoActor) {
-      const ctx = withClientIp(await resolveTenant(demoActor), request);
+    const cookieActor = resolveHostedCookieActor(request);
+    if (cookieActor) {
+      const ctx = withClientIp(await resolveTenant(cookieActor), request);
       await assertRoleGates(request, ctx);
       return await withDistributorStore(ctx.distributor_id, () => handler(ctx));
     }

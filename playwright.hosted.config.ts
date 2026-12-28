@@ -14,7 +14,7 @@ process.env.VOLTQUOTE_SESSION_SECRET = sessionSecret;
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: "hosted-entry.spec.ts",
+  testMatch: ["hosted-entry.spec.ts", "personal-login.spec.ts"],
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
@@ -39,13 +39,17 @@ export default defineConfig({
         env: {
           ...process.env,
           PORT: port,
-          VERCEL: "1",
+          // Hosted mode without VERCEL so the local stub inbox can run. Real Vercel deploys set VERCEL and refuse the stub.
+          VERCEL: "",
+          VERCEL_ENV: "",
+          CURSOR_APP_ID: "voltquote-hosted-e2e",
           VOLTQUOTE_HOSTED_E2E: "1",
           VOLTQUOTE_DEMO_ACCESS_CODE: accessCode,
           VOLTQUOTE_SESSION_SECRET: sessionSecret,
           VOLTQUOTE_SUPERVISOR_PIN: e2ePin,
           VOLTQUOTE_STORE: "file",
           VOLTQUOTE_STORE_DIR: "/tmp/voltquote-hosted-e2e-store",
+          VOLTQUOTE_AUTH_STUB: "1",
         },
       },
 });
