@@ -675,7 +675,7 @@
       "depends_on": ["WA-01", "IN-02"],
       "gates": [],
       "status": "done",
-      "pr_url": "https://github.com/joanrojas/voltquote/pull/16",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/82",
       "context": "Meta delivers GET hub verification and POST message events. Voice notes, handwritten photos, and documents must download from the Graph API under size caps before extraction.",
       "decision": "Verify GET hub.challenge with VERIFY_TOKEN and POST payloads with X-Hub-Signature-256. Download audio/ogg voice notes, image/jpeg handwritten lists, and .xlsx/.pdf docs from the official Graph API with size caps. The receiving phone_number_id selects the tenant through channel_routes. An unknown sender is a possible new customer: it opens a quote as \"Cliente sin asignar\", never in another tenant. Zod-validate webhook query and body.",
       "acceptance": [
@@ -700,7 +700,8 @@
         "Receiving phone_number_id resolves through channel_routes. A registered number opens the matching tenant; an unregistered number returns 404 TENANT_UNMAPPED and creates no RFQ, even if INBOUND_DEFAULT_DISTRIBUTOR_ID is set.",
         "Unknown-sender test: a signed message from an unmatched wa_id on a registered number opens as customer_id null (Cliente sin asignar). The same sender phone on tenant B's receiving number stays in tenant B and does not appear in the sandbox inbox.",
         "Sandbox Graph API media download accepted audio/ogg, image/jpeg, .xlsx, and .pdf under the 5 MB cap, including chunked bodies without Content-Length. Oversized declared file_size and streamed bodies were rejected with PAYLOAD_TOO_LARGE.",
-        "Structured logs whatsapp_media_downloaded and whatsapp_media_rejected recorded mime, bytes, size_cap_bytes=5242880, and within_cap without access tokens, verify tokens, app secrets, media URLs, or sender phones."
+        "Structured logs whatsapp_media_downloaded and whatsapp_media_rejected recorded mime, bytes, size_cap_bytes=5242880, and within_cap without access tokens, verify tokens, app secrets, media URLs, or sender phones.",
+        "PR #82 records the WA-02 handler, channel_routes tests, unknown-sender isolation, and sandbox media-download size-cap evidence. WHATSAPP-CLOUD remains pending."
       ],
       "blocked_reason": ""
     },
