@@ -1,9 +1,4 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import {
-  demoFixtureEmailSecret,
-  demoFixtureResendSecret,
-  demoFixtureWhatsAppSecret,
-} from "../demo-inbound-fixtures";
 import { ApiError } from "../errors";
 import { assertOfficialWhatsAppCloudOnly, parseWhatsAppChallengeQuery } from "./whatsapp-config";
 
@@ -57,12 +52,12 @@ function decodeFlexibleDigest(value: string): Buffer | null {
 
 const WEBHOOK_UNCONFIGURED = "Webhook no configurado. Contacta al administrador.";
 
-function requireSecret(value: string | undefined, fixtureFallback?: string): string {
+function requireSecret(value: string | undefined): string {
   const secret = value?.trim() ?? "";
-  if (secret) return secret;
-  const fallback = fixtureFallback?.trim() ?? "";
-  if (fallback) return fallback;
-  throw unauthorizedWebhook(WEBHOOK_UNCONFIGURED);
+  if (!secret) {
+    throw unauthorizedWebhook(WEBHOOK_UNCONFIGURED);
+  }
+  return secret;
 }
 
 function verifyHmacDigest(rawBody: Uint8Array, secret: string, provided: string): boolean {
@@ -178,19 +173,19 @@ export function verifyPostmarkWebhook(args: {
 export function verifyEmailWebhook(rawBody: Uint8Array, headers: Headers): "postmark" | "resend" {
   const svixId = headerAny(headers, ["svix-id", "webhook-id"]);
   if (svixId) {
-    const secret = requireSecret(process.env.RESEND_WEBHOOK_SECRET, demoFixtureResendSecret());
+    const secret = requireSecret(process.env.RESEND_WEBHOOK_SECRET);
     verifySvixSignature({ rawBody, headers, secret });
     return "resend";
   }
 
-  const secret = requireSecret(process.env.POSTMARK_WEBHOOK_SECRET, demoFixtureEmailSecret());
+  const secret = requireSecret(process.env.POSTMARK_WEBHOOK_SECRET);
   verifyPostmarkWebhook({ rawBody, headers, secret });
   return "postmark";
 }
 
 export function verifyWhatsAppSignature(rawBody: Uint8Array, headers: Headers): void {
   assertOfficialWhatsAppCloudOnly();
-  const secret = requireSecret(process.env.WHATSAPP_APP_SECRET, demoFixtureWhatsAppSecret());
+  const secret = requireSecret(process.env.WHATSAPP_APP_SECRET);
   const header = headerValue(headers, "x-hub-signature-256");
   if (!header || !/^sha256=/i.test(header)) {
     throw unauthorizedWebhook();

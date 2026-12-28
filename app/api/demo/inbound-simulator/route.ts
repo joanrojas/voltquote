@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { spanishZodMessage } from "@/lib/customer-schemas";
+import { isDemoViewer } from "@/lib/demo-mode";
 import { runDemoInboundSimulator } from "@/lib/demo-inbound-simulator";
 import { ApiError } from "@/lib/errors";
 import { json, toErrorResponse, withTenant } from "@/lib/http";
@@ -19,6 +20,13 @@ const SimulatorBodySchema = z
 
 export async function POST(request: Request) {
   return withTenant(request, async (tenant) => {
+    if (!isDemoViewer(tenant)) {
+      throw new ApiError(
+        403,
+        "DEMO_SIMULATOR_FORBIDDEN",
+        "El simulador solo está disponible en la demo de Distribuidora Eléctrica del Norte.",
+      );
+    }
     const raw = await readRequestBytesWithinCap(request);
     let body: unknown;
     try {

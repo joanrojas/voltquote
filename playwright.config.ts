@@ -33,6 +33,15 @@ export default defineConfig({
           VOLTQUOTE_SUPERVISOR_PIN: e2ePin,
           VOLTQUOTE_STORE: "file",
           VOLTQUOTE_STORE_DIR: "/tmp/voltquote-e2e-store",
+          // Throwaway secrets for the production-parity server. Never used as a
+          // missing-secret fallback in the public webhook verifier.
+          POSTMARK_WEBHOOK_SECRET:
+            process.env.POSTMARK_WEBHOOK_SECRET?.trim() || "voltquote-e2e-postmark-secret",
+          WHATSAPP_APP_SECRET: process.env.WHATSAPP_APP_SECRET?.trim() || "voltquote-e2e-whatsapp-secret",
+          WHATSAPP_VERIFY_TOKEN:
+            process.env.WHATSAPP_VERIFY_TOKEN?.trim() || "voltquote-e2e-whatsapp-verify",
+          WHATSAPP_PHONE_NUMBER_ID:
+            process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() || "phone-e2e-sandbox",
         },
       },
 });

@@ -11,13 +11,9 @@ import { ApiError } from "./errors";
 export const DEMO_FIXTURE_EMAIL_RECIPIENT =
   "cotizaciones+electrica-del-norte-demo@inbound.voltquote.mx";
 export const DEMO_FIXTURE_EMAIL_SENDER = "compras.demo@cliente.invalid";
-export const DEMO_FIXTURE_WHATSAPP_PHONE = "vq-demo-whatsapp-sandbox";
 export const DEMO_FIXTURE_WHATSAPP_SENDER = "5218100000099";
 export const DEMO_FIXTURE_VOICE_MEDIA_ID = "vq-demo-fixture-voice";
 export const DEMO_FIXTURE_PHOTO_MEDIA_ID = "vq-demo-fixture-photo";
-export const DEMO_FIXTURE_POSTMARK_SECRET = "voltquote-demo-fixture-postmark";
-export const DEMO_FIXTURE_WHATSAPP_SECRET = "voltquote-demo-fixture-whatsapp";
-export const DEMO_FIXTURE_RESEND_SECRET = `whsec_${Buffer.from("voltquote-demo-fixture-resend").toString("base64")}`;
 
 export const DEMO_EMAIL_RFQ_TEXT = [
   "Buen día, me cotizan porfa:",
@@ -67,39 +63,9 @@ interface DemoFixtureScope {
 
 const demoFixtureAls = new AsyncLocalStorage<DemoFixtureScope>();
 
-function isVercelDeploy(): boolean {
-  return Boolean(process.env.VERCEL?.trim() || process.env.VERCEL_ENV?.trim());
-}
-
-/**
- * Production-parity file-store servers (Playwright `next start`) may use
- * deterministic webhook secrets when the real provider secrets are unset.
- * Vitest keeps NODE_ENV=test, so missing-secret webhook checks stay fail-closed.
- * Hosted Vercel never takes this path.
- */
-export function demoInboundFixtureHarnessEnabled(): boolean {
-  if (isVercelDeploy()) return false;
-  if (process.env.VOLTQUOTE_STORE?.trim() !== "file") return false;
-  return process.env.NODE_ENV === "production";
-}
-
-export function demoFixtureEmailSecret(): string | undefined {
-  return demoInboundFixtureHarnessEnabled() ? DEMO_FIXTURE_POSTMARK_SECRET : undefined;
-}
-
-export function demoFixtureResendSecret(): string | undefined {
-  return demoInboundFixtureHarnessEnabled() ? DEMO_FIXTURE_RESEND_SECRET : undefined;
-}
-
-export function demoFixtureWhatsAppSecret(): string | undefined {
-  return demoInboundFixtureHarnessEnabled() ? DEMO_FIXTURE_WHATSAPP_SECRET : undefined;
-}
-
 export function resolveDemoPostmarkSecret(): string {
   const configured = process.env.POSTMARK_WEBHOOK_SECRET?.trim() ?? "";
   if (configured) return configured;
-  const fallback = demoFixtureEmailSecret();
-  if (fallback) return fallback;
   throw new ApiError(
     503,
     "WEBHOOK_UNCONFIGURED",
@@ -110,8 +76,6 @@ export function resolveDemoPostmarkSecret(): string {
 export function resolveDemoWhatsAppSecret(): string {
   const configured = process.env.WHATSAPP_APP_SECRET?.trim() ?? "";
   if (configured) return configured;
-  const fallback = demoFixtureWhatsAppSecret();
-  if (fallback) return fallback;
   throw new ApiError(
     503,
     "WEBHOOK_UNCONFIGURED",
@@ -122,7 +86,6 @@ export function resolveDemoWhatsAppSecret(): string {
 export function resolveDemoWhatsAppPhoneNumberId(): string {
   const configured = process.env.WHATSAPP_PHONE_NUMBER_ID?.trim() ?? "";
   if (configured) return configured;
-  if (demoInboundFixtureHarnessEnabled()) return DEMO_FIXTURE_WHATSAPP_PHONE;
   throw new ApiError(
     503,
     "WHATSAPP_UNCONFIGURED",

@@ -5,13 +5,15 @@ import { POST as simulatorPost } from "../../app/api/demo/inbound-simulator/rout
 import { POST as emailPost } from "../../app/api/webhooks/email/inbound/route";
 import { POST as whatsappPost } from "../../app/api/webhooks/whatsapp/route";
 import {
-  DEMO_FIXTURE_PHOTO_MEDIA_ID,
   DEMO_FIXTURE_VOICE_MEDIA_ID,
-  DEMO_FIXTURE_WHATSAPP_PHONE,
   buildDemoEmailFixture,
   buildDemoWhatsAppPhotoFixture,
   buildDemoWhatsAppVoiceFixture,
 } from "../src/lib/demo-inbound-fixtures";
+import {
+  PERSONAL_SESSION_COOKIE,
+  signPersonalSession,
+} from "../src/lib/demo-session";
 import { lookupInboundMessage } from "../src/lib/inbound/idempotency";
 import { resetChannelRouteTable } from "../src/lib/inbound/channel-routes";
 import { getWorkspace, listRfqs } from "../src/lib/quote-service";
@@ -33,6 +35,8 @@ const ORIGINAL_ENV = {
   WHATSAPP_ACCESS_TOKEN: process.env.WHATSAPP_ACCESS_TOKEN,
   VOLTQUOTE_STORE: process.env.VOLTQUOTE_STORE,
   VERCEL: process.env.VERCEL,
+  CURSOR_APP_ID: process.env.CURSOR_APP_ID,
+  VOLTQUOTE_SESSION_SECRET: process.env.VOLTQUOTE_SESSION_SECRET,
   NODE_ENV: process.env.NODE_ENV,
   TRANSCRIPTION_API_URL: process.env.TRANSCRIPTION_API_URL,
   VISION_API_URL: process.env.VISION_API_URL,
@@ -52,6 +56,7 @@ function applyTestEnv() {
   delete process.env.TRANSCRIPTION_API_URL;
   delete process.env.VISION_API_URL;
   delete process.env.VERCEL;
+  delete process.env.CURSOR_APP_ID;
 }
 
 function installFetchGuard() {
@@ -223,43 +228,200 @@ describe("UX-LIVE-02 demo simulator and signed inbound fixtures", () => {
     expect(await lookupInboundMessage("WHATSAPP", SANDBOX_DISTRIBUTOR_ID, "wamid.cross-tenant-fixture")).toBeNull();
   });
 
-  it("uses file-store fixture secrets only when provider secrets are unset, and still verifies HMAC", async () => {
+  it("keeps public webhooks fail-closed when provider secrets are unset, even on a file-store production server", async () => {
     delete process.env.POSTMARK_WEBHOOK_SECRET;
     delete process.env.WHATSAPP_APP_SECRET;
-    delete process.env.WHATSAPP_PHONE_NUMBER_ID;
     process.env.VOLTQUOTE_STORE = "file";
     process.env.NODE_ENV = "production";
+    delete process.env.VERCEL;
+    delete process.env.CURSOR_APP_ID;
 
-    const unsigned = await emailPost(
-      jsonRequest("http://voltquote.local/api/webhooks/email/inbound", buildDemoEmailFixture("unsigned").body, {
-        "x-postmark-signature": "00".repeat(32),
-      }),
-    );
-    expect(unsigned.status).toBe(401);
-
-    const created = await simulatorPost(
-      jsonRequest("http://voltquote.local/api/demo/inbound-simulator", JSON.stringify({ scenario: "whatsapp_photo" })),
-    );
-    expect(created.status).toBe(200);
-    const photo = (await created.json()) as { rfq_id: string };
-    const workspace = await getWorkspace(await sandboxTenant(), photo.rfq_id);
-    expect(workspace.rfq.distributor_id).toBe(SANDBOX_DISTRIBUTOR_ID);
-    expect(DEMO_FIXTURE_WHATSAPP_PHONE).toBe("vq-demo-whatsapp-sandbox");
-    expect(DEMO_FIXTURE_PHOTO_MEDIA_ID).toBe("vq-demo-fixture-photo");
-  });
-
-  it("does not enable fixture secrets on Vercel when provider secrets are missing", async () => {
-    delete process.env.POSTMARK_WEBHOOK_SECRET;
-    process.env.VOLTQUOTE_STORE = "file";
-    process.env.VERCEL = "1";
+    const body = JSON.stringify({
+      From: "compras@cliente.mx",
+      To: "cotizaciones+electrica-del-norte-demo@inbound.voltquote.mx",
+      OriginalRecipient: "cotizaciones+electrica-del-norte-demo@inbound.voltquote.mx",
+      Subject: "Solicitud demo mostrador",
+      MessageID: "<ux-live-02-unconfigured@demo.voltquote.invalid>",
+      TextBody: "3 pastillas QO de 20",
+      Attachments: [],
+    });
+    const forged = createHmac("sha256", "voltquote-demo-fixture-postmark").update(body).digest("hex");
     const response = await emailPost(
-      jsonRequest("http://voltquote.local/api/webhooks/email/inbound", JSON.stringify({ TextBody: "hola" }), {
-        "x-postmark-signature": "00".repeat(32),
+      jsonRequest("http://voltquote.local/api/webhooks/email/inbound", body, {
+        "x-postmark-signature": forged,
       }),
     );
     expect(response.status).toBe(401);
     const envelope = (await response.json()) as { error?: { message?: string } };
     expect(envelope.error?.message).toMatch(/no configurado/i);
+
+    const whatsappBody = JSON.stringify({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                messaging_product: "whatsapp",
+                metadata: { phone_number_id: WA_PHONE },
+                messages: [
+                  {
+                    from: "5218100000099",
+                    id: "wamid.unconfigured",
+                    type: "text",
+                    text: { body: "3 pastillas QO de 20" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const whatsapp = await whatsappPost(
+      jsonRequest("http://voltquote.local/api/webhooks/whatsapp", whatsappBody, {
+        "x-hub-signature-256": `sha256=${createHmac("sha256", "voltquote-demo-fixture-whatsapp").update(whatsappBody).digest("hex")}`,
+      }),
+    );
+    expect(whatsapp.status).toBe(401);
+    const whatsappEnvelope = (await whatsapp.json()) as { error?: { code?: string; message?: string } };
+    expect(whatsappEnvelope.error?.code).toBe("WEBHOOK_UNAUTHORIZED");
+    expect(whatsappEnvelope.error?.message).toMatch(/no configurado/i);
+
+    const simulator = await simulatorPost(
+      jsonRequest("http://voltquote.local/api/demo/inbound-simulator", JSON.stringify({ scenario: "email" })),
+    );
+    expect(simulator.status).toBe(503);
+    const simulatorEnvelope = (await simulator.json()) as { error?: { code?: string; message?: string } };
+    expect(simulatorEnvelope.error?.code).toBe("WEBHOOK_UNCONFIGURED");
+    expect(simulatorEnvelope.error?.message).toMatch(/firma del webhook/i);
+
+    const whatsappSimulator = await simulatorPost(
+      jsonRequest("http://voltquote.local/api/demo/inbound-simulator", JSON.stringify({ scenario: "whatsapp_voice" })),
+    );
+    expect(whatsappSimulator.status).toBe(503);
+  });
+
+  it("rejects a fixture-secret signature aimed at tenant B when the real Postmark secret is unset", async () => {
+    delete process.env.POSTMARK_WEBHOOK_SECRET;
+    process.env.VOLTQUOTE_STORE = "file";
+    process.env.NODE_ENV = "production";
+    delete process.env.VERCEL;
+
+    const body = JSON.stringify({
+      From: "compras@cliente.mx",
+      To: "cotizaciones+otro-tenant-demo@inbound.voltquote.mx",
+      OriginalRecipient: "cotizaciones+otro-tenant-demo@inbound.voltquote.mx",
+      Subject: "Solicitud tenant B",
+      MessageID: "<ux-live-02-tenant-b@demo.voltquote.invalid>",
+      TextBody: "3 pastillas QO de 20",
+      Attachments: [],
+    });
+    const forged = createHmac("sha256", "voltquote-demo-fixture-postmark").update(body).digest("hex");
+    const response = await emailPost(
+      jsonRequest("http://voltquote.local/api/webhooks/email/inbound", body, {
+        "x-postmark-signature": forged,
+      }),
+    );
+    expect(response.status).toBe(401);
+    expect(await lookupInboundMessage("EMAIL", TENANT_B_ID, "<ux-live-02-tenant-b@demo.voltquote.invalid>")).toBeNull();
+    const otherInbox = await listRfqs(tenantB(), {});
+    expect(otherInbox.some((item) => item.rfq.raw_message?.includes("3 pastillas QO de 20"))).toBe(false);
+
+    delete process.env.WHATSAPP_APP_SECRET;
+    const whatsappBody = JSON.stringify({
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                messaging_product: "whatsapp",
+                metadata: { phone_number_id: WA_PHONE_B },
+                messages: [
+                  {
+                    from: "5218100000099",
+                    id: "wamid.tenant-b-forged",
+                    type: "text",
+                    text: { body: "3 pastillas QO de 20" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const forgedWhatsApp = await whatsappPost(
+      jsonRequest("http://voltquote.local/api/webhooks/whatsapp", whatsappBody, {
+        "x-hub-signature-256": `sha256=${createHmac("sha256", "voltquote-demo-fixture-whatsapp").update(whatsappBody).digest("hex")}`,
+      }),
+    );
+    expect(forgedWhatsApp.status).toBe(401);
+    expect(await lookupInboundMessage("WHATSAPP", TENANT_B_ID, "wamid.tenant-b-forged")).toBeNull();
+    expect((await listRfqs(tenantB(), {})).some((item) => item.rfq.id && item.rfq.raw_message?.includes("3 pastillas QO de 20"))).toBe(
+      false,
+    );
+
+    process.env.POSTMARK_WEBHOOK_SECRET = POSTMARK_SECRET;
+    process.env.WHATSAPP_APP_SECRET = WA_SECRET;
+    const oldFixtureEmail = await emailPost(
+      jsonRequest("http://voltquote.local/api/webhooks/email/inbound", body, {
+        "x-postmark-signature": forged,
+      }),
+    );
+    expect(oldFixtureEmail.status).toBe(401);
+    expect(await lookupInboundMessage("EMAIL", TENANT_B_ID, "<ux-live-02-tenant-b@demo.voltquote.invalid>")).toBeNull();
+  });
+
+  it("does not enable fixture secrets on Vercel or CURSOR_APP_ID when provider secrets are missing", async () => {
+    delete process.env.POSTMARK_WEBHOOK_SECRET;
+    process.env.VOLTQUOTE_STORE = "file";
+    process.env.VERCEL = "1";
+    const vercelResponse = await emailPost(
+      jsonRequest("http://voltquote.local/api/webhooks/email/inbound", JSON.stringify({ TextBody: "hola" }), {
+        "x-postmark-signature": "00".repeat(32),
+      }),
+    );
+    expect(vercelResponse.status).toBe(401);
+    const vercelEnvelope = (await vercelResponse.json()) as { error?: { message?: string } };
+    expect(vercelEnvelope.error?.message).toMatch(/no configurado/i);
+
+    delete process.env.VERCEL;
+    process.env.CURSOR_APP_ID = "ux-live-02-hosted";
+    const hostedResponse = await emailPost(
+      jsonRequest("http://voltquote.local/api/webhooks/email/inbound", JSON.stringify({ TextBody: "hola" }), {
+        "x-postmark-signature": "00".repeat(32),
+      }),
+    );
+    expect(hostedResponse.status).toBe(401);
+    const hostedEnvelope = (await hostedResponse.json()) as { error?: { message?: string } };
+    expect(hostedEnvelope.error?.message).toMatch(/no configurado/i);
+  });
+
+  it("refuses a non-demo personal-login viewer on the simulator API", async () => {
+    process.env.CURSOR_APP_ID = "ux-live-02-hosted";
+    process.env.VOLTQUOTE_SESSION_SECRET = "ux-live-02-session-secret";
+    const cookie = signPersonalSession("otp:ventas-norte", "ventas@norte.demo");
+    const response = await simulatorPost(
+      jsonRequest("http://voltquote.local/api/demo/inbound-simulator", JSON.stringify({ scenario: "email" }), {
+        cookie: `${PERSONAL_SESSION_COOKIE}=${cookie}`,
+      }),
+    );
+    expect(response.status).toBe(403);
+    const envelope = (await response.json()) as { error?: { code?: string; message?: string } };
+    expect(envelope.error?.code).toBe("DEMO_SIMULATOR_FORBIDDEN");
+    expect(envelope.error?.message).toMatch(/demo/i);
+  });
+
+  it("returns 401 for an unauthenticated hosted simulator request", async () => {
+    process.env.CURSOR_APP_ID = "ux-live-02-hosted";
+    const response = await simulatorPost(
+      jsonRequest("http://voltquote.local/api/demo/inbound-simulator", JSON.stringify({ scenario: "email" })),
+    );
+    expect(response.status).toBe(401);
+    const envelope = (await response.json()) as { error?: { code?: string } };
+    expect(envelope.error?.code).toBe("UNAUTHENTICATED");
   });
 
   it("enforces the 5 MB simulator body cap even without Content-Length", async () => {

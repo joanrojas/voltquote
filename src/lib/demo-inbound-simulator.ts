@@ -1,5 +1,6 @@
 import { POST as emailInboundPost } from "../../app/api/webhooks/email/inbound/route";
 import { POST as whatsappInboundPost } from "../../app/api/webhooks/whatsapp/route";
+import { isDemoViewer } from "./demo-mode";
 import { ApiError } from "./errors";
 import {
   assertDemoSimulatorTenant,
@@ -57,6 +58,13 @@ export async function runDemoInboundSimulator(
   scenario: DemoInboundScenario,
 ): Promise<DemoSimulatorResult> {
   assertDemoSimulatorTenant(tenant.distributor_id);
+  if (!isDemoViewer(tenant)) {
+    throw new ApiError(
+      403,
+      "DEMO_SIMULATOR_FORBIDDEN",
+      "El simulador solo está disponible en la demo de Distribuidora Eléctrica del Norte.",
+    );
+  }
   const fixture = buildDemoInboundFixture(scenario);
   const request = new Request(`http://voltquote.local${fixture.path}`, {
     method: "POST",
