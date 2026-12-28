@@ -101,6 +101,38 @@ export function parseExtractedDocument(payload: unknown): ExtractedDocumentLine[
   return parsed.data.lines;
 }
 
+/**
+ * Accept the web `{ lines }` contract. A leftover `{ text }` gateway still
+ * becomes one raw line so WhatsApp and web do not diverge on the same photo.
+ */
+export function parseVisionReaderPayload(payload: unknown): ExtractedDocumentLine[] {
+  if (payload && typeof payload === "object" && "lines" in payload) {
+    return parseExtractedDocument(payload);
+  }
+  if (payload && typeof payload === "object" && "text" in payload && typeof (payload as { text?: unknown }).text === "string") {
+    const text = (payload as { text: string }).text.trim();
+    if (!text) return [];
+    const lines = text
+      .split(/\r?\n/)
+      .map((rawLine) => rawLine.trim())
+      .filter(Boolean)
+      .map((rawLine) => ({
+        description: rawLine,
+        quantity: null,
+        unit: null,
+        rawLine,
+        confidence: 0.9,
+        region: null,
+      }));
+    return parseExtractedDocument({ lines });
+  }
+  throw visionFailed(UNREADABLE_MESSAGE);
+}
+
+export function extractedDocumentText(lines: ExtractedDocumentLine[]): string {
+  return lines.map((line) => line.rawLine).join("\n").trim();
+}
+
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text) as unknown;
@@ -201,12 +233,12 @@ export class ConfiguredDocumentVisionExtractor implements DocumentVisionExtracto
     }
 
     const payload = parseJson(text);
-    if (!anthropic) return parseExtractedDocument(payload);
+    if (!anthropic) return parseVisionReaderPayload(payload);
     const message = AnthropicResponseSchema.safeParse(payload);
     // A truncated list would silently lose items, so only a complete turn counts.
     if (!message.success || message.data.stop_reason !== "end_turn") throw visionFailed(UNREADABLE_MESSAGE);
     const output = message.data.content.map((block) => (block.type === "text" ? (block.text ?? "") : "")).join("");
-    return parseExtractedDocument(parseJson(output));
+    return parseVisionReaderPayload(parseJson(output));
   }
 }
 

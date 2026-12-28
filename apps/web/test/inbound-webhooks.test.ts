@@ -20,6 +20,7 @@ import {
   assertAllowedMetaMediaUrl,
   setWhatsAppExtractors,
 } from "../src/lib/inbound/whatsapp-parser";
+import { setDocumentVisionExtractor } from "../src/lib/inbound/vision-extractor";
 import { createCustomer, UNASSIGNED_CUSTOMER } from "../src/lib/customer-service";
 import { getWorkspace, listRfqs } from "../src/lib/quote-service";
 import { loadSandboxCatalog } from "../src/lib/sandbox-data";
@@ -623,10 +624,11 @@ describe("signed inbound email and WhatsApp webhooks", () => {
   });
 
   it("transcribes voice notes and extracts handwritten photos through injected hooks only", async () => {
+    const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from("foto de prueba")]);
     setWhatsAppExtractors({
       mediaFetcher: {
         async fetchMedia(mediaId: string) {
-          return { buffer: Buffer.from(`media:${mediaId}`), mime: mediaId.includes("img") ? "image/jpeg" : "audio/ogg" };
+          return { buffer: mediaId.includes("img") ? jpeg : Buffer.from(`media:${mediaId}`), mime: mediaId.includes("img") ? "image/jpeg" : "audio/ogg" };
         },
       },
       audioTranscriber: {
@@ -634,10 +636,19 @@ describe("signed inbound email and WhatsApp webhooks", () => {
           return "3 pastillas QO de 20";
         },
       },
-      imageExtractor: {
-        async extractText() {
-          return "100 metros cable 12 THW Condumex";
-        },
+    });
+    setDocumentVisionExtractor({
+      async extract() {
+        return [
+          {
+            description: "cable 12 THW Condumex",
+            quantity: 100,
+            unit: "metros",
+            rawLine: "100 metros cable 12 THW Condumex",
+            confidence: 0.98,
+            region: null,
+          },
+        ];
       },
     });
 
@@ -726,7 +737,7 @@ describe("signed inbound email and WhatsApp webhooks", () => {
       },
       imageExtractor: {
         async extractText() {
-          throw new Error("image hook should not run for documents");
+          throw new Error("image hook should not run for CSV documents");
         },
       },
     });
@@ -1097,10 +1108,19 @@ describe("signed inbound email and WhatsApp webhooks", () => {
           return "3 pastillas QO de 20";
         },
       },
-      imageExtractor: {
-        async extractText() {
-          return "3 pastillas QO de 20";
-        },
+    });
+    setDocumentVisionExtractor({
+      async extract() {
+        return [
+          {
+            description: "pastillas QO de 20",
+            quantity: 3,
+            unit: null,
+            rawLine: "3 pastillas QO de 20",
+            confidence: 0.98,
+            region: null,
+          },
+        ];
       },
     });
     process.env.WHATSAPP_ACCESS_TOKEN = "graph-media-test-token";

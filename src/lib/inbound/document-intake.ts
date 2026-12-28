@@ -42,6 +42,16 @@ interface TranscribedLine {
   model?: { quantity: number | null; unit: string | null };
 }
 
+/** File name whose extension matches the magic bytes, so WhatsApp and web share one reader. */
+export function documentUploadNameForBuffer(buffer: Buffer, stem = "documento"): string | null {
+  const mime = sniffDocumentMime(buffer);
+  if (mime === "image/jpeg") return `${stem}.jpg`;
+  if (mime === "image/png") return `${stem}.png`;
+  if (mime === "image/webp") return `${stem}.webp`;
+  if (mime === "application/pdf") return `${stem}.pdf`;
+  return null;
+}
+
 export function sniffDocumentMime(buffer: Buffer): DocumentMime | null {
   const head = buffer.toString("latin1", 0, 12);
   if (head.startsWith("\xff\xd8\xff")) return "image/jpeg";

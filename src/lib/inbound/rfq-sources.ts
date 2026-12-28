@@ -31,6 +31,8 @@ export interface RfqSourceFileInput {
   buffer: Buffer;
   /** Text an inbound channel already extracted (TXT, PDF text layer, photo). Empty means unreadable. */
   text?: string;
+  /** WhatsApp photos and PDFs use the same document reader as the web upload. */
+  read_as_document?: boolean;
 }
 
 export interface RfqSourcesInput {
@@ -215,12 +217,16 @@ function withoutCoverNotes(part: SourcePart, warnings: string[]): SourcePart {
   return { ...part, lines: part.lines.filter(isMaterialLine) };
 }
 
-async function readSingleDocument(input: RfqSourcesInput): Promise<RfqSources | null> {
+async function readSingleDocument(
+  input: RfqSourcesInput,
+  options: { allowCaption?: boolean } = {},
+): Promise<RfqSources | null> {
   const files = input.files ?? [];
   const file = files.find((candidate) => candidate.text === undefined && isDocumentUploadName(candidate.name));
   if (!file) return null;
   assertUploadBuffersWithinCap(files);
-  if (files.length > 1 || input.pasted_text?.trim()) {
+  const caption = input.pasted_text?.trim() ?? "";
+  if (files.length > 1 || (caption && !options.allowCaption)) {
     throw new ApiError(
       400,
       "VALIDATION_ERROR",
@@ -228,15 +234,35 @@ async function readSingleDocument(input: RfqSourcesInput): Promise<RfqSources | 
     );
   }
   const document = await readDocumentIntake({ name: safeUploadName(file.name), buffer: file.buffer });
+  const warnings = [...(input.warnings ?? [])];
+  const lines = [...document.lines];
+  if (caption && options.allowCaption) {
+    warnings.push(`Nota del mensaje: «${caption.slice(0, 80)}»`);
+    const captionIntake = extractWhatsAppIntake(caption);
+    for (const note of captionIntake.notes) {
+      warnings.push(`Nota del mensaje: «${note.slice(0, 80)}»`);
+    }
+    for (const item of captionIntake.lines.filter(isMaterialLine)) {
+      lines.push({
+        ...item,
+        line_number: lines.length + 1,
+        source_ref: { ...item.source_ref, file: "caption" },
+        extraction_confidence: 0.9,
+        reading_note: "Verifica con el original: partida tomada de la nota del mensaje.",
+      });
+    }
+  }
+  const preview = {
+    kind: "DOCUMENT" as const,
+    text: document.preview_lines.map((line) => line.text).join("\n"),
+    file_name: document.name,
+    mime: document.mime,
+    lines: document.preview_lines,
+    ...(warnings.length > 0 ? { warnings } : {}),
+  };
   return {
-    lines: document.lines,
-    preview: {
-      kind: "DOCUMENT",
-      text: document.preview_lines.map((line) => line.text).join("\n"),
-      file_name: document.name,
-      mime: document.mime,
-      lines: document.preview_lines,
-    },
+    lines,
+    preview,
     source_files: [{ name: document.name, mime: file.mime }],
     document,
     original_document: { name: document.name, mime: document.mime, buffer: document.buffer },
@@ -251,8 +277,15 @@ export async function readRfqSources(
   input: RfqSourcesInput,
   options: { allowDocument: boolean },
 ): Promise<RfqSources> {
-  if (options.allowDocument) {
-    const document = await readSingleDocument(input);
+  const filesForDocument = input.files ?? [];
+  const loneInboundDocument =
+    !options.allowDocument &&
+    filesForDocument.length === 1 &&
+    filesForDocument[0]?.text === undefined &&
+    filesForDocument[0]?.read_as_document === true &&
+    isDocumentUploadName(filesForDocument[0]?.name ?? "");
+  if (options.allowDocument || loneInboundDocument) {
+    const document = await readSingleDocument(input, { allowCaption: loneInboundDocument });
     if (document) return document;
   }
 

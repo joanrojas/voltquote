@@ -1,0 +1,18 @@
+[
+  {
+    "id": "voice-pastillas-qo",
+    "transcript": "oye qué onda fíjate que me urge cotizar\ntres pastillas QO de veinte amperes\ntambién échame dos rollos de cien metros de cable del doce rojo Viakon porfa",
+    "lines": [
+      { "qty": "3", "uom": "pastillas", "description": "QO de 20 amperes" },
+      { "qty": "2", "uom": "rollos", "description": "100 metros de cable del 12 rojo Viakon" }
+    ]
+  },
+  {
+    "id": "voice-metros-condumex",
+    "transcript": "mira me urge cotizar para la nave\ncincuenta metros de cable del doce negro THW condu mex\ny un rollo de cable diez negro THW Condumex",
+    "lines": [
+      { "qty": "50", "uom": "metros", "description": "cable del 12 negro THW Condumex" },
+      { "qty": "1", "uom": "rollo", "description": "cable 10 negro THW Condumex" }
+    ]
+  }
+]
