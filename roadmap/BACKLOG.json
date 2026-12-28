@@ -714,7 +714,7 @@
       "depends_on": ["WA-02"],
       "gates": [],
       "status": "active",
-      "pr_url": "",
+      "pr_url": "https://github.com/joanrojas/voltquote/pull/84",
       "context": "Mexican counter RFQs often arrive as noisy es-MX voice notes or photos of handwritten lists. Extraction may recover raw qty, uom, and description text only. In a local signed test, a reader response that works on the web failed on WhatsApp (\"La imagen no produjo partidas\"): the WhatsApp path expects {text} and the web reader returns {lines}.",
       "decision": "VoltQuote Data & AI scope is extraction ONLY of raw qty/uom/description. Zero LLM Math stays intact: matching, UoM conversion, IVA, FX, copper TTL, and QO vs QP safety stay deterministic in services/ai-matching and packages/pricing.",
       "acceptance": [
