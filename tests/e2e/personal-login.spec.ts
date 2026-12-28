@@ -26,7 +26,7 @@ test.describe("Personal sign-in on a phone", () => {
     await page.getByRole("button", { name: "Entrar", exact: true }).click();
     await page.waitForURL("/");
     await expect(page.getByRole("heading", { name: "Bandeja de solicitudes" })).toBeVisible();
-    await expect(page.getByText("Mariana Ventas Internas")).toBeVisible();
+    await expect(page.getByTestId("actor-identity")).toContainText("Mariana Ventas Internas");
     await expect(page.getByRole("button", { name: "Salir" })).toBeVisible();
 
     const cookies = await context.cookies();
