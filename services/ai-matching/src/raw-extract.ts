@@ -47,16 +47,24 @@ function writtenFields(raw: string): RawExtractedText {
   return { qty, uom, description, raw_text: text };
 }
 
+function sanitizeBuyerMoneyTalk(value: string): string {
+  return stripPriceAnnotations(value)
+    .replace(/\b(?:iva|mxn|usd|dls|pesos|tipo de cambio|existencia|existencias)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function assertRawOnly(line: RawExtractedText): RawExtractedText {
   const keys = Object.keys(line);
   if (keys.some((key) => FORBIDDEN_KEYS.includes(key as (typeof FORBIDDEN_KEYS)[number]))) {
     throw new Error("extractor emitted a forbidden money, stock or eligibility field");
   }
-  const blob = `${line.qty ?? ""} ${line.uom ?? ""} ${line.description} ${line.raw_text}`;
-  if (/\$|\biva\b|\bmxn\b|\busd\b|tipo de cambio|existencia/i.test(blob)) {
-    throw new Error("extractor kept money or stock text");
-  }
-  return line;
+  return {
+    qty: line.qty,
+    uom: line.uom,
+    description: sanitizeBuyerMoneyTalk(line.description) || line.description,
+    raw_text: sanitizeBuyerMoneyTalk(line.raw_text) || line.raw_text,
+  };
 }
 
 export function extractRawVoiceNoteLines(transcript: string): RawExtractedText[] {

@@ -2,7 +2,7 @@ import { z } from "zod";
 import { ApiError } from "../errors";
 import { MAX_UPLOAD_BYTES, payloadTooLarge } from "../upload-limits";
 import { withExtension } from "./email-parser";
-import { documentUploadNameForBuffer } from "./document-intake";
+import { documentUploadNameForBuffer, sniffDocumentMime } from "./document-intake";
 import { assertDecodedBytesWithinCap } from "./limits";
 import type { RfqSourceFileInput } from "./rfq-sources";
 import {
@@ -443,7 +443,14 @@ export async function extractWhatsAppBom(
   }
 
   if (message.type === "image") {
-    const mime = message.mime ?? media.mime;
+    const sniffed = sniffDocumentMime(media.buffer);
+    if (sniffed !== "image/jpeg" && sniffed !== "image/png" && sniffed !== "image/webp") {
+      throw new ApiError(
+        415,
+        "UNSUPPORTED_MEDIA_TYPE",
+        "El contenido del archivo no coincide con una foto JPG, PNG o WEBP. Toma la foto de nuevo o pega el texto.",
+      );
+    }
     const name = documentUploadNameForBuffer(media.buffer, "foto-whatsapp");
     if (!name) {
       throw new ApiError(
@@ -452,8 +459,8 @@ export async function extractWhatsAppBom(
         "El contenido del archivo no coincide con una foto JPG, PNG o WEBP. Toma la foto de nuevo o pega el texto.",
       );
     }
-    // Same reader as the web upload: original bytes, no pre-extracted {text}.
-    return { pasted_text: "", files: [{ name, mime, buffer: media.buffer }] };
+    // Same reader as the web upload: original bytes. Caption stays on pasted_text.
+    return { pasted_text: caption, files: [{ name, mime: sniffed, buffer: media.buffer, read_as_document: true }] };
   }
 
   const filename = message.filename ?? media.filename ?? "documento.bin";
@@ -470,11 +477,21 @@ export async function extractWhatsAppBom(
     return { pasted_text: caption, files: [{ name: filename, mime, buffer: media.buffer, text }] };
   }
   if (lower.endsWith(".pdf") || mime.includes("pdf")) {
+    if (sniffDocumentMime(media.buffer) !== "application/pdf") {
+      throw new ApiError(
+        415,
+        "UNSUPPORTED_MEDIA_TYPE",
+        "El contenido del archivo no coincide con un PDF. Envía el PDF de nuevo o pega el texto.",
+      );
+    }
     const name = documentUploadNameForBuffer(media.buffer, filename.replace(/\.pdf$/i, "") || "lista-whatsapp");
     if (!name) {
       throw new ApiError(400, "VALIDATION_ERROR", "El PDF no es un documento válido");
     }
-    return { pasted_text: "", files: [{ name, mime: "application/pdf", buffer: media.buffer }] };
+    return {
+      pasted_text: caption,
+      files: [{ name, mime: "application/pdf", buffer: media.buffer, read_as_document: true }],
+    };
   }
   // With a caption the RFQ is still created and names the file it could not read.
   if (caption) return { pasted_text: caption, files: [{ name: filename, mime, buffer: media.buffer }] };

@@ -112,7 +112,7 @@ export function parseVisionReaderPayload(payload: unknown): ExtractedDocumentLin
   if (payload && typeof payload === "object" && "text" in payload && typeof (payload as { text?: unknown }).text === "string") {
     const text = (payload as { text: string }).text.trim();
     if (!text) return [];
-    return text
+    const lines = text
       .split(/\r?\n/)
       .map((rawLine) => rawLine.trim())
       .filter(Boolean)
@@ -124,6 +124,7 @@ export function parseVisionReaderPayload(payload: unknown): ExtractedDocumentLin
         confidence: 0.9,
         region: null,
       }));
+    return parseExtractedDocument({ lines });
   }
   throw visionFailed(UNREADABLE_MESSAGE);
 }

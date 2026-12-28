@@ -51,6 +51,13 @@ describe("WA-03 raw es-MX voice and handwritten extractors", () => {
     }
   });
 
+  it("does not throw on ordinary buyer phrases that mention IVA or stock", () => {
+    expect(() => extractRawVoiceNoteLines("3 pastillas QO de 20 con IVA")).not.toThrow();
+    expect(() => extractRawVoiceNoteLines("si tienes existencia de 10 QO120")).not.toThrow();
+    const [iva] = extractRawVoiceNoteLines("3 pastillas QO de 20 con IVA");
+    expect(iva?.raw_text).not.toMatch(/\biva\b/i);
+  });
+
   it("prices extracted voice qty through packages/pricing without LLM math", () => {
     const [line] = extractVoiceTranscriptLines("3 pastillas QO de 20");
     const parsed = parseMexicanElectricalQuery(line!.raw_text);

@@ -55,8 +55,12 @@ function imagePayload(id: string) {
                 {
                   from: "5218100000000",
                   id,
-                  type: "image",
-                  image: { id: "media-parity", mime_type: "image/jpeg" },
+                  type: "image" as const,
+                  image: { id: "media-parity", mime_type: "image/jpeg" } as {
+                    id: string;
+                    mime_type: string;
+                    caption?: string;
+                  },
                 },
               ],
             },
@@ -88,6 +92,11 @@ describe("WA-03 web and WhatsApp photo parity", () => {
     });
     expect(parsed).toHaveLength(1);
     expect(parsed[0]?.rawLine).toBe("3 pastillas QO de 20");
+  });
+
+  it("rejects oversized {text} vision payloads through the same line caps", () => {
+    expect(() => parseVisionReaderPayload({ text: "10 QO120\n".repeat(201) })).toThrow(/No pudimos leer la lista/);
+    expect(() => parseVisionReaderPayload({ text: "x".repeat(501) })).toThrow(/No pudimos leer la lista/);
   });
 
   it("gives the same lines and reading_note checks for the same photo on web and WhatsApp", async () => {
@@ -130,6 +139,153 @@ describe("WA-03 web and WhatsApp photo parity", () => {
     expect(whatsapp.source_preview.kind).toBe("DOCUMENT");
     expect(web.quote_lines[0]?.sku?.busbar_family).toBe("QO");
     expect(whatsapp.quote_lines[0]?.sku?.busbar_family).toBe("QO");
+  });
+
+  it("rejects WhatsApp image/PDF magic-byte spoofing", async () => {
+    const pdf = Buffer.from("%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n", "latin1");
+    setWhatsAppExtractors({
+      mediaFetcher: {
+        async fetchMedia() {
+          return { buffer: pdf, mime: "image/jpeg" };
+        },
+      },
+    });
+    const imageBody = JSON.stringify(imagePayload("wamid.SPOOFIMG"));
+    const imageResponse = await whatsappPost(
+      new Request("http://voltquote.local/api/webhooks/whatsapp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hub-signature-256": whatsappSignature(imageBody) },
+        body: imageBody,
+      }),
+    );
+    expect(imageResponse.status).toBe(415);
+
+    setWhatsAppExtractors({
+      mediaFetcher: {
+        async fetchMedia() {
+          return { buffer: JPEG, mime: "application/pdf" };
+        },
+      },
+    });
+    const pdfPayload = {
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                messaging_product: "whatsapp",
+                metadata: { phone_number_id: WA_PHONE },
+                messages: [
+                  {
+                    from: "5218100000000",
+                    id: "wamid.SPOOFPDF",
+                    type: "document",
+                    document: { id: "media-pdf", mime_type: "application/pdf", filename: "lista.pdf" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const pdfBody = JSON.stringify(pdfPayload);
+    const pdfResponse = await whatsappPost(
+      new Request("http://voltquote.local/api/webhooks/whatsapp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hub-signature-256": whatsappSignature(pdfBody) },
+        body: pdfBody,
+      }),
+    );
+    expect(pdfResponse.status).toBe(415);
+  });
+
+  it("keeps a WhatsApp photo caption on the quote and can add caption items", async () => {
+    stubVision([line({ rawLine: "3 pastillas QO de 20", quantity: 3 })]);
+    setWhatsAppExtractors({
+      mediaFetcher: {
+        async fetchMedia() {
+          return { buffer: JPEG, mime: "image/jpeg" };
+        },
+      },
+    });
+    const payload = imagePayload("wamid.CAPTION1");
+    payload.entry[0]!.changes[0]!.value.messages[0]!.image = {
+      id: "media-parity",
+      mime_type: "image/jpeg",
+      caption: "Urgente obra Apodaca, agrega 5 rollos THW 12 negro",
+    } as { id: string; mime_type: string; caption?: string };
+    const body = JSON.stringify(payload);
+    const response = await whatsappPost(
+      new Request("http://voltquote.local/api/webhooks/whatsapp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hub-signature-256": whatsappSignature(body) },
+        body,
+      }),
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { results: Array<{ rfq_id: string }> };
+    const workspace = await getWorkspace(await sandboxTenant(), json.results[0]!.rfq_id);
+    expect(workspace.source_preview.warnings?.join("\n")).toMatch(/Urgente obra Apodaca/);
+    expect(workspace.rfq_lines.some((item) => /5 rollos THW 12 negro/i.test(item.raw_text))).toBe(true);
+    expect(workspace.rfq_lines.some((item) => /pastillas QO/i.test(item.raw_text))).toBe(true);
+  });
+
+  it("keeps a WhatsApp PDF caption on the quote", async () => {
+    const stream = "BT /F1 12 Tf 72 720 Td (3 pastillas QO de 20) Tj ET";
+    const pdf = Buffer.from(
+      `%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n4 0 obj << /Length ${stream.length} >> stream\n${stream}\nendstream\nendobj\n5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n`,
+      "latin1",
+    );
+    setWhatsAppExtractors({
+      mediaFetcher: {
+        async fetchMedia() {
+          return { buffer: pdf, mime: "application/pdf" };
+        },
+      },
+    });
+    const payload = {
+      object: "whatsapp_business_account",
+      entry: [
+        {
+          changes: [
+            {
+              value: {
+                messaging_product: "whatsapp",
+                metadata: { phone_number_id: WA_PHONE },
+                messages: [
+                  {
+                    from: "5218100000000",
+                    id: "wamid.CAPTIONPDF",
+                    type: "document",
+                    document: {
+                      id: "media-pdf",
+                      mime_type: "application/pdf",
+                      filename: "lista.pdf",
+                      caption: "Entregar en obra Apodaca",
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    const body = JSON.stringify(payload);
+    const response = await whatsappPost(
+      new Request("http://voltquote.local/api/webhooks/whatsapp", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-hub-signature-256": whatsappSignature(body) },
+        body,
+      }),
+    );
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as { results: Array<{ rfq_id: string }> };
+    const workspace = await getWorkspace(await sandboxTenant(), json.results[0]!.rfq_id);
+    expect(workspace.source_preview.warnings?.join("\n")).toMatch(/Entregar en obra Apodaca/);
+    expect(workspace.rfq_lines.some((item) => /pastillas QO/i.test(item.raw_text))).toBe(true);
   });
 
   it("prices extracted WhatsApp voice qty through packages/pricing", async () => {
