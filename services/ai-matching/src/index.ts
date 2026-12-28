@@ -5,6 +5,7 @@ export * from "./enrich.js";
 export * from "./bm25.js";
 export * from "./match.js";
 export * from "./extract.js";
+export * from "./raw-extract.js";
 export * from "./eval.js";
 export * from "./messy-suite.js";
 export * from "./counter-eval.js";

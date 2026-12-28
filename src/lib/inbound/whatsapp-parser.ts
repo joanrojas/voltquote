@@ -1,9 +1,14 @@
 import { z } from "zod";
 import { ApiError } from "../errors";
 import { MAX_UPLOAD_BYTES, payloadTooLarge } from "../upload-limits";
-import { pdfTextOrEmpty, withExtension } from "./email-parser";
+import { withExtension } from "./email-parser";
+import { documentUploadNameForBuffer } from "./document-intake";
 import { assertDecodedBytesWithinCap } from "./limits";
 import type { RfqSourceFileInput } from "./rfq-sources";
+import {
+  ConfiguredDocumentVisionExtractor,
+  extractedDocumentText,
+} from "./vision-extractor";
 
 const mediaSchema = z
   .object({
@@ -278,6 +283,7 @@ export class ConfiguredAudioTranscriber implements AudioTranscriber {
     const form = new FormData();
     form.set("file", new Blob([new Uint8Array(input.buffer)], { type: input.mime }), "voice.ogg");
     form.set("model", process.env.TRANSCRIPTION_MODEL?.trim() || "whisper-1");
+    form.set("language", "es");
     const response = await fetchWithTimeout(endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}` },
@@ -293,29 +299,9 @@ export class ConfiguredAudioTranscriber implements AudioTranscriber {
 
 export class ConfiguredImageExtractor implements ImageExtractor {
   async extractText(input: { buffer: Buffer; mime: string }): Promise<string> {
-    const endpoint = process.env.VISION_API_URL?.trim() || process.env.OPENAI_VISION_URL?.trim();
-    const apiKey = process.env.VISION_API_KEY?.trim() || process.env.OPENAI_API_KEY?.trim();
-    if (!endpoint || !apiKey) {
-      throw new ApiError(422, "EXTRACTOR_UNAVAILABLE", "No hay extractor de imagen configurado");
-    }
     assertDecodedBytesWithinCap(input.buffer.byteLength, "La imagen");
-    const response = await fetchWithTimeout(endpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        mime: input.mime,
-        image_base64: input.buffer.toString("base64"),
-        instruction: "Extract the handwritten or printed material list as plain text lines only. Do not compute prices, quantities totals, tax, or FX.",
-      }),
-    });
-    if (!response.ok) {
-      throw new ApiError(422, "VISION_FAILED", "No se pudo leer la lista de la imagen");
-    }
-    const body = (await response.json()) as { text?: string };
-    return (body.text ?? "").trim();
+    const lines = await new ConfiguredDocumentVisionExtractor().extract(input);
+    return extractedDocumentText(lines);
   }
 }
 
@@ -457,22 +443,17 @@ export async function extractWhatsAppBom(
   }
 
   if (message.type === "image") {
-    const extracted = (await extractors.imageExtractor.extractText({ buffer: media.buffer, mime: message.mime ?? media.mime })).trim();
-    if (!caption && !extracted) {
-      throw new ApiError(400, "VALIDATION_ERROR", "La imagen no produjo partidas");
-    }
     const mime = message.mime ?? media.mime;
-    // Keep the original photo bytes. Put extracted text on the file so the BOM is not duplicated.
-    if (!caption) {
-      return {
-        pasted_text: "",
-        files: [{ name: "foto-whatsapp.jpg", mime, buffer: media.buffer, text: extracted }],
-      };
+    const name = documentUploadNameForBuffer(media.buffer, "foto-whatsapp");
+    if (!name) {
+      throw new ApiError(
+        415,
+        "UNSUPPORTED_MEDIA_TYPE",
+        "El contenido del archivo no coincide con una foto JPG, PNG o WEBP. Toma la foto de nuevo o pega el texto.",
+      );
     }
-    return {
-      pasted_text: caption,
-      files: [{ name: "foto de WhatsApp", mime, buffer: media.buffer, text: extracted }],
-    };
+    // Same reader as the web upload: original bytes, no pre-extracted {text}.
+    return { pasted_text: "", files: [{ name, mime, buffer: media.buffer }] };
   }
 
   const filename = message.filename ?? media.filename ?? "documento.bin";
@@ -489,11 +470,11 @@ export async function extractWhatsAppBom(
     return { pasted_text: caption, files: [{ name: filename, mime, buffer: media.buffer, text }] };
   }
   if (lower.endsWith(".pdf") || mime.includes("pdf")) {
-    const text = pdfTextOrEmpty(media.buffer);
-    if (!caption && !text) {
-      throw new ApiError(400, "VALIDATION_ERROR", "El PDF no contiene texto extraíble");
+    const name = documentUploadNameForBuffer(media.buffer, filename.replace(/\.pdf$/i, "") || "lista-whatsapp");
+    if (!name) {
+      throw new ApiError(400, "VALIDATION_ERROR", "El PDF no es un documento válido");
     }
-    return { pasted_text: caption, files: [{ name: filename, mime, buffer: media.buffer, text }] };
+    return { pasted_text: "", files: [{ name, mime: "application/pdf", buffer: media.buffer }] };
   }
   // With a caption the RFQ is still created and names the file it could not read.
   if (caption) return { pasted_text: caption, files: [{ name: filename, mime, buffer: media.buffer }] };

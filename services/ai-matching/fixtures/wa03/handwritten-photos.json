@@ -1,0 +1,19 @@
+[
+  {
+    "id": "photo-obra-apodaca",
+    "ocr": "Obra Nave Industrial Apodaca - Ing. Morales - 21/dic\n3 rll 100m cable 12 rojo THW Viakon ~ $180\n15 pzs pastilla QO120 SQD\n1 car 1000m cable 1/O negro THW Condumex",
+    "lines": [
+      { "qty": "3", "uom": "rollos", "description": "100m cable 12 rojo THW Viakon" },
+      { "qty": "15", "uom": "pza", "description": "pastilla QO120 SQD" },
+      { "qty": "1", "uom": "carrete", "description": "cable 1/0 negro THW Condumex" }
+    ]
+  },
+  {
+    "id": "photo-caja-contactos",
+    "ocr": "2 cajas contacto duplex blanco Leviton\n10 m cable 12 THW negro Condumex",
+    "lines": [
+      { "qty": "2", "uom": "cajas", "description": "contacto duplex blanco Leviton" },
+      { "qty": "10", "uom": "m", "description": "cable 12 THW negro Condumex" }
+    ]
+  }
+]

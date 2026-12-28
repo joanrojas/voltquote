@@ -251,7 +251,14 @@ export async function readRfqSources(
   input: RfqSourcesInput,
   options: { allowDocument: boolean },
 ): Promise<RfqSources> {
-  if (options.allowDocument) {
+  const filesForDocument = input.files ?? [];
+  const loneInboundDocument =
+    !options.allowDocument &&
+    filesForDocument.length === 1 &&
+    !input.pasted_text?.trim() &&
+    filesForDocument[0]?.text === undefined &&
+    isDocumentUploadName(filesForDocument[0]?.name ?? "");
+  if (options.allowDocument || loneInboundDocument) {
     const document = await readSingleDocument(input);
     if (document) return document;
   }

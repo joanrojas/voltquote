@@ -713,7 +713,7 @@
       "effort": "L",
       "depends_on": ["WA-02"],
       "gates": [],
-      "status": "todo",
+      "status": "active",
       "pr_url": "",
       "context": "Mexican counter RFQs often arrive as noisy es-MX voice notes or photos of handwritten lists. Extraction may recover raw qty, uom, and description text only. In a local signed test, a reader response that works on the web failed on WhatsApp (\"La imagen no produjo partidas\"): the WhatsApp path expects {text} and the web reader returns {lines}.",
       "decision": "VoltQuote Data & AI scope is extraction ONLY of raw qty/uom/description. Zero LLM Math stays intact: matching, UoM conversion, IVA, FX, copper TTL, and QO vs QP safety stay deterministic in services/ai-matching and packages/pricing.",
@@ -735,7 +735,11 @@
         "Eval scorecard showing unsafe mounts remain 0%"
       ],
       "rollback": "Disable voice/photo extraction and require pasted text or spreadsheet RFQs.",
-      "evidence": [],
+      "evidence": [
+        "Voice-note STT requests language=es and returns transcript text only. Deterministic extractRawVoiceNoteLines / extractRawHandwrittenPhotoLines emit written qty, uom and description; fixtures live in services/ai-matching/fixtures/wa03/.",
+        "WhatsApp photos and 1-page PDFs keep original bytes and go through readDocumentIntake, the same reader and reading_note checks as web upload. The vision gateway accepts the web {lines} contract, which previously failed WhatsApp with \"La imagen no produjo partidas\" when the path expected {text}.",
+        "A lone inbound photo or PDF without pasted text is read as a document so WhatsApp gets the same lines and reading_note flags as the web upload. services/ai-matching/src/reader.ts stays shadow-only and is not exported from src/index.ts."
+      ],
       "blocked_reason": ""
     },
     {
